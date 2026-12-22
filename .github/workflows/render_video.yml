@@ -1,0 +1,78 @@
+name: Render reviewed video
+
+on:
+  repository_dispatch:
+    types: [render_video]
+  workflow_dispatch:
+    inputs:
+      draft_json:
+        description: JSON for a reviewed five-scene draft
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ github.event.client_payload.draft.news_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the renderer
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg fonts-dejavu-core
+
+      - name: Install renderer packages
+        run: python -m pip install -r requirements.txt
+
+      - name: Prepare the reviewed draft
+        env:
+          DRAFT_JSON: ${{ github.event_name == 'repository_dispatch' && toJson(github.event.client_payload.draft) || inputs.draft_json }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          payload = os.environ.get("DRAFT_JSON", "")
+          if not payload:
+              raise SystemExit("No draft JSON was provided.")
+          draft = json.loads(payload)
+          Path("draft.json").write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+          PY
+
+      - name: Render 1080p video
+        id: render
+        env:
+          COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          YOUTUBE_UPLOAD: ${{ vars.YOUTUBE_UPLOAD }}
+          YOUTUBE_PRIVACY_STATUS: ${{ vars.YOUTUBE_PRIVACY_STATUS }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python render.py --input draft.json --output output/video.mp4
+
+      - name: Save video artifact
+        if: always() && hashFiles('output/video.mp4') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reviewed-video-${{ github.run_number }}
+          path: output/video.mp4
+          if-no-files-found: error
+          retention-days: 14
