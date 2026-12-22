@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "video",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-22",
+  "vars": {
+    "GEMINI_MODEL": "gemini-3.8-flash"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "VIDEO_DRAFTS",
+      "id": "bb5e2188dd254142b069d481cb464856"
+    }
+  ],
+  "triggers": {
+    "crons": ["30 3 * * *", "30 15 * * *"]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false,
+      "persist": true,
+      "head_sampling_rate": 1
+    }
+  }
+}
