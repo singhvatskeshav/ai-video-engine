@@ -1,192 +1,77 @@
-name: Render 1080p Intelligence Video
+name: Render 9:16 Reel (Engine 1)
 
 on:
   repository_dispatch:
     types: [render_video]
   workflow_dispatch:
     inputs:
-      format:
-        description: "Test video format"
+      draft_json:
+        description: JSON for a reviewed five-scene 9:16 Reel draft
         required: true
-        default: "reel_1080p"
-        type: choice
-        options:
-          - reel_1080p
-          - landscape_1080p
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ github.event.client_payload.draft.news_id || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
-  render-video:
+  render:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 25
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Check out renderer
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
 
-      - name: Install FFmpeg & system fonts
+      - name: Install FFmpeg and editorial fonts
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y ffmpeg fonts-dejavu-core curl
-
-      - name: Download Luxury Editorial Fonts (Montserrat Bold & Inter)
-        run: |
-          mkdir -p fonts
-          curl -fsSL -o fonts/Montserrat-Bold.ttf "https://github.com/google/fonts/raw/main/ofl/montserrat/static/Montserrat-Bold.ttf" || true
-          curl -fsSL -o fonts/Inter-Bold.ttf "https://github.com/google/fonts/raw/main/ofl/inter/static/Inter_24pt-Bold.ttf" || true
-          curl -fsSL -o fonts/Inter-Regular.ttf "https://github.com/google/fonts/raw/main/ofl/inter/static/Inter_24pt-Regular.ttf" || true
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg fonts-dejavu-core fonts-liberation2 curl
+          mkdir -p assets/fonts
+          curl -fsSL "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf" -o assets/fonts/Montserrat-Bold.ttf || true
+          curl -fsSL "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" -o assets/fonts/Inter-Regular.ttf || true
 
       - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt
 
-      - name: Write approved draft.json safely
+      - name: Prepare reviewed draft
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          DRAFT_JSON: ${{ toJson(github.event.client_payload.draft) }}
-          MANUAL_FORMAT: ${{ github.event.inputs.format }}
+          DRAFT_JSON: ${{ github.event_name == 'repository_dispatch' && toJson(github.event.client_payload.draft) || inputs.draft_json }}
         run: |
           python - <<'PY'
           import json, os
+          from pathlib import Path
 
-          event_name = os.environ.get("EVENT_NAME", "")
-          raw = os.environ.get("DRAFT_JSON", "").strip()
-
-          if event_name == "repository_dispatch" and raw and raw != "null":
-              draft = json.loads(raw)
-          else:
-              fmt = os.environ.get("MANUAL_FORMAT") or "reel_1080p"
-              draft = {
-                  "news_id": "manual_test_run",
-                  "domain": "Technology, AI & Robotics",
-                  "mode": "Analysis",
-                  "editorial": {
-                      "headline": "Why AI Infrastructure Is Quietly Rebuilding Global Energy & Hardware Careers"
-                  },
-                  "video_config": {
-                      "format": fmt,
-                      "voice_id": "en-US-AndrewMultilingualNeural",
-                      "voice_rate": "+2%",
-                      "voice_pitch": "-2Hz",
-                      "ambient_audio": True,
-                      "brand_handle": ""
-                  },
-                  "verification": {
-                      "sources": [
-                          {"publisher": "iea.org", "title": "Electricity 2026 Report", "url": "https://www.iea.org"}
-                      ]
-                  },
-                  "video_script": [
-                      {
-                          "scene": 1,
-                          "time_range": "0:00-0:10",
-                          "spoken_text": "Most people think artificial intelligence is just software replacing desk jobs. They are looking at the surface while missing the physical bottleneck underneath.",
-                          "on_screen_text": "THE HIDDEN AI BOTTLENECK",
-                          "accent_word": "BOTTLENECK",
-                          "visual_query": "dark server room data center",
-                          "article_cutout": {"show": False}
-                      },
-                      {
-                          "scene": 2,
-                          "time_range": "0:10-0:24",
-                          "spoken_text": "According to International Energy Agency data, global data center electricity demand is accelerating rapidly, forcing nations to expand solar grids and high-voltage infrastructure.",
-                          "on_screen_text": "DATA CENTERS DEMAND POWER",
-                          "accent_word": "POWER",
-                          "visual_query": "solar panels dark sunset aerial",
-                          "article_cutout": {
-                              "show": True,
-                              "publisher": "iea.org",
-                              "date": "2026",
-                              "headline": "Global Electricity Demand Surges Behind AI Data Centers",
-                              "highlight_quote": "Data center power consumption is reshaping grid expansion, storage, and solar investment worldwide."
-                          }
-                      },
-                      {
-                          "scene": 3,
-                          "time_range": "0:24-0:40",
-                          "spoken_text": "Follow the chain one step further. Robotics requires high-resolution optical sensors, specialized semiconductors, and industrial training pipelines.",
-                          "on_screen_text": "HARDWARE IS THE LEVERAGE",
-                          "accent_word": "LEVERAGE",
-                          "visual_query": "microchip semiconductor circuit dark",
-                          "article_cutout": {"show": False}
-                      },
-                      {
-                          "scene": 4,
-                          "time_range": "0:40-0:52",
-                          "spoken_text": "While crowds panic about entry-level coding, resilient long-term careers are compounding in energy grids, silicon supply chains, and applied robotics.",
-                          "on_screen_text": "FOLLOW THE REAL DEMAND",
-                          "accent_word": "DEMAND",
-                          "visual_query": "industrial robotics dark factory",
-                          "article_cutout": {"show": False}
-                      },
-                      {
-                          "scene": 5,
-                          "time_range": "0:52-1:00",
-                          "spoken_text": "Stop competing with software. Position yourself where software cannot survive without physical engineering. Which layer are you studying next?",
-                          "on_screen_text": "BUILD WHERE AI DEPENDS",
-                          "accent_word": "DEPENDS",
-                          "visual_query": "minimalist dark city skyline night",
-                          "article_cutout": {"show": False}
-                      }
-                  ],
-                  "social_metadata": {
-                      "youtube_title": "The Hidden AI Chain Nobody Explains (Energy & Hardware Leverage)",
-                      "caption": "AI runs on physical electricity, solar grids, and silicon. Source: IEA. (AI-assisted editorial production, human-reviewed.)",
-                      "pinned_comment": "Which physical layer of the AI economy do you think will be most valuable over the next 5 years?",
-                      "tags": ["AI", "Energy", "Robotics", "Semiconductors", "CareerStrategy"]
-                  }
-              }
-
-          with open("draft.json", "w", encoding="utf-8") as f:
-              json.dump(draft, f, indent=2)
-          print("Wrote draft.json successfully.")
+          raw = os.environ.get("DRAFT_JSON", "")
+          if not raw:
+              raise SystemExit("No draft JSON was provided.")
+          draft = json.loads(raw)
+          Path("draft.json").write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
           PY
 
-      - name: Render 1080p Video & Deliver to Telegram
+      - name: Render 1080x1920 Reel + 9:16 Cover PNG + Delivery Pack
         env:
           COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          YOUTUBE_PRIVACY_STATUS: "unlisted"
-        run: python render.py --draft draft.json
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE }}
+        run: python render.py --input draft.json --output output/video.mp4 --cover output/cover.png
 
-      - name: Upload 1080p Video Artifact Backup (7 days)
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Save video & cover artifacts
+        if: always() && hashFiles('output/video.mp4') != ''
+        uses: actions/upload-artifact@v7.0.2
         with:
-          name: rendered-1080p-video
-          path: output/*.mp4
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Notify Telegram on Workflow Failure
-        if: failure()
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          python - <<'PY'
-          import os, requests
-          tok = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
-          cid = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
-          url = os.environ.get("RUN_URL", "")
-          if tok and cid:
-              requests.post(
-                  f"https://api.telegram.org/bot{tok}/sendMessage",
-                  json={
-                      "chat_id": cid,
-                      "text": f"Video render encountered an error on GitHub Actions.\nOpen logs here: {url}"
-                  },
-                  timeout=20
-              )
-          PY
-  
+          name: reel-${{ github.run_number }}
+          path: |
+            output/video.mp4
+            output/cover.png
+          if-no-files-found: warn
+          retention-days: 14
