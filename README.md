@@ -1,56 +1,23 @@
-# Video Intelligence Engine
+# AI Video Intelligence Engine — Engine 1 (Daily 60s Reels & Shorts)
 
-This repository contains the Cloudflare Worker for Telegram research briefs and the GitHub Actions video renderer.
-
-## What happens
-
-1. The Cloudflare Worker researches a topic and sends a PDF draft to Telegram.
-2. You review or edit the text in Telegram.
-3. The Worker starts a render only after you explicitly ask for a video.
-4. GitHub Actions renders a 1080p video, saves a downloadable artifact, and sends it to Telegram when the Telegram repository secrets are configured.
-5. YouTube upload is optional and defaults to off. If enabled, the privacy status defaults to `unlisted`.
-
-Every brief remains a draft for human review. The research pipeline does not independently prove the claims in its sources.
-
-## Cloudflare Worker
-
-The live Worker is named `video`. `worker.js` expects these existing bindings:
-
-- Secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `GITHUB_PAT`, `GITHUB_OWNER`, `GITHUB_REPO`
-- KV namespace: `VIDEO_DRAFTS`
-- Optional text variable: `GEMINI_MODEL` (defaults to `gemini-3.8-flash`)
-
-The `wrangler.jsonc` file records the current Worker name, KV binding, model, and two UTC schedules. Do not deploy a replacement Worker until its secret bindings have been checked in the Cloudflare dashboard.
-
-After the Worker code is deployed, open the `video` Worker in Cloudflare and use **Settings → Triggers → Cron Triggers** to confirm:
-
-- `30 3 * * *` for 9:00 AM India time
-- `30 15 * * *` for 9:00 PM India time
-
-Then open the Worker URL ending in `/setup-webhook` once to connect Telegram. The Worker checks Telegram's webhook secret header on incoming updates. If the bot already points to another webhook, the setup page reports that and leaves the current connection alone.
-
-## GitHub Actions
-
-The repository is empty until you add these files. In GitHub, open the repository, choose **Add file → Upload files**, and upload `README.md`, `render.py`, `requirements.txt`, `worker.js`, `wrangler.jsonc`, and `.gitignore` from this bundle. Commit the upload to `main`. Then choose **Add file → Create new file**, enter `.github/workflows/render_video.yml` as the filename, paste in the workflow from this bundle, and commit it. GitHub needs that workflow file before the Worker can start rendering.
-
-In the repository, open **Settings → Secrets and variables → Actions → New repository secret** and add:
-
-- `COVERR_API_KEY`
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_CHAT_ID`
-
-The workflow can render without Coverr by using the dark fallback, and it saves a video artifact even if Telegram delivery is not configured. Never paste API keys into this repository or into chat.
-
-Optional YouTube upload requires these additional repository secrets:
-
-- `YOUTUBE_CLIENT_ID`
-- `YOUTUBE_CLIENT_SECRET`
-- `YOUTUBE_REFRESH_TOKEN`
-
-Also add a repository variable named `YOUTUBE_UPLOAD` with value `true` to enable it. The default privacy is `unlisted`; set `YOUTUBE_PRIVACY_STATUS` to `private` or `public` only when you intend that visibility. YouTube credentials and channel permissions must be prepared in Google Cloud first.
-
-## Video output
-
-The renderer creates 1920×1080 landscape or 1080×1920 vertical MP4 files, uses speech synthesis for each scene, and shows a source card when the reviewed draft includes one. It adds visible Coverr attribution when Coverr stock footage is used. If stock search fails, it uses a dark background instead of failing the render.
-
-Use the `Generate video` instruction only after reviewing the PDF. The renderer does not publish videos publicly unless YouTube is enabled and its privacy variable is explicitly set to `public`.
+- **Format:** Strictly `9:16` vertical (`1080×1920`), **45–58 seconds (hard cap ≤60s)**
+- **Daily Schedule (1 single Cloudflare cron: `30 3,9,15 * * *` UTC):**
+  - `9:00 AM IST` (`03:30 UTC`) → **Pillar 1:** Hidden Shifts & Power Structures
+  - `3:00 PM IST` (`09:30 UTC`) → **Pillar 2:** Leverage, Business & Future-Proof Strategy
+  - `9:00 PM IST` (`15:30 UTC`) → **Pillar 3:** High-Agency Psychology & Execution Habits
+- **Live Cloudflare Worker:** `https://video.peacefulife0.workers.dev/` (deployed with `AI` FLUX binding, `VIDEO_DRAFTS` KV, `gemini-4-hydrogen` priority chain, and Telegram webhook live)
+- **Active Gemini Free-Tier Chain:** `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` (+ auto-discovery fallback; zero retired models)
+- **Visual & Audio Standard:**
+  - `#0A0A0A` matte black, `#FFFFFF` crisp white, `#D4AF37` muted gold, `#B23A3A` muted crimson (risk/danger only)
+  - Minimalist **Cloudflare Workers AI FLUX** + sharp editorial typography **9:16 Cover PNG** on every Reel
+  - Poster-style Nitish Rajput dark-glass **article & YouTube-caption cutouts** with animated **`#D4AF37` gold highlighter sweep** (zero paper animations)
+  - Word-by-word synced **kinetic captions** (`Edge-TTS WordBoundary` + `gTTS` fallback)
+  - Slow-panning **Coverr** B-roll (+ bespoke matte-black canvas fallback), dark ambient bed + light documentary SFX, compressed `<45 MB`
+- **Deep Multi-Platform Research (`deep_research.py`):** Runs on GitHub Actions (zero 30s cutoff, **zero extra GitHub secrets** via HMAC-signed Worker proxy), combining Tavily primary web search, YouTube video/interview search, Tavily `/extract`, real **YouTube caption/transcript retrieval**, and **3 dedicated Gemini passes** (50-rule Evidence Auditor → Observatory Flow Restructurer → Visual/Cover Art Director).
+- **3 On-Demand Modes in Telegram:**
+  1. Topic On-Demand (`Research India's grid bottleneck from AI data centers`)
+  2. Guided On-Demand (`Make a Reel on X, argue Y angle, use [link]`)
+  3. Bring-Your-Own-Script (`Use my exact script: ...` or `Polish my script: ...`)
+- **Queue Cursor Controls:** `Skip` · `Go back` · `Jump to Pillar 2` · `Reset` · `Status`
+- **Future Engine 2 Bridge:** `POST /ingest-longform` placeholder + KV `longform_clip_queue`
+- **Manual GitHub Upload:** See [`GITHUB_UPLOAD_GUIDE.md`](GITHUB_UPLOAD_GUIDE.md) for click-by-click steps.
