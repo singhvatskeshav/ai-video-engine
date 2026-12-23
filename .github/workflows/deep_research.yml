@@ -31,8 +31,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install research packages
-        run: python -m pip install requests youtube-transcript-api
+      - name: Install research & date-extraction packages
+        run: python -m pip install requests youtube-transcript-api pymupdf htmldate trafilatura yt-dlp
 
       - name: Prepare job payload
         env:

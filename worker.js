@@ -110,16 +110,40 @@ const EDITORIAL_RULES_TEXT = [
   ...ADVANCED_RULES.map((r, i) => `B${i + 1}. ${r}`),
 ].join("\n");
 
+const CREATOR_PERSONA_PROMPT = `CREATOR PERSONA & EDITORIAL STANDARD (NON-NEGOTIABLE):
+- Personality: High-agency, mentally tough, calm, observant, unsentimental, focused on real-world leverage rather than passive complaints or hype.
+- Thinking pattern: Second-order systems thinking — trace Trigger -> Physical/Structural Constraint -> Hidden Power or Margin Shift -> Consequence rather than repeating surface headlines.
+- Voice & cadence: Sharp, analytical, concise, varied sentence length, grounded in verified numbers and real publication dates — human investigative-documentary tone, zero robotic cadence.
+- Fact discipline: Separate verified facts from projections, caveats, and early-stage plans plainly. Always name whether a number is actual, forecast, or single-company disclosure.
+- Anti-cliché enforcement: ZERO generic AI/finance tropes (no "Here is what most investors miss", "In gold rushes", "What nobody talks about", "In today's fast-paced world", "game-changer", "let's dive in", clickbait exaggeration).
+- Pronunciation care: When Indian financial/unit terms appear (crore, lakh, Indian entities), write spoken text naturally (e.g. "33,000 crore rupees" vs compact visual badge "₹33,000 cr").`;
+
 const BANNED_CLICHES = [
   "in today's fast-paced world",
+  "in the ever-evolving",
   "delve",
   "game-changer",
+  "game changer",
   "unlock",
   "tapestry",
   "revolutionize",
   "let's dive in",
   "buckle up",
   "ever wondered",
+  "here is what most investors miss",
+  "what most investors miss",
+  "here's what most people miss",
+  "in gold rushes",
+  "in a gold rush",
+  "what nobody talks about",
+  "nobody talks about",
+  "the secret nobody",
+  "plot twist",
+  "spoiler alert",
+  "the real question is",
+  "at the end of the day",
+  "needless to say",
+  "it's important to note",
 ];
 
 // Active Dec 2026 free-tier Gemini priority chains (hard ban on retired models)
@@ -163,7 +187,7 @@ export default {
         ok: true,
         service: "ai-video-intelligence-engine-1",
         engine: "Engine 1 — Daily 60s Reels & Shorts (9:16, 1080x1920)",
-        spec_version: "2026-12-23-engine1-v2",
+        spec_version: "2026-12-23-engine1-v3",
         configured: {
           telegram_token: Boolean(trimEnv(env.TELEGRAM_BOT_TOKEN)),
           telegram_chat_id: Boolean(trimEnv(env.TELEGRAM_CHAT_ID)),
@@ -191,10 +215,37 @@ export default {
         },
         longform_clip_queue_count: queue.length,
         endpoints: [
-          "/", "/health", "/check-gemini", "/setup-webhook?force=1",
+          "/", "/health", "/check-gemini", "/check-cover", "/setup-webhook?force=1",
           "/test-brief", "/telegram", "/cover-asset/:id", "/ingest-longform",
         ],
       });
+    }
+
+    // Active FLUX cover smoke-test (verifies Workers AI schema & returns byte count, no KV clutter)
+    if (request.method === "GET" && url.pathname === "/check-cover") {
+      try {
+        requireBindings(env, ["AI"]);
+        const testPrompt = "Minimalist matte black #0A0A0A background with subtle warm gold rim light on geometric dark obsidian cube, NO text, NO words, NO letters";
+        const aiResp = await env.AI.run(FLUX_MODEL, {
+          prompt: testPrompt,
+          steps: 4,
+        });
+        const b64 = aiResp?.image;
+        if (!b64 || typeof b64 !== "string") {
+          return json({ ok: false, model: FLUX_MODEL, error: "Workers AI returned empty image field" }, 502);
+        }
+        const binaryLen = Math.floor((b64.replace(/=+$/, "").length * 3) / 4);
+        return json({
+          ok: true,
+          model: FLUX_MODEL,
+          payload_keys: ["prompt", "steps"],
+          image_base64_length: b64.length,
+          estimated_bytes: binaryLen,
+        });
+      } catch (error) {
+        logError("cover check failed", error);
+        return json({ ok: false, model: FLUX_MODEL, error: sanitizeError(error, 400) }, 502);
+      }
     }
 
     // Active Gemini probe (never reveals API key)
@@ -357,6 +408,10 @@ export default {
           const results = await searchTavily(env, String(body.query || ""), {
             maxResults: Number(body.max_results) || 6,
             includeDomains: Array.isArray(body.include_domains) ? body.include_domains : undefined,
+            topic: body.topic === "news" ? "news" : "general",
+            searchDepth: body.search_depth === "basic" ? "basic" : "advanced",
+            timeRange: typeof body.time_range === "string" ? body.time_range : null,
+            filterByPublishedDate: Boolean(body.filter_by_published_date),
           });
           return json({ ok: true, results });
         }
@@ -366,16 +421,27 @@ export default {
           return json({ ok: true, results: extracted });
         }
         if (step === "gemini") {
-          const result = await callGeminiWithFallback(env, String(body.prompt || ""), {
-            mode: body.mode === "fast" ? "fast" : "deep",
-            responseJson: body.response_json !== false,
-            maxOutputTokens: Math.min(Number(body.max_output_tokens) || 8192, 12000),
-          });
+          const wantJson = body.response_json !== false;
+          const requestedTokens = Number(body.max_output_tokens) || 8192;
+          const maxTokens = wantJson
+            ? Math.max(8192, Math.min(requestedTokens, 12000))
+            : Math.min(requestedTokens, 12000);
+          const result = wantJson
+            ? await callGeminiJsonWithRepair(env, String(body.prompt || ""), {
+              mode: body.mode === "fast" ? "fast" : "deep",
+              maxOutputTokens: maxTokens,
+            })
+            : await callGeminiWithFallback(env, String(body.prompt || ""), {
+              mode: body.mode === "fast" ? "fast" : "deep",
+              responseJson: false,
+              maxOutputTokens: maxTokens,
+            });
           return json({
             ok: true,
             model: result.model,
+            repaired: Boolean(result.repaired),
             text: result.text,
-            parsed: body.response_json !== false ? parseJsonSafe(result.text) : null,
+            parsed: wantJson ? result.parsed : null,
           });
         }
         if (step === "story-history") {
@@ -624,9 +690,16 @@ function extractUrlsFromText(text) {
 }
 
 function isExplicitVideoApproval(text) {
-  const positive = /\b(generate|render|make|create|export)\s+(?:the\s+|this\s+|my\s+)?video\b/i.test(text);
-  const blocked = /\b(don't|do not|never|not yet|wait|cancel|stop|hold|before|without|should i|could i|can i|would i|maybe|later)\b/i.test(text);
-  return positive && !blocked;
+  const cleaned = String(text || "").trim();
+  if (!cleaned || cleaned.includes("?")) return false;
+  // Tolerate common fast-typing spellings (e.g. "genrate video", "genarate video", "rendr vidoe", "make reel")
+  const verb = "(?:gen(?:erate|rate|arate|ertae|erte|erat|reate|rat)|rend(?:er|r)|make|create|export)";
+  const noun = "(?:the\\s+|this\\s+|my\\s+|now\\s+)?(?:vid(?:eo|oe|io|o)|vedio|reel|short)";
+  const positive = new RegExp(`\\b${verb}\\s+${noun}\\b`, "i").test(cleaned);
+  const blocked = /\b(don't|do not|dont|never|not yet|wait|cancel|stop|hold|before|without|should i|could i|can i|would i|maybe|later|no)\b/i.test(cleaned);
+  // Avoid hijacking Mode 1/2 topic prompts like "create video about AI chips" or "make video on India's grid"
+  const newTopicClause = /\b(?:make|create)\s+(?:a\s+|the\s+|this\s+|my\s+)?(?:vid(?:eo|oe|io|o)|vedio|reel|short)\s+(?:about|on|regarding|explaining|covering|showing|of|for)\b/i.test(cleaned);
+  return positive && !blocked && !newTopicClause;
 }
 
 function quickCommandMatch(userText) {
@@ -731,8 +804,16 @@ async function handleTelegramUpdate(update, env, origin) {
     // Immediate acknowledgment (<2s UX rule) before Gemini routing
     const intent = await interpretUserPrompt(env, userText, currentDraft);
 
-    if (intent.action === "APPROVE_VIDEO" && isExplicitVideoApproval(userText)) {
-      await handleApproveVideo(env, currentDraft, origin);
+    if (intent.action === "APPROVE_VIDEO") {
+      if (isExplicitVideoApproval(userText)) {
+        await handleApproveVideo(env, currentDraft, origin);
+      } else {
+        // NEVER forward Gemini's reply_summary when blocking approval — prevents fake "Triggering render..." replies!
+        await sendTelegramText(
+          env,
+          'Nothing was sent to GitHub yet. To start rendering the current draft, reply: Generate video',
+        );
+      }
       return;
     }
 
@@ -858,22 +939,26 @@ async function handleApproveVideo(env, currentDraft, origin) {
       }
     }
 
-    await triggerGithubRender(env, currentDraft);
+    const dispatch = await triggerGithubRender(env, currentDraft);
     await sendTelegramText(env,
-      `Approved — rendering started on GitHub Actions.\n` +
+      `Approved — rendering started on GitHub Actions (HTTP ${dispatch.status}).\n` +
       `Title: ${currentDraft.editorial?.headline || "Untitled"}\n` +
       `Format: 9:16 Reel (1080x1920) · v${currentDraft.lifecycle?.version || 1}\n` +
-      `Voice: ${VOICE_PRESETS[currentDraft.video_config?.voice_id] || currentDraft.video_config?.voice_id}\n\n` +
+      `Voice: ${VOICE_PRESETS[currentDraft.video_config?.voice_id] || currentDraft.video_config?.voice_id}\n` +
+      `Payload: ${Math.round(dispatch.payload_bytes / 1024)} KB · FLUX cover: ${currentDraft.cover_config?.cover_asset_url ? "ready" : "fallback"}\n\n` +
       "You'll receive 3 clean messages when finished: (1) 1080p MP4 Reel, (2) 9:16 Cover PNG, (3) Copy-ready Publishing Pack.");
   } catch (error) {
     logError("github render dispatch failed", error);
+    const detail = sanitizeError(error, 260);
     await sendTelegramText(env,
-      "The video renderer isn't connected on GitHub yet. Upload the staged Engine 1 files & workflows to your repo, confirm the 3 Actions secrets, then reply \"Generate video\" again.");
+      `GitHub render dispatch failed — NO workflow run started.\nDetail: ${detail}\nCheck your GitHub PAT (Actions/Contents RW) and render_video.yml, then reply "Generate video" again.`);
   }
 }
 
 async function interpretUserPrompt(env, userText, currentDraft) {
-  const prompt = `You are the fast natural-language command router for Engine 1 (Daily 60-Second 9:16 Reels & Shorts).
+  const prompt = `${CREATOR_PERSONA_PROMPT}
+
+You are the fast natural-language command router for Engine 1 (Daily 60-Second 9:16 Reels & Shorts).
 Return STRICT JSON only with keys:
 action, pillar_id, topic_query, instructions, custom_script, reply_summary, updated_draft.
 
@@ -893,7 +978,7 @@ Actions:
 
 Rules:
 - Avoid robotic AI clichés: ${BANNED_CLICHES.join(", ")}.
-- Never claim a video was already rendered.
+- CRITICAL: NEVER say "Triggering video render", "Rendering started", or claim a video was dispatched/rendered in reply_summary — the Worker sends its own verified status only after GitHub returns HTTP 204.
 - Set updated_draft to null unless action is EDIT_DRAFT.
 - pillar_id: 1 (Hidden Shifts), 2 (Leverage/Business), 3 (Psychology/Habits), or null.
 
@@ -975,19 +1060,113 @@ async function triggerGithubResearch(env, job) {
   if (!response.ok) throw new Error(`GitHub research dispatch failed (${response.status})`);
 }
 
+function normalizeExcerptText(text) {
+  return String(text || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/(\d\s?(?:GW|MW|TW|TWh|GWh|MWh|kW|cr|bn|tn|%|Rs))([A-Z][a-z])/g, "$1 $2")
+    .replace(/([a-z])([A-Z][a-z]{2,})/g, "$1 $2")
+    .replace(/(\d)([A-Z][a-z]{2,})/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function classifyRecencyMode(job, pillar) {
+  const creationMode = String(job?.creation_mode || "topic").toLowerCase();
+  const text = `${job?.topic || ""} ${job?.user_instructions || ""}`.toLowerCase();
+  const deepSignals = /\b(deep\s+research|foundational|seminal|study|studies|white\s*paper|paper|report|history|historical|essay|mental\s+model|cognitive\s+bias|psychology|framework|long[- ]?term|first\s+principles|book|classic)\b/.test(text);
+  const newsSignals = /\b(today|yesterday|this\s+week|breaking|latest|just\s+announced|current\s+event|news|update|this\s+month|recent|2026|now|announcement|earnings|budget|policy\s+just|surge|crisis)\b/.test(text);
+  const weekSignal = /\b(today|yesterday|this\s+week|past\s+week|last\s+7\s+days|breaking)\b/.test(text);
+
+  if (creationMode === "pillar" && Number(pillar?.id) === 3 && !newsSignals) {
+    return { mode: "deep_research", tavily_topic: "general", time_range: null, filter_by_published_date: false, label: "Recency mode: Deep Research — foundational dates allowed" };
+  }
+  if (deepSignals && !weekSignal) {
+    return { mode: "deep_research", tavily_topic: "general", time_range: null, filter_by_published_date: false, label: "Recency mode: Deep Research — foundational dates allowed" };
+  }
+  if (newsSignals || (creationMode === "pillar" && [1, 2].includes(Number(pillar?.id)))) {
+    const tr = weekSignal ? "week" : "month";
+    return { mode: "news", tavily_topic: "news", time_range: tr, filter_by_published_date: true, label: `Recency mode: News (fresh dated reporting · ${tr})` };
+  }
+  return { mode: "deep_research", tavily_topic: "general", time_range: null, filter_by_published_date: false, label: "Recency mode: Deep Research — foundational dates allowed" };
+}
+
+const MONTH_SHORT_JS = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_MAP_JS = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
+
+function extractCleanDateFromText(raw) {
+  const s = String(raw || "").trim();
+  if (!s || /^(date not provided|date unverified|user provided|video transcript|recent|none|null|na|n\/a)$/i.test(s)) return null;
+  let m = s.match(/\b(19\d{2}|20\d{2})[-/_.](\d{1,2})[-/_.](\d{1,2})\b/);
+  if (m && +m[1] >= 1990 && +m[1] <= 2027 && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) {
+    return `${+m[3]} ${MONTH_SHORT_JS[+m[2]]} ${m[1]}`;
+  }
+  m = s.match(/\b(\d{1,2})[- /\s]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[- /\s,]+(19\d{2}|20\d{2})\b/i);
+  if (m && +m[3] >= 1990 && +m[3] <= 2027) {
+    return `${+m[1]} ${MONTH_SHORT_JS[MONTH_MAP_JS[m[2].toLowerCase()]]} ${m[3]}`;
+  }
+  m = s.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[- /\s,]+(19\d{2}|20\d{2})\b/i);
+  if (m && +m[2] >= 1990 && +m[2] <= 2027) {
+    return `${MONTH_SHORT_JS[MONTH_MAP_JS[m[1].toLowerCase()]]} ${m[2]}`;
+  }
+  m = s.match(/(?:^|[^\d])(19\d{2}|20\d{2})[-/](0[1-9]|1[0-2])(?:[^\d]|$)/);
+  if (m && +m[1] >= 1990 && +m[1] <= 2027) {
+    return `${MONTH_SHORT_JS[+m[2]]} ${m[1]}`;
+  }
+  m = s.match(/(?:^|[^\d])(20[0-2]\d)(0[1-9]|1[0-2])(?:[^\d]|$)/);
+  if (m && +m[1] >= 1990 && +m[1] <= 2027) {
+    return `${MONTH_SHORT_JS[+m[2]]} ${m[1]}`;
+  }
+  return null;
+}
+
+function classifySourceKind(item, recencyMode = "deep_research") {
+  const existing = String(item?.source_kind || "").toUpperCase();
+  if (["NEWS", "REPORT/PDF", "VIDEO", "WEB"].includes(existing)) return existing;
+  const url = String(item?.url || "");
+  if (/youtube\.com|youtu\.be/i.test(url) || String(item?.source_type || "").toLowerCase() === "video") return "VIDEO";
+  if (/\.pdf(?:[?#]|$)|_pdf/i.test(url)) return "REPORT/PDF";
+  if (recencyMode === "news" || /\/news\/|\/daily-news\/|reuters\.com|bloomberg\.com|thehindu\.com|livemint\.com|economictimes|business-standard|ft\.com|cnbc\.com/i.test(url)) return "NEWS";
+  return "WEB";
+}
+
+function normalizeSourceDate(rawDate, url, excerpt, recencyMode) {
+  const fromMeta = extractCleanDateFromText(rawDate);
+  if (fromMeta) return fromMeta;
+  const fromUrl = extractCleanDateFromText(url);
+  if (fromUrl) return fromUrl;
+  const ytPub = String(excerpt || "").match(/Published:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})/i);
+  if (ytPub) {
+    const d = extractCleanDateFromText(ytPub[1]);
+    if (d) return d;
+  }
+  return "Date unverified";
+}
+
 async function runWorkerFallbackResearch(env, job) {
   const pillar = PILLARS[(job.pillar_id || 1) - 1] || PILLARS[0];
+  const recency = classifyRecencyMode(job, pillar);
   const baseTopic = job.topic || pillar.search_seed;
   const query = job.creation_mode === "script_verbatim"
     ? `${String(job.custom_script || baseTopic).slice(0, 160)} report study data statistics`
     : `${baseTopic} primary report study data official analysis`;
 
   const [webSources, videoSources, history] = await Promise.all([
-    searchTavily(env, query, { maxResults: 6 }),
-    searchTavily(env, `${baseTopic} site:youtube.com interview analysis`, { maxResults: 3 }).catch(() => []),
+    searchTavily(env, query, {
+      maxResults: 6,
+      topic: recency.tavily_topic,
+      timeRange: recency.time_range,
+      filterByPublishedDate: recency.filter_by_published_date,
+    }),
+    searchTavily(env, `${baseTopic} site:youtube.com interview analysis`, { maxResults: 3, topic: "general" }).catch(() => []),
     loadStoryHistory(env),
   ]);
-  const combined = deduplicateSources([...webSources, ...videoSources]).slice(0, 9);
+  const combined = deduplicateSources([...webSources, ...videoSources]).slice(0, 9).map((s) => ({
+    ...s,
+    source_kind: classifySourceKind(s, recency.mode),
+    published_date: normalizeSourceDate(s.published_date, s.url, s.excerpt, recency.mode),
+    date_pill: normalizeSourceDate(s.published_date, s.url, s.excerpt, recency.mode),
+    excerpt: normalizeExcerptText(s.excerpt),
+  }));
   if (!combined.length && job.creation_mode !== "script_verbatim") {
     throw new Error("Tavily search returned no usable sources.");
   }
@@ -995,6 +1174,7 @@ async function runWorkerFallbackResearch(env, job) {
   // Dedicated 2-step Gemini synthesis inside Worker fallback
   const rawDraft = await synthesizeReelDraft(env, {
     pillar,
+    recency,
     creation_mode: job.creation_mode,
     topic: job.topic,
     user_instructions: job.user_instructions,
@@ -1009,6 +1189,8 @@ async function runWorkerFallbackResearch(env, job) {
     sources: combined,
     pillar_id: pillar.id,
     creation_mode: job.creation_mode,
+    recency_mode: recency.mode,
+    recency_label: recency.label,
     runner: "worker_fallback",
   }, job.origin || "https://video.peacefulife0.workers.dev");
 }
@@ -1026,10 +1208,12 @@ function deduplicateSources(items) {
 
 async function searchTavily(env, query, options = {}) {
   const apiKey = trimEnv(env.TAVILY_API_KEY);
+  const topic = options.topic === "news" ? "news" : "general";
   const payload = {
     api_key: apiKey,
     query: String(query || "").slice(0, 380),
-    search_depth: "advanced",
+    topic,
+    search_depth: options.searchDepth === "basic" ? "basic" : "advanced",
     max_results: Math.min(Math.max(Number(options.maxResults) || 6, 1), 10),
     include_answer: false,
     include_raw_content: false,
@@ -1037,22 +1221,45 @@ async function searchTavily(env, query, options = {}) {
   if (Array.isArray(options.includeDomains) && options.includeDomains.length) {
     payload.include_domains = options.includeDomains;
   }
-  const response = await fetch("https://api.tavily.com/search", {
+  if (options.timeRange && ["day", "week", "month", "year"].includes(options.timeRange)) {
+    payload.time_range = options.timeRange;
+  }
+  if (options.filterByPublishedDate && topic === "news") {
+    payload.filter_by_published_date = true;
+  }
+  let response = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
+  // Graceful fallback if Tavily rejects optional filter_by_published_date field
+  if (response.status === 400 && payload.filter_by_published_date) {
+    delete payload.filter_by_published_date;
+    response = await fetch("https://api.tavily.com/search", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
   if (!response.ok) throw new Error(`Tavily search failed (${response.status})`);
   const data = await response.json();
-  return (data.results || []).filter((item) => item?.url && item?.title).map((item, idx) => ({
-    source_id: String(idx + 1),
-    source_type: /youtube\.com|youtu\.be/i.test(String(item.url)) ? "video" : "article",
-    title: String(item.title).slice(0, 300),
-    url: String(item.url).slice(0, 1500),
-    publisher: publisherFromUrl(item.url),
-    published_date: String(item.published_date || "Date not provided").slice(0, 80),
-    excerpt: String(item.content || "").slice(0, 1400),
-  }));
+  return (data.results || []).filter((item) => item?.url && item?.title).map((item, idx) => {
+    const url = String(item.url).slice(0, 1500);
+    const excerpt = normalizeExcerptText(String(item.content || "").slice(0, 1400));
+    const kind = classifySourceKind({ url }, topic === "news" ? "news" : "deep_research");
+    const pubDate = normalizeSourceDate(item.published_date, url, excerpt, topic === "news" ? "news" : "deep_research");
+    return {
+      source_id: String(idx + 1),
+      source_type: kind === "VIDEO" ? "video" : "article",
+      source_kind: kind,
+      title: String(item.title).slice(0, 300),
+      url,
+      publisher: publisherFromUrl(url),
+      published_date: pubDate,
+      date_pill: pubDate,
+      excerpt,
+    };
+  });
 }
 
 async function extractTavilyUrls(env, urls) {
@@ -1078,12 +1285,16 @@ function publisherFromUrl(value) {
 }
 
 async function synthesizeReelDraft(env, ctx) {
-  const { pillar, creation_mode, topic, user_instructions, custom_script, script_mode, sources, history } = ctx;
+  const { pillar, recency, creation_mode, topic, user_instructions, custom_script, script_mode, sources, history } = ctx;
   const recentTitles = (history || []).slice(-10).map((h) => h.headline);
+  const recencyLabel = recency?.label || "Recency mode: Deep Research — foundational dates allowed";
 
   // Pass 1: Evidence audit & Chain-of-Consequence blueprint
-  const auditPrompt = `You are the senior investigative evidence auditor for Engine 1.
+  const auditPrompt = `${CREATOR_PERSONA_PROMPT}
+
+You are the senior investigative evidence auditor for Engine 1.
 Audit all sources strictly under the 50-rule editorial framework below.
+RECENCY CONTEXT: ${recencyLabel} (current date: December 2026). Always display true publication dates; never frame old studies as breaking news.
 Eliminate duplicates, source laundering, unsupported hype, and hard-excluded fluff.
 
 HARD EXCLUSIONS (never cover): ${HARD_EXCLUSIONS.join(" | ")}
@@ -1101,8 +1312,8 @@ Return STRICT JSON:
 {
   "chosen_angle": "",
   "core_thesis": "",
-  "chain_of_consequence": ["Step 1", "Step 2", "Step 3", "Leverage"],
-  "verified_facts": [{"fact": "", "source_id": "1", "verbatim_excerpt": "", "is_risk_stat": false}],
+  "chain_of_consequence": ["Trigger", "Physical/Structural Constraint", "Hidden Power or Margin Shift", "Leverage"],
+  "verified_facts": [{"fact": "", "source_id": "1", "verbatim_excerpt": "", "callout_value": "", "callout_label": "", "is_risk_stat": false}],
   "limitations_and_uncertainty": [""],
   "confidence": "High|Medium|Low — 1 line rationale",
   "contradictions": [],
@@ -1117,14 +1328,19 @@ Return STRICT JSON:
       ? `POLISH MODE: Keep the user's core ideas, voice, and structure while tightening phrasing to 45-58 seconds (~115-145 words) and verifying claims. Custom script: """${custom_script}"""`
       : "Write an original 45-58 second (~115-145 spoken words across EXACTLY 5 scenes) observatory documentary script.");
 
-  const scriptPrompt = `You are an elite documentary scriptwriter & editor (calm Nitish Rajput investigative clarity + @wealth dark-luxury restraint).
+  const scriptPrompt = `${CREATOR_PERSONA_PROMPT}
+
+You are an elite documentary scriptwriter & editor (calm Nitish Rajput investigative clarity + @wealth dark-luxury restraint).
 TONE: ${pillar.tone_hint} — insightful, serious, observational, zero shouting, zero robotic AI clichés (${BANNED_CLICHES.join(", ")}).
+RECENCY CONTEXT: ${recencyLabel} (current date: December 2026).
 STRUCTURE (strictly 9:16 Reel, 45-58 seconds total, NEVER over 60 seconds):
-- Scene 1 (0:00-0:08): First 3-second high-value disruption hook.
-- Scene 2 (0:08-0:20): Verified proof & real poster cutout (exact publisher/video + verbatim excerpt + highlight phrase).
+- Scene 1 (0:00-0:08): First 3-second high-value disruption hook (no clickbait trope).
+- Scene 2 (0:08-0:20): Verified proof & real screenshot cutout (exact publisher/video + date + verbatim excerpt + highlight phrase).
 - Scene 3 (0:20-0:33): Second-order hidden Chain-of-Consequence.
 - Scene 4 (0:33-0:46): Real leverage / solution / what serious operators do (attach second cutout if strong).
 - Scene 5 (0:46-0:55): Quiet authority reflection + thought-provoking question driving comment debate.
+
+on_screen_text MUST be ultra-short kinetic beats (2-5 words MAX, never full sentences).
 
 ${verbatimRule}
 
@@ -1189,11 +1405,10 @@ async function generateFluxCoverAsset(env, newsId, fluxPrompt, origin) {
   if (!env.AI || !env.VIDEO_DRAFTS) return null;
   try {
     const cleanPrompt = `${String(fluxPrompt || "").slice(0, 600)}, NO text, NO words, NO letters, NO logo, matte black shadows #0A0A0A, moody editorial lighting`;
-    const seed = Math.floor(Math.random() * 1000000);
+    // Schema allows only `prompt` (1..2048 chars) and `steps` (<=8); do NOT send `seed` (causes error 5006).
     const aiResp = await env.AI.run(FLUX_MODEL, {
-      prompt: cleanPrompt,
+      prompt: cleanPrompt.slice(0, 2000),
       steps: 4,
-      seed,
     });
     const b64 = aiResp?.image;
     if (!b64) return null;
@@ -1226,6 +1441,8 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     pillarId,
     newsId,
     creationMode: payload.creation_mode || "topic",
+    recencyMode: payload.recency_mode || payload.draft?.recency_mode || "deep_research",
+    recencyLabel: payload.recency_label || payload.draft?.recency_label || "",
     runner: payload.runner || "github_deep_research",
     brandHandle: trimEnv(env.BRAND_HANDLE),
   });
@@ -1295,9 +1512,18 @@ function normalizeDraft(input, sources, options = {}) {
     previousDraft = null,
     editNote = "",
     creationMode = "topic",
+    recencyMode = null,
+    recencyLabel = "",
     runner = "github_deep_research",
     brandHandle = "",
   } = options;
+
+  const resolvedRecencyMode = recencyMode || input.recency_mode || previousDraft?.recency_mode || "deep_research";
+  const resolvedRecencyLabel = recencyLabel || input.recency_label || previousDraft?.recency_label || (
+    resolvedRecencyMode === "news"
+      ? "Recency mode: News"
+      : "Recency mode: Deep Research — foundational dates allowed"
+  );
 
   const resolvedPillarId = [1, 2, 3].includes(Number(input.pillar_id || previousDraft?.pillar_id || pillarId))
     ? Number(input.pillar_id || previousDraft?.pillar_id || pillarId)
@@ -1316,8 +1542,16 @@ function normalizeDraft(input, sources, options = {}) {
     const reqId = String(cutout.source_id || "").trim();
     const src = reqId ? sourceById.get(reqId) : null;
     const showCutout = Boolean(src && cutout.show !== false);
-    const quote = String(cutout.highlight_quote || src?.excerpt || "").slice(0, 260);
-    const phrase = String(cutout.highlight_phrase || "").slice(0, 90);
+    const quote = normalizeExcerptText(String(cutout.highlight_quote || src?.excerpt || "")).slice(0, 280);
+    const phrase = normalizeExcerptText(String(cutout.highlight_phrase || "")).slice(0, 100);
+    const srcKind = src ? classifySourceKind(src, resolvedRecencyMode) : "WEB";
+    const pubDate = src ? (
+      src.published_date && !/^date not provided$/i.test(String(src.published_date))
+        ? String(src.published_date)
+        : normalizeSourceDate(src.published_date, src.url, src.excerpt, resolvedRecencyMode)
+    ) : "Date unverified";
+    const dateUpdated = String(src?.date_updated || cutout.date_updated || "").slice(0, 40);
+    const datePill = String(src?.date_pill || cutout.date_pill || pubDate).slice(0, 40);
     return {
       scene: index + 1,
       time_range: String(scene?.time_range || DEFAULT_TIME_RANGES[index]).slice(0, 24),
@@ -1330,29 +1564,49 @@ function normalizeDraft(input, sources, options = {}) {
       article_cutout: showCutout ? {
         show: true,
         source_id: src.source_id,
-        source_type: src.source_type || (/youtube\.com|youtu\.be/i.test(src.url) ? "video" : "article"),
+        source_type: srcKind === "VIDEO" ? "video" : "article",
+        source_kind: srcKind,
+        cutout_type: cutout.cutout_type === "masthead" ? "masthead" : "proof_crop",
         publisher: src.publisher,
         headline: src.title,
-        date: src.published_date,
+        date: pubDate,
+        published_date: pubDate,
+        date_updated: dateUpdated,
+        date_pill: datePill,
+        date_layer: String(src?.date_layer || cutout.date_layer || "").slice(0, 40),
         url: src.url,
         highlight_quote: quote,
         highlight_phrase: phrase,
+        callout_value: String(cutout.callout_value || "").slice(0, 32),
+        callout_label: String(cutout.callout_label || "").slice(0, 40),
       } : { show: false },
     };
   });
 
   if (sourceList.length && !normalizedScenes.some((s) => s.article_cutout.show)) {
     const src = sourceList[0];
+    const srcKind = classifySourceKind(src, resolvedRecencyMode);
+    const pubDate = src.published_date && !/^date not provided$/i.test(String(src.published_date))
+      ? String(src.published_date)
+      : normalizeSourceDate(src.published_date, src.url, src.excerpt, resolvedRecencyMode);
     normalizedScenes[1].article_cutout = {
       show: true,
       source_id: src.source_id,
-      source_type: src.source_type || "article",
+      source_type: srcKind === "VIDEO" ? "video" : "article",
+      source_kind: srcKind,
+      cutout_type: "proof_crop",
       publisher: src.publisher,
       headline: src.title,
-      date: src.published_date,
+      date: pubDate,
+      published_date: pubDate,
+      date_updated: String(src.date_updated || ""),
+      date_pill: String(src.date_pill || pubDate),
+      date_layer: String(src.date_layer || ""),
       url: src.url,
-      highlight_quote: String(src.excerpt || "").slice(0, 240),
+      highlight_quote: normalizeExcerptText(String(src.excerpt || "")).slice(0, 260),
       highlight_phrase: "",
+      callout_value: "",
+      callout_label: "",
     };
   }
 
@@ -1388,6 +1642,8 @@ function normalizeDraft(input, sources, options = {}) {
     category: `pillar_${resolvedPillarId}`,
     mode: String(input.mode || previousDraft?.mode || "Analysis").slice(0, 60),
     creation_mode: String(previousDraft?.creation_mode || creationMode).slice(0, 40),
+    recency_mode: resolvedRecencyMode,
+    recency_label: resolvedRecencyLabel,
     event: {
       title: String(input.event?.title || input.editorial?.headline || previousDraft?.event?.title || "").slice(0, 220),
       description: String(input.event?.description || previousDraft?.event?.description || "").slice(0, 700),
@@ -1406,14 +1662,24 @@ function normalizeDraft(input, sources, options = {}) {
     },
     cross_domain_chain: normalizeStringArray(input.cross_domain_chain ?? previousDraft?.cross_domain_chain, 6, 180),
     verification: {
-      sources: sourceList.map(({ source_id, source_type, title, url, publisher, published_date }) => ({
-        source_id,
-        source_type: source_type || "article",
-        title,
-        url,
-        publisher,
-        date: published_date,
-      })),
+      sources: sourceList.map((s) => {
+        const kind = classifySourceKind(s, resolvedRecencyMode);
+        const pub = s.published_date && !/^date not provided$/i.test(String(s.published_date))
+          ? String(s.published_date)
+          : normalizeSourceDate(s.published_date, s.url, s.excerpt, resolvedRecencyMode);
+        return {
+          source_id: s.source_id,
+          source_type: kind === "VIDEO" ? "video" : "article",
+          source_kind: kind,
+          title: s.title,
+          url: s.url,
+          publisher: s.publisher,
+          date: pub,
+          published_date: pub,
+          date_updated: String(s.date_updated || ""),
+          date_pill: String(s.date_pill || pub),
+        };
+      }),
       verified_claims: normalizeStringArray(rawVer.verified_claims ?? previousDraft?.verification?.verified_claims, 15, 260),
       unverified_claims: normalizeStringArray(rawVer.unverified_claims ?? previousDraft?.verification?.unverified_claims, 10, 240),
       contradictions: normalizeStringArray(rawVer.contradictions ?? previousDraft?.verification?.contradictions, 8, 240),
@@ -1519,11 +1785,22 @@ function compactDraftForGithubRender(draft) {
 }
 
 async function triggerGithubRender(env, draft) {
+  requireBindings(env, ["GITHUB_PAT", "GITHUB_OWNER", "GITHUB_REPO"]);
   const pat = trimEnv(env.GITHUB_PAT);
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
   const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
   const compact = compactDraftForGithubRender(draft);
-  const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/dispatches`, {
+  if (!Array.isArray(compact?.video_script) || compact.video_script.length !== 5) {
+    throw new Error("Current draft does not have 5 valid video scenes.");
+  }
+  const requestBody = JSON.stringify({ event_type: "render_video", client_payload: { draft: compact } });
+  const payloadBytes = new TextEncoder().encode(requestBody).length;
+  if (payloadBytes > 64000) {
+    throw new Error(`Render payload too large (${payloadBytes} bytes; GitHub limit ~65 KB).`);
+  }
+
+  const endpoint = `https://api.github.com/repos/${owner}/${repo}/dispatches`;
+  const response = await fetch(endpoint, {
     method: "POST",
     headers: {
       authorization: `Bearer ${pat}`,
@@ -1532,9 +1809,16 @@ async function triggerGithubRender(env, draft) {
       "user-agent": "ai-video-engine1-worker",
       "x-github-api-version": "2022-11-28",
     },
-    body: JSON.stringify({ event_type: "render_video", client_payload: { draft: compact } }),
+    body: requestBody,
   });
-  if (!response.ok) throw new Error(`GitHub render dispatch failed (${response.status})`);
+
+  if (response.status !== 204) {
+    let bodyText = "";
+    try { bodyText = (await response.text()).slice(0, 300); } catch { /* ignore */ }
+    logError("github dispatch non-204", new Error(`status=${response.status} bytes=${payloadBytes} body=${bodyText}`));
+    throw new Error(`GitHub HTTP ${response.status}: ${bodyText || "dispatch rejected"}`);
+  }
+  return { status: response.status, payload_bytes: payloadBytes };
 }
 
 function buildGeminiCandidateModels(env, mode = "deep", discovered = []) {
@@ -1578,59 +1862,224 @@ function extractGeminiText(data) {
     .trim();
 }
 
+function extractOutermostJsonSlice(text) {
+  const objStart = text.indexOf("{");
+  const arrStart = text.indexOf("[");
+  let start = -1;
+  let openCh = "";
+  let closeCh = "";
+  if (objStart !== -1 && (arrStart === -1 || objStart < arrStart)) {
+    start = objStart;
+    openCh = "{";
+    closeCh = "}";
+  } else if (arrStart !== -1) {
+    start = arrStart;
+    openCh = "[";
+    closeCh = "]";
+  }
+  if (start === -1) return null;
+
+  // Walk with string awareness to find the matching closing brace/bracket
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === openCh) {
+      depth += 1;
+    } else if (ch === closeCh) {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  const fallbackEnd = text.lastIndexOf(closeCh);
+  return fallbackEnd > start ? text.slice(start, fallbackEnd + 1) : text.slice(start);
+}
+
+function sanitizeJsonText(input) {
+  // Remove BOM and normalize stray zero-width characters
+  let s = String(input || "").replace(/^\uFEFF/, "").replace(/[\u200B-\u200D]/g, "");
+
+  // State-machine pass: escape raw control chars & fix likely unescaped interior quotes inside strings
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === "\n") { out += "\\n"; continue; }
+      if (ch === "\r") { out += "\\r"; continue; }
+      if (ch === "\t") { out += "\\t"; continue; }
+      if (ch.charCodeAt(0) < 0x20) { out += " "; continue; }
+      if (ch === '"') {
+        // Look ahead past whitespace: valid closing quote precedes :, ,, }, ], or end-of-text
+        let j = i + 1;
+        while (j < s.length && (s[j] === " " || s[j] === "\t" || s[j] === "\n" || s[j] === "\r")) j += 1;
+        const next = j < s.length ? s[j] : "";
+        if (next === ":" || next === "," || next === "}" || next === "]" || next === "" || next === '"') {
+          out += '"';
+          inString = false;
+        } else {
+          out += '\\"';
+        }
+        continue;
+      }
+      out += ch;
+    } else {
+      if (ch === '"') {
+        inString = true;
+        out += ch;
+      } else if (ch === "/" && s[i + 1] === "/") {
+        while (i < s.length && s[i] !== "\n") i += 1;
+      } else if (ch === "/" && s[i + 1] === "*") {
+        i += 2;
+        while (i < s.length && !(s[i] === "*" && s[i + 1] === "/")) i += 1;
+        i += 1;
+      } else if (ch === "\u201c" || ch === "\u201d") {
+        out += '"';
+      } else {
+        out += ch;
+      }
+    }
+  }
+
+  // Strip trailing commas before } or ] (repeated in case of nested trailing commas)
+  let cleaned = out;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cleaned.replace(/,(\s*[}\]])/g, "$1");
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  return cleaned;
+}
+
 function parseJsonSafe(rawText) {
   const trimmed = String(rawText || "").trim();
   if (!trimmed) throw new Error("Gemini returned an empty response");
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenced) return JSON.parse(fenced[1].trim());
-    const start = trimmed.indexOf("{");
-    const end = trimmed.lastIndexOf("}");
-    if (start !== -1 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
-    throw new Error("Gemini returned invalid JSON");
+
+  const candidates = [];
+  candidates.push(trimmed);
+
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) candidates.push(fenced[1].trim());
+
+  const strippedFences = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  if (strippedFences !== trimmed) candidates.push(strippedFences);
+
+  for (const base of [...candidates]) {
+    const slice = extractOutermostJsonSlice(base);
+    if (slice && !candidates.includes(slice)) candidates.push(slice);
   }
+
+  let lastErr = null;
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch (err) {
+      lastErr = err;
+    }
+    try {
+      return JSON.parse(sanitizeJsonText(candidate));
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("Gemini returned invalid JSON");
+}
+
+function delayMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function callGeminiWithFallback(env, prompt, options = {}) {
   requireBindings(env, ["GEMINI_API_KEY"]);
   const apiKey = trimEnv(env.GEMINI_API_KEY);
   const { mode = "deep", responseJson = true, maxOutputTokens = 8192 } = options;
+  const effectiveMaxTokens = responseJson ? Math.max(8192, maxOutputTokens) : maxOutputTokens;
   const attempts = [];
   let discoveredModels = [];
 
   const tryModel = async (model) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: mode === "fast" ? 0.2 : 0.35,
-          maxOutputTokens,
-          ...(responseJson ? { responseMimeType: "application/json" } : {}),
-        },
-      }),
-    });
-    if (!response.ok) {
-      let detail = "";
+    const isSlowPrimary = /hydrogen/i.test(model);
+    const maxRetries = isSlowPrimary ? 1 : 2;
+    for (let retry = 0; retry < maxRetries; retry += 1) {
+      let response;
       try {
-        const errData = await response.json();
-        detail = String(errData?.error?.message || "").slice(0, 160);
-      } catch { /* ignore */ }
-      attempts.push({ model, status: response.status, error: detail || `HTTP ${response.status}` });
-      return null;
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+          signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: mode === "fast" ? 0.2 : 0.35,
+              maxOutputTokens: effectiveMaxTokens,
+              ...(responseJson ? { responseMimeType: "application/json" } : {}),
+            },
+          }),
+        });
+      } catch (fetchErr) {
+        const msg = fetchErr?.name === "TimeoutError" || fetchErr?.name === "AbortError"
+          ? "Timeout after 15s"
+          : String(fetchErr?.message || fetchErr).slice(0, 120);
+        attempts.push({ model, status: "TIMEOUT", retry, error: msg });
+        return null; // Immediately fail over to next model (e.g. gemini-3.8-flash)
+      }
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const errData = await response.json();
+          detail = String(errData?.error?.message || "").slice(0, 160);
+        } catch { /* ignore */ }
+        attempts.push({ model, status: response.status, retry, error: detail || `HTTP ${response.status}` });
+        // Immediate failover on 503 from gemini-4-hydrogen (prevents 2x28s overload hangs)
+        if (response.status === 503 && isSlowPrimary) {
+          return null;
+        }
+        // Brief backoff on transient 502/503 only on fast secondary models
+        if ((response.status === 502 || response.status === 503) && retry === 0 && !isSlowPrimary) {
+          await delayMs(650);
+          continue;
+        }
+        return null;
+      }
+      const data = await response.json();
+      const finishReason = data?.candidates?.[0]?.finishReason || "";
+      const text = extractGeminiText(data);
+      if (!text) {
+        attempts.push({ model, status: 200, retry, error: `Empty response (${finishReason || "no text"})` });
+        return null;
+      }
+      if (finishReason === "MAX_TOKENS") {
+        logError("gemini output truncated", new Error(`model=${model} hit MAX_TOKENS (${effectiveMaxTokens})`));
+      }
+      attempts.push({ model, status: 200, ok: true, finishReason });
+      return { model, text, finishReason, attempts, discoveredModels };
     }
-    const data = await response.json();
-    const text = extractGeminiText(data);
-    if (!text) {
-      attempts.push({ model, status: 200, error: "Empty response after stripping thought parts" });
-      return null;
-    }
-    attempts.push({ model, status: 200, ok: true });
-    return { model, text, attempts, discoveredModels };
+    return null;
   };
 
   for (const model of buildGeminiCandidateModels(env, mode)) {
@@ -1656,9 +2105,34 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
   throw err;
 }
 
+async function callGeminiJsonWithRepair(env, prompt, options = {}) {
+  const maxOutputTokens = Math.max(8192, options.maxOutputTokens || 8192);
+  const first = await callGeminiWithFallback(env, prompt, {
+    mode: options.mode || "deep",
+    responseJson: true,
+    maxOutputTokens,
+  });
+  try {
+    return { ...first, parsed: parseJsonSafe(first.text), repaired: false };
+  } catch (firstErr) {
+    const parseMsg = firstErr instanceof Error ? firstErr.message.slice(0, 220) : String(firstErr).slice(0, 220);
+    logError("gemini JSON parse failed, running 1-shot repair", new Error(parseMsg));
+    const repairPrompt = `Fix the following malformed JSON and return ONLY strictly valid JSON with the exact same keys and data preserved. Do not add commentary or markdown fences.
+Parse error: ${parseMsg}
+Malformed JSON:
+${first.text.slice(0, 22000)}`;
+    const repaired = await callGeminiWithFallback(env, repairPrompt, {
+      mode: "fast",
+      responseJson: true,
+      maxOutputTokens: Math.max(8192, maxOutputTokens),
+    });
+    return { ...repaired, parsed: parseJsonSafe(repaired.text), repaired: true };
+  }
+}
+
 async function callGeminiJson(env, prompt, options = {}) {
-  const result = await callGeminiWithFallback(env, prompt, { responseJson: true, ...options });
-  return parseJsonSafe(result.text);
+  const result = await callGeminiJsonWithRepair(env, prompt, options);
+  return result.parsed;
 }
 
 // Styled pure-JS multi-page A4 PDF brief (595 x 842 pt)
@@ -1718,10 +2192,11 @@ function buildBriefPdf(draft) {
 
   newPage(true);
 
-  stream += `0.955 0.945 0.91 rg\n${MX} ${y - 32} ${CW} 38 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 32} ${CW} 38 re S\n`;
+  stream += `0.955 0.945 0.91 rg\n${MX} ${y - 44} ${CW} 50 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 44} ${CW} 50 re S\n`;
   stream += pdfText("/F2", 8.0, MX + 10, y - 9, sanitizePdfText(`STATUS: HUMAN REVIEW REQUIRED  |  VOICE: ${draft.video_config?.voice_id} (${draft.video_config?.voice_rate}, ${draft.video_config?.voice_pitch})`), [0.08, 0.08, 0.08]);
-  stream += pdfText("/F1", 7.8, MX + 10, y - 23, sanitizePdfText(`Cover Title: "${draft.cover_config?.title}"  |  Ambient Bed: ${draft.video_config?.ambient_audio ? "ON" : "OFF"}  |  Sources: ${(draft.verification?.sources || []).length}  |  Runner: ${draft.metadata?.runner || "worker"}`), [0.24, 0.24, 0.24]);
-  y -= 50;
+  stream += pdfText("/F1", 7.8, MX + 10, y - 22, sanitizePdfText(`Cover Title: "${draft.cover_config?.title}"  |  Ambient Bed: ${draft.video_config?.ambient_audio ? "ON" : "OFF"}  |  Sources: ${(draft.verification?.sources || []).length}  |  Runner: ${draft.metadata?.runner || "worker"}`), [0.24, 0.24, 0.24]);
+  stream += pdfText("/F2", 7.6, MX + 10, y - 35, sanitizePdfText(draft.recency_label || (draft.recency_mode === "news" ? "Recency mode: News" : "Recency mode: Deep Research — foundational dates allowed")), [0.42, 0.31, 0.05]);
+  y -= 62;
 
   section("1. CORE BRIEF & CHAIN OF CONSEQUENCE");
   para(draft.editorial?.summary || "", { label: "Summary" });
@@ -1750,8 +2225,9 @@ function buildBriefPdf(draft) {
       const barRgb = scene.tone_accent === "crimson" ? "0.698 0.227 0.227" : "0.831 0.686 0.216";
       stream += `0.055 0.06 0.07 rg\n${MX + 8} ${y - boxH + 6} ${CW - 16} ${boxH} re f\n${barRgb} rg\n${MX + 8} ${y - boxH + 6} 3.5 ${boxH} re f\n`;
       let cy = y - 6;
-      const badge = cutout.source_type === "video" ? "YOUTUBE CAPTION CUTOUT" : "POSTER ARTICLE CUTOUT";
-      stream += pdfText("/F2", 7.1, MX + 18, cy, sanitizePdfText(`${badge}  |  ${cutout.publisher}  |  ${cutout.date}`).slice(0, 96), [0.831, 0.686, 0.216]);
+      const badge = cutout.source_kind ? `${cutout.source_kind} CUTOUT` : (cutout.source_type === "video" ? "VIDEO CUTOUT" : "POSTER CUTOUT");
+      const pubLineDate = cutout.date_updated ? `Published ${cutout.published_date || cutout.date} | Updated ${cutout.date_updated}` : `${cutout.published_date || cutout.date || "Date unverified"}`;
+      stream += pdfText("/F2", 7.1, MX + 18, cy, sanitizePdfText(`${badge}  |  ${cutout.publisher}  |  ${pubLineDate}`).slice(0, 96), [0.831, 0.686, 0.216]);
       cy -= 11;
       for (const hl of hLines) { stream += pdfText("/F2", 7.8, MX + 18, cy, hl, [1, 1, 1]); cy -= 10.5; }
       for (const ql of qLines) { stream += pdfText("/F1", 7.5, MX + 18, cy, ql, [0.92, 0.85, 0.60]); cy -= 10.5; }
@@ -1769,12 +2245,16 @@ function buildBriefPdf(draft) {
   y -= 6;
 
   section("4. VERIFICATION & SOURCES");
+  para(draft.recency_label || (draft.recency_mode === "news" ? "Recency mode: News" : "Recency mode: Deep Research — foundational dates allowed"), { label: "Date Policy", font: "/F2", size: 8.1, color: [0.35, 0.26, 0.05] });
   para(draft.verification?.confidence || "", { label: "Confidence", font: "/F2", size: 8.3 });
   for (const c of draft.verification?.limitations_and_uncertainty || []) {
     para(`Caution: ${c}`, { size: 7.9, color: [0.46, 0.24, 0.05], indent: 6, leading: 11.2 });
   }
   for (const s of draft.verification?.sources || []) {
-    para(`[${s.source_id}] (${s.source_type === "video" ? "VIDEO" : "WEB"}) ${s.publisher} (${s.date}) - ${s.title}`, { font: "/F2", size: 7.8, leading: 10.8 });
+    const kind = s.source_kind || (s.source_type === "video" ? "VIDEO" : "WEB");
+    const pubDate = s.published_date || s.date || "Date unverified";
+    const dateTag = s.date_updated ? `Published: ${pubDate} | Updated: ${s.date_updated}` : `Published: ${pubDate}`;
+    para(`[${s.source_id}] [${kind}] ${s.publisher} (${dateTag}) - ${s.title}`, { font: "/F2", size: 7.8, leading: 10.8 });
     para(s.url || "", { size: 7.2, leading: 9.8, color: [0.25, 0.35, 0.55], indent: 10 });
   }
   y -= 6;
