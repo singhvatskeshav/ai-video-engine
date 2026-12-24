@@ -30,9 +30,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: requirements-research.txt
 
-      - name: Install research & date-extraction packages
-        run: python -m pip install requests youtube-transcript-api pymupdf htmldate trafilatura yt-dlp
+      - name: Install pinned research & date-extraction packages
+        run: python -m pip install -r requirements-research.txt
 
       - name: Prepare job payload
         env:
@@ -52,4 +53,15 @@ jobs:
       - name: Run multi-platform research & deliver brief to Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SUPADATA_API_KEY: ${{ secrets.SUPADATA_API_KEY }}
+          TAVILY_SEARCH_DEPTH: ${{ vars.TAVILY_SEARCH_DEPTH || 'smart' }}
         run: python deep_research.py --job job.json
+
+      - name: Archive text-only Engine 2 research dossier
+        if: always() && hashFiles('research_archive/*.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: research-dossier-${{ github.run_number }}
+          path: research_archive/*.json
+          if-no-files-found: ignore
+          retention-days: 30

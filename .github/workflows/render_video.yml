@@ -9,13 +9,38 @@ on:
         description: JSON for a reviewed five-scene 9:16 Reel draft
         required: true
         type: string
+      patch_mode:
+        description: Set true to re-render only changed scenes using cached patch bundle
+        required: false
+        default: false
+        type: boolean
+      patch_scenes:
+        description: Optional comma-separated scene numbers (e.g. 2 or 2,4)
+        required: false
+        default: ""
+        type: string
+      patch_range:
+        description: Optional timestamp range (e.g. 0:12-0:14)
+        required: false
+        default: ""
+        type: string
+      override_theme:
+        description: Optional theme override (editorial_news, infra_tech, markets_capital, policy_power, mindset_agency)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: render-${{ github.event.client_payload.draft.news_id || github.run_id }}
   cancel-in-progress: false
+
+env:
+  HYPERFRAMES_NO_TELEMETRY: "1"
+  DO_NOT_TRACK: "1"
 
 jobs:
   render:
@@ -24,6 +49,19 @@ jobs:
     steps:
       - name: Check out renderer
         uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22 (HyperFrames CLI + GSAP)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Node compositor packages (HyperFrames + GSAP)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
@@ -52,7 +90,7 @@ jobs:
 
       - name: Cache Playwright Chromium
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
@@ -65,12 +103,18 @@ jobs:
             python -m playwright install-deps chromium
           fi
 
-      - name: Prepare reviewed draft
+      - name: Prepare reviewed draft & patch metadata
+        id: meta
         env:
           DRAFT_JSON: ${{ github.event_name == 'repository_dispatch' && toJson(github.event.client_payload.draft) || inputs.draft_json }}
+          PATCH_EVENT: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.patch || false) || inputs.patch_mode }}
+          PATCH_SCENES: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.patch_scenes || '') || inputs.patch_scenes }}
+          PATCH_RANGE: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.patch_range || '') || inputs.patch_range }}
+          OVERRIDE_THEME: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.override_theme || '') || inputs.override_theme }}
+          OVERRIDE_LANG: ${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.override_lang || '') || '' }}
         run: |
           python - <<'PY'
-          import json, os
+          import json, os, re
           from pathlib import Path
 
           raw = os.environ.get("DRAFT_JSON", "")
@@ -78,17 +122,87 @@ jobs:
               raise SystemExit("No draft JSON was provided.")
           draft = json.loads(raw)
           Path("draft.json").write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+          nid = re.sub(r"[^A-Za-z0-9_-]", "_", str(draft.get("news_id") or "latest"))
+          patch_flag = str(os.environ.get("PATCH_EVENT", "false")).lower() == "true"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"news_id={nid}\n")
+              out.write(f"patch_mode={'true' if patch_flag else 'false'}\n")
+              out.write(f"patch_scenes={os.environ.get('PATCH_SCENES', '').strip()}\n")
+              out.write(f"patch_range={os.environ.get('PATCH_RANGE', '').strip()}\n")
+              out.write(f"override_theme={os.environ.get('OVERRIDE_THEME', '').strip()}\n")
+              out.write(f"override_lang={os.environ.get('OVERRIDE_LANG', '').strip()}\n")
           PY
 
-      - name: Render 1080x1920 Reel + 9:16 Cover PNG + Delivery Pack
+      - name: Restore card-free patch bundle (when patching)
+        if: steps.meta.outputs.patch_mode == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .patch_restore
+          ART_ID=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=patch-bundle-${{ steps.meta.outputs.news_id }}" --jq '.artifacts | map(select(.expired==false)) | sort_by(.created_at) | last | .id // empty')
+          if [ -n "$ART_ID" ]; then
+            echo "Restoring patch bundle artifact $ART_ID"
+            gh api "repos/${{ github.repository }}/actions/artifacts/$ART_ID/zip" > .patch_restore/bundle.zip
+            python -c "import zipfile; zipfile.ZipFile('.patch_restore/bundle.zip').extractall('.patch_restore')"
+            rm -f .patch_restore/bundle.zip
+          else
+            echo "No cached patch bundle found for patch-bundle-${{ steps.meta.outputs.news_id }}; running full render."
+          fi
+
+      - name: Check artifact storage budget (GitHub Free 500 MB guard)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TOTAL_MB=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '([.artifacts[] | select(.expired==false) | .size_in_bytes] | add // 0) / 1048576 | floor')
+          echo "Active repository artifacts: ${TOTAL_MB:-0} MB / 500 MB free cap"
+          if [ "${TOTAL_MB:-0}" -ge 350 ]; then
+            echo "::warning::Artifact storage is ${TOTAL_MB} MB (>=350 MB). Consider waiting for 3-day expiry or clearing old artifacts."
+          fi
+
+      - name: Render 1080x1920 Reel (v4 Theme-Adaptive HTML/CSS/GSAP + Auto-QA)
         env:
           COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           BRAND_HANDLE: ${{ vars.BRAND_HANDLE }}
-        run: python render.py --input draft.json --output output/video.mp4 --cover output/cover.png
+          HYPERFRAMES_NO_TELEMETRY: "1"
+          DO_NOT_TRACK: "1"
+          PATCH_MODE: ${{ steps.meta.outputs.patch_mode }}
+          PATCH_SCENES: ${{ steps.meta.outputs.patch_scenes }}
+          PATCH_RANGE: ${{ steps.meta.outputs.patch_range }}
+          OVERRIDE_THEME: ${{ steps.meta.outputs.override_theme }}
+          OVERRIDE_LANG: ${{ steps.meta.outputs.override_lang }}
+        run: |
+          python - <<'PY'
+          import os, subprocess
+          from pathlib import Path
 
-      - name: Save video & cover artifacts
+          cmd = [
+              "python", "render.py",
+              "--input", "draft.json",
+              "--output", "output/video.mp4",
+              "--cover", "output/cover.png",
+              "--save-bundle", ".patch_out",
+          ]
+          if os.environ.get("PATCH_MODE") == "true" and Path(".patch_restore/video_spec.json").exists():
+              cmd += ["--patch", "--patch-bundle", ".patch_restore"]
+          if os.environ.get("PATCH_SCENES", "").strip():
+              cmd += ["--patch-scenes", os.environ["PATCH_SCENES"].strip()]
+          if os.environ.get("PATCH_RANGE", "").strip():
+              cmd += ["--patch-range", os.environ["PATCH_RANGE"].strip()]
+          if os.environ.get("OVERRIDE_THEME", "").strip():
+              cmd += ["--theme", os.environ["OVERRIDE_THEME"].strip()]
+          if os.environ.get("OVERRIDE_LANG", "").strip():
+              cmd += ["--lang", os.environ["OVERRIDE_LANG"].strip()]
+          raise SystemExit(subprocess.run(cmd).returncode)
+          PY
+
+      - name: Save video & cover artifacts (3-day free-tier retention)
         if: always() && hashFiles('output/video.mp4') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -96,5 +210,15 @@ jobs:
           path: |
             output/video.mp4
             output/cover.png
+            .patch_out/qa_report.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
+
+      - name: Save card-free --patch cache bundle (3-day retention)
+        if: success() && hashFiles('.patch_out/video_spec.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: patch-bundle-${{ steps.meta.outputs.news_id }}
+          path: .patch_out/
+          if-no-files-found: warn
+          retention-days: 3
