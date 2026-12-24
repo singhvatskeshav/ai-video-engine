@@ -1,23 +1,22 @@
-# AI Video Intelligence Engine — Engine 1 (Daily 60s Reels & Shorts)
+# AI Video Intelligence Engine — Engine 1 v4.2 (Daily 60s Reels & Shorts)
 
-- **Format:** Strictly `9:16` vertical (`1080×1920`), **45–58 seconds (hard cap ≤60s)**
-- **Daily Schedule (1 single Cloudflare cron: `30 3,9,15 * * *` UTC):**
+- **Format:** Strictly `9:16` vertical (`1080×1920`), **42–50 seconds target (`100–122` spoken words, hard cap ≤60s)**
+- **Daily Schedule (single Cloudflare cron: `30 3,9,15 * * *` UTC):**
   - `9:00 AM IST` (`03:30 UTC`) → **Pillar 1:** Hidden Shifts & Power Structures
   - `3:00 PM IST` (`09:30 UTC`) → **Pillar 2:** Leverage, Business & Future-Proof Strategy
   - `9:00 PM IST` (`15:30 UTC`) → **Pillar 3:** High-Agency Psychology & Execution Habits
-- **Live Cloudflare Worker:** `https://video.peacefulife0.workers.dev/` (deployed with `AI` FLUX binding, `VIDEO_DRAFTS` KV, `gemini-4-hydrogen` priority chain, and Telegram webhook live)
-- **Active Gemini Free-Tier Chain:** `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` (+ auto-discovery fallback; zero retired models)
-- **Visual & Audio Standard:**
-  - `#0A0A0A` matte black, `#FFFFFF` crisp white, `#D4AF37` muted gold, `#B23A3A` muted crimson (risk/danger only)
-  - Minimalist **Cloudflare Workers AI FLUX** + sharp editorial typography **9:16 Cover PNG** on every Reel
-  - Poster-style Nitish Rajput dark-glass **article & YouTube-caption cutouts** with animated **`#D4AF37` gold highlighter sweep** (zero paper animations)
-  - Word-by-word synced **kinetic captions** (`Edge-TTS WordBoundary` + `gTTS` fallback)
-  - Slow-panning **Coverr** B-roll (+ bespoke matte-black canvas fallback), dark ambient bed + light documentary SFX, compressed `<45 MB`
-- **Deep Multi-Platform Research (`deep_research.py`):** Runs on GitHub Actions (zero 30s cutoff, **zero extra GitHub secrets** via HMAC-signed Worker proxy), combining Tavily primary web search, YouTube video/interview search, Tavily `/extract`, real **YouTube caption/transcript retrieval**, and **3 dedicated Gemini passes** (50-rule Evidence Auditor → Observatory Flow Restructurer → Visual/Cover Art Director).
-- **3 On-Demand Modes in Telegram:**
-  1. Topic On-Demand (`Research India's grid bottleneck from AI data centers`)
-  2. Guided On-Demand (`Make a Reel on X, argue Y angle, use [link]`)
-  3. Bring-Your-Own-Script (`Use my exact script: ...` or `Polish my script: ...`)
-- **Queue Cursor Controls:** `Skip` · `Go back` · `Jump to Pillar 2` · `Reset` · `Status`
-- **Future Engine 2 Bridge:** `POST /ingest-longform` placeholder + KV `longform_clip_queue`
-- **Manual GitHub Upload:** See [`GITHUB_UPLOAD_GUIDE.md`](GITHUB_UPLOAD_GUIDE.md) for click-by-click steps.
+- **Live Cloudflare Worker:** `https://video.peacefulife0.workers.dev/` (`spec_version: 2026-12-24-engine1-v4.2`)
+- **Theme-Adaptive HTML/CSS/GSAP Compositor (`html_compositor.py`):**
+  - 5 editorial themes in `config/themes.json`: `editorial_news`, `infra_tech`, `markets_capital`, `policy_power`, `mindset_agency`
+  - HyperFrames CLI primary (`HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`) with deterministic `playwright_gsap` fallback
+  - Strict Reels/Shorts safe zone: top 5-step progress rail (`Y=214..252`), charts/zoomed proof cards/captions/watermark inside `X=65..888, Y=260..1248`, pure full-bleed motion wash in `Y=1248..1920` (no bottom waveform or text)
+  - 5 animated explainers (`flowchart` node-by-node beat reveal, `comparison_bars`, `analogy_card`, `stakeholder_map`, `case_timeline`)
+- **Dual-Script Hinglish & Sound Design:**
+  - Roman Hinglish `spoken_display` captions (strictly time-synced 2–4 word beats, `<=3.0s` cap verified by `qa_gate.py`)
+  - Devanagari+English `tts_script` with pronunciation preprocessor (acronyms, hyphens, Indian units) + silence trimming (`>0.18s`)
+  - Voice adapter: optional Sarvam AI `bulbul:v4-flash` (`enable_preprocessing=true`) → zero-cost `edge-tts` (`hi-IN-MadhurNeural` / `en-IN-PrabhatNeural`) → `gTTS`
+  - Audible-on-phone ambient bed ducked to `-24 dB` under narration + subtle micro-SFX
+- **Frozen v3 Outputs:** Minimalist FLUX `9:16` Cover PNG (`render_minimalist_cover`) and 3rd Telegram Publishing Pack (`build_publishing_pack`; appends `"Videos by Coverr (coverr.co)"` footer only when Coverr clips were used). Zero auto-upload code.
+- **Required Secrets (Cloudflare):** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `GITHUB_PAT`, `COVERR_API_KEY`, `ADMIN_SECRET` (protects `/test-brief`, `/setup-webhook`, `/check-cover`, `/check-gemini`), `ENGINE_INTERNAL_SECRET` (decoupled HMAC for `/api/research-step/*`, `/cover-asset/*`, `/ingest-longform`).
+- **Optional Secrets (GitHub Actions):** `SARVAM_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `SUPADATA_API_KEY`, `YOUTUBE_API_KEY`.
+- **Voice Calibration & Helpers:** `voice_style_card.json`, `topic_radar.py`, `build_engine2_outline.py`, `qa_gate.py`, and `--patch` artifact cache (`retention-days: 3`).

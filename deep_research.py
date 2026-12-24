@@ -117,7 +117,115 @@ BANNED_CLICHES = [
     "at the end of the day",
     "needless to say",
     "it's important to note",
+    "task homogenization",
+    "structural bifurcation",
+    "wage premium command",
+    "exogenous shock",
+    "paradigm shift",
 ]
+
+DOMAIN_TIER1_PRIMARY = {
+    "citigroup.com", "citi.com", "jpmorgan.com", "jpmorganchase.com", "rbi.org.in",
+    "sebi.gov.in", "pib.gov.in", "imf.org", "oecd.org", "worldbank.org", "bis.org",
+    "sec.gov", "federalreserve.gov", "nber.org", "cea.nic.in", "powermin.gov.in",
+    "finmin.nic.in", "mospi.gov.in", "nature.com", "science.org", "arxiv.org",
+    "iea.org", "ecb.europa.eu", "bankofengland.co.uk", "imf.org", "ssrn.com",
+}
+DOMAIN_TIER2_INSTITUTIONAL = {
+    "reuters.com", "bloomberg.com", "ft.com", "economist.com", "livemint.com",
+    "business-standard.com", "thehindu.com", "economictimes.indiatimes.com",
+    "cnbc.com", "apnews.com", "wsj.com", "bbc.com", "mckinsey.com", "bcg.com",
+    "goldmansachs.com", "morganstanley.com", "pwc.com", "deloitte.com", "brookings.edu",
+    "carnegieendowment.org", "indianexpress.com", "moneycontrol.com", "hbr.org",
+}
+DOMAIN_TIER3_DEMOTED = {
+    "quintedge.com", "note.com", "linkedin.com", "medium.com", "ensureias.com",
+    "legacyias.com", "drishtiias.com", "scribd.com", "quora.com", "slideshare.net",
+    "geeksforgeeks.org", "brainly.in", "toppr.com", "substack.com",
+}
+
+DEFAULT_WORKER_ORIGIN_ALLOWLIST = ("video.peacefulife0.workers.dev",)
+
+
+def validate_worker_origin(origin: str) -> str:
+    """P1-03: Enforce https:// + host allowlist before sending HMAC-signed traffic."""
+    raw = str(origin or "").strip().rstrip("/")
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        raise ValueError(f"Rejected insecure or invalid worker_origin: {raw[:80]}")
+    extra = [h.strip().lower() for h in os.getenv("WORKER_ORIGIN_ALLOWLIST", "").split(",") if h.strip()]
+    allowed_exact = set(DEFAULT_WORKER_ORIGIN_ALLOWLIST) | set(extra)
+    if host in allowed_exact or host.endswith(".workers.dev"):
+        return raw
+    raise ValueError(f"worker_origin host '{host}' not in allowlist")
+
+
+def score_domain_authority(url: str) -> int:
+    """P1-01: Rank primary institutions above coaching/SEO blogs (e.g. quintedge.com)."""
+    host = (urlparse(str(url or "")).hostname or "").lower().removeprefix("www.")
+    if not host:
+        return 0
+    if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER3_DEMOTED):
+        return -8
+    if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER1_PRIMARY):
+        return 10
+    if host.endswith((".gov", ".gov.in", ".nic.in", ".edu", ".ac.in", ".int")):
+        return 9
+    if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER2_INSTITUTIONAL):
+        return 5
+    if host.endswith(".org"):
+        return 4
+    if "investopedia.com" in host:
+        return -2
+    return 1
+
+
+def _canonical_url(url: str) -> str:
+    parsed = urlparse(str(url or "").strip().lower())
+    host = (parsed.hostname or "").removeprefix("www.")
+    path = parsed.path.rstrip("/")
+    return f"{host}{path}" if host else ""
+
+
+def _headline_tokens(text: str) -> set[str]:
+    stop = {"the", "and", "for", "with", "that", "from", "this", "into", "over", "how", "why", "what", "are", "was", "has", "have", "its", "their"}
+    return {t for t in re.findall(r"[a-z0-9]{3,}", str(text or "").lower()) if t not in stop}
+
+
+def compute_duplicate_overlap(
+    headline: str,
+    entities: list[str],
+    source_urls: list[str],
+    history: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """P1-13: Deterministic headline/entity Jaccard + canonical URL duplicate detector (>0.55)."""
+    cur_toks = _headline_tokens(headline)
+    cur_ents = {str(e).strip().lower() for e in (entities or []) if str(e).strip()}
+    cur_urls = {_canonical_url(u) for u in (source_urls or []) if _canonical_url(u)}
+    best_score = 0.0
+    best_match = ""
+    url_dup = False
+    for h in history or []:
+        h_head = str(h.get("headline") or "")
+        h_toks = _headline_tokens(h_head)
+        j_head = (len(cur_toks & h_toks) / max(1, len(cur_toks | h_toks))) if (cur_toks and h_toks) else 0.0
+        h_ents = {str(e).strip().lower() for e in (h.get("entities") or []) if str(e).strip()}
+        j_ent = (len(cur_ents & h_ents) / max(1, len(cur_ents | h_ents))) if (cur_ents and h_ents) else 0.0
+        score = max(j_head, 0.65 * j_head + 0.35 * j_ent)
+        h_urls = {_canonical_url(u) for u in (h.get("source_urls") or []) if _canonical_url(u)}
+        if cur_urls and h_urls and (cur_urls & h_urls):
+            url_dup = True
+            score = max(score, 0.85)
+        if score > best_score:
+            best_score = score
+            best_match = h_head[:90]
+    return {
+        "is_duplicate_risk": best_score > 0.55 or url_dup,
+        "max_similarity": round(best_score, 3),
+        "url_overlap": url_dup,
+        "matched_headline": best_match,
+    }
 
 MONTH_MAP = {
     "jan": 1, "january": 1,
@@ -466,8 +574,8 @@ def classify_recency_mode(job: dict[str, Any], pillar: dict[str, Any]) -> dict[s
         text,
     )
     news_signals = re.search(
-        r"\b(today|yesterday|this\s+week|breaking|latest|just\s+announced|current\s+event|news|update|this\s+month|"
-        r"recent|2026|now|announcement|earnings|budget|policy\s+just|surge|crisis)\b",
+        rf"\b(today|yesterday|this\s+week|breaking|latest|just\s+announced|current\s+event|news|update|this\s+month|"
+        rf"recent|{NOW_UTC.year}|now|announcement|earnings|budget|policy\s+just|surge|crisis)\b",
         text,
     )
     week_signal = re.search(r"\b(today|yesterday|this\s+week|past\s+week|last\s+7\s+days|breaking)\b", text)
@@ -763,8 +871,32 @@ def extract_date_via_pdf(url: str, timeout: int = 14) -> tuple[str | None, str, 
         return None, "none", None
 
 
+def fetch_youtube_metadata_api(video_url: str, timeout: int = 8) -> tuple[str | None, str]:
+    """Optional YouTube Data API v3 videos.list fallback (YOUTUBE_API_KEY env var)."""
+    api_key = os.getenv("YOUTUBE_API_KEY", "").strip()
+    vid = extract_youtube_video_id(video_url)
+    if not api_key or not vid:
+        return None, "none"
+    try:
+        resp = requests.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "snippet", "id": vid, "key": api_key},
+            timeout=timeout,
+        )
+        if not resp.ok:
+            print(f"YouTube Data API skipped ({vid}): HTTP {resp.status_code}")
+            return None, "none"
+        items = resp.json().get("items") or []
+        if items:
+            pub = str((items[0].get("snippet") or {}).get("publishedAt") or "")
+            return normalize_date_str(pub)
+    except Exception as exc:
+        print(f"YouTube Data API skipped ({vid}): {exc.__class__.__name__}")
+    return None, "none"
+
+
 def extract_date_via_ytdlp(video_url: str, timeout: int = 12) -> tuple[str | None, str]:
-    """Layer 5: YouTube upload_date via yt-dlp CLI (graceful fallback if blocked)."""
+    """Layer 5: YouTube upload_date via yt-dlp CLI with stderr logging + API fallback."""
     try:
         proc = subprocess.run(
             ["yt-dlp", "--no-playlist", "--skip-download", "--print", "%(upload_date>%Y-%m-%d)s", video_url],
@@ -775,9 +907,11 @@ def extract_date_via_ytdlp(video_url: str, timeout: int = 12) -> tuple[str | Non
         if proc.returncode == 0 and proc.stdout.strip():
             line = proc.stdout.strip().splitlines()[0].strip()
             return normalize_date_str(line)
-    except Exception:
-        pass
-    return None, "none"
+        clean_err = re.sub(r"\s+", " ", proc.stderr or "")[:160]
+        print(f"yt-dlp date check rc={proc.returncode} stderr={clean_err}")
+    except Exception as exc:
+        print(f"yt-dlp date check failed ({exc.__class__.__name__})")
+    return fetch_youtube_metadata_api(video_url)
 
 
 def extract_verified_source_date(item: dict[str, Any], recency_mode: str = "deep_research", *, allow_network: bool = True) -> dict[str, Any]:
@@ -1056,6 +1190,15 @@ def gather_multiplatform_sources(
             r["pass_origin"] = "counter_evidence"
             counter_list.append(r)
 
+    # P1-01: Rank Pass 1 & Pass 3 by domain authority tier BEFORE slicing quotas!
+    def _rank_key(item: dict[str, Any]) -> tuple[int, int]:
+        auth = score_domain_authority(str(item.get("url") or ""))
+        has_date = 1 if normalize_date_str(str(item.get("published_date") or ""))[0] else 0
+        return (auth, has_date)
+
+    primary_list.sort(key=_rank_key, reverse=True)
+    counter_list.sort(key=_rank_key, reverse=True)
+
     # Reserve explicit per-pass quotas BEFORE slicing (guarantees counter-evidence reaches Gemini!)
     collected: list[dict[str, Any]] = []
     collected.extend(user_list)
@@ -1116,10 +1259,12 @@ def gather_multiplatform_sources(
         if len(yt_urls) >= 3:
             break
 
+    yt_with_caps = 0
     for yt_url in yt_urls:
         transcript = fetch_youtube_captions(yt_url, max_chars=1500)
         if not transcript:
             continue
+        yt_with_caps += 1
         matched = False
         for item in collected:
             if str(item.get("url")) == yt_url:
@@ -1141,14 +1286,27 @@ def gather_multiplatform_sources(
                 "transcript_excerpt": transcript,
             })
 
+    # P0-06: Cap YouTube items at 2 when zero captions were extracted so dead YT links don't crowd primary reports
+    if yt_with_caps == 0:
+        kept_yt = 0
+        pruned: list[dict[str, Any]] = []
+        for item in collected:
+            if extract_youtube_video_id(str(item.get("url") or "")):
+                if kept_yt >= 2:
+                    continue
+                kept_yt += 1
+            pruned.append(item)
+        collected = pruned
+
     deduped = dedupe_sources(collected)[:14]
     print(f"Tavily credit estimate (depth={depth_mode}): ~{tavily_credits} credit(s) | supadata_used={_SUPADATA_STATE['used']}/{SUPADATA_CALLS_CAP}")
     print("Pass 5: Running 5-layer real publication date extraction chain...")
     verified: list[dict[str, Any]] = []
     for item in deduped:
         enriched = extract_verified_source_date(item, recency_mode=recency["mode"], allow_network=True)
+        enriched["authority_score"] = score_domain_authority(str(enriched.get("url") or ""))
         print(
-            f"  [{enriched['source_id']}] ({enriched.get('pass_origin', 'primary')}) {enriched['source_kind']} | {enriched['published_date']} "
+            f"  [{enriched['source_id']}] ({enriched.get('pass_origin', 'primary')}, auth={enriched['authority_score']}) {enriched['source_kind']} | {enriched['published_date']} "
             f"(layer={enriched['date_layer']}{', updated=' + enriched['date_updated'] if enriched['date_updated'] else ''}) | {enriched['publisher']}"
         )
         verified.append(enriched)
@@ -1243,30 +1401,35 @@ Return STRICT JSON only:
         else "LANGUAGE = ENGLISH: Write crisp, sharp, analytical English for `spoken_display`, `spoken_text`, and `tts_script`."
     )
     if script_mode == "verbatim" and custom_script:
-        script_directive = f"""CRITICAL VERBATIM LOCK: Keep the user's EXACT spoken words untouched — split cleanly into EXACTLY 5 timed scenes covering <=58 seconds. DO NOT rewrite, paraphrase, or add spoken words!
+        script_directive = f"""CRITICAL VERBATIM LOCK: Keep the user's EXACT spoken words untouched — split cleanly into EXACTLY 5 timed scenes covering <=52 seconds. DO NOT rewrite, paraphrase, or add spoken words!
 USER SCRIPT: \"\"\"{custom_script}\"\"\""""
     elif script_mode == "polish" and custom_script:
-        script_directive = f"""LIGHT POLISH MODE: Preserve the user's exact ideas, voice, and narrative sequence while tightening pacing strictly to 45-58 seconds (~105-128 spoken words across EXACTLY 5 scenes) and verifying any stats.
+        script_directive = f"""LIGHT POLISH MODE: Preserve the user's exact ideas, voice, and narrative sequence while tightening pacing strictly to 42-50 seconds (~100-122 spoken words across EXACTLY 5 scenes) and verifying any stats.
 USER SCRIPT: \"\"\"{custom_script}\"\"\""""
     else:
-        script_directive = "Write an original, calm, piercing 45-56 second observatory documentary script (~105-128 spoken words total across EXACTLY 5 scenes)."
+        script_directive = "Write an original, calm, piercing 42-50 second trimmed script (**STRICTLY 100-122 spoken words total** across EXACTLY 5 scenes)."
 
     flow_prompt = f"""{CREATOR_PERSONA_PROMPT}
 {voice_card_block}
 
 You are a world-class investigative documentary scriptwriter (calm Nitish Rajput clarity + editorial restraint).
 TONE: {pillar['tone_hint']}
-RECENCY CONTEXT: {recency['label']} (current date: {CURRENT_MONTH_YEAR}).
-BANNED AI CLICHES (ZERO tolerance): {", ".join(BANNED_CLICHES)}.
+RECENCY CONTEXT: {recency['label']} (current date: {CURRENT_MONTH_YEAR}). Prefer {NOW_UTC.year - 1}-{NOW_UTC.year} primary sources; if citing a 2024 landmark study, state its year explicitly as baseline.
+BANNED AI CLICHES & JARGON (ZERO tolerance): {", ".join(BANNED_CLICHES)}.
 
 {lang_directive}
 
-PSYCHOLOGY & OBSERVATORY FLOW (strictly 9:16, 45-56s, NEVER over 60s):
-- Scene 1 (0:00-0:08): Zeigarnik contradiction/curiosity hook in 0:00-0:03 (no clickbait trope).
-- Scene 2 (0:08-0:20): Verified proof anchored to a primary report, dated news article, PDF, or YouTube caption.
-- Scene 3 (0:20-0:33): Hidden second-order constraint / Chain-of-Consequence (dual-coding diagram/analogy).
-- Scene 4 (0:33-0:46): Real leverage / margin shift / stakeholder incentives (with caveat or counterpoint).
-- Scene 5 (0:46-0:55): Calm authority reflection + sharp comment-debate question.
+v4.2 RETENTION & HONESTY RULES (NON-NEGOTIABLE):
+- Total word budget: **100-122 spoken words** (~42-50s trimmed — NEVER over 55s!).
+- NO academic opening jargon (ban "task homogenization", "structural bifurcation").
+- NO stiff English-Hindi hybrids (write "zyada salary le rahe hain", NOT "wage premium command").
+- India bridge: when citing a US regulator (like SEC), include 1 crisp honest line noting the SEBI/RBI parallel without fabricating facts.
+- Rule A10/A11 truthfulness: sharp tension WITHOUT fake fear-bait (never claim "salary zero" or fake jail threats!).
+- Scene 1 (0:00-0:07): Zeigarnik contradiction/curiosity hook in plain crisp words.
+- Scene 2 (0:07-0:17): Verified proof anchored to a primary report, dated filing, or institutional study.
+- Scene 3 (0:17-0:28): Hidden second-order constraint / Chain-of-Consequence (node-by-node flowchart).
+- Scene 4 (0:28-0:39): Real leverage / margin shift / India bridge (with honest caveat).
+- Scene 5 (0:39-0:47): End with a **1-word binary choice CTA** (e.g., Comment mein ek word likho: 'SHEET' ya 'SIGN'!).
 
 {script_directive}
 USER GUIDANCE: {instructions or "None"}
@@ -1505,13 +1668,14 @@ def main() -> None:
         raise SystemExit("TELEGRAM_BOT_TOKEN secret is required to sign callbacks to the Cloudflare Worker.")
 
     job = json.loads(args.job.read_text(encoding="utf-8"))
-    origin = str(job.get("worker_origin") or "https://video.peacefulife0.workers.dev").strip()
+    raw_origin = str(job.get("worker_origin") or "https://video.peacefulife0.workers.dev").strip()
+    origin = validate_worker_origin(raw_origin)
     pillar_id = int(job.get("pillar_id") or 1)
     pillar = PILLARS.get(pillar_id, PILLARS[1])
     recency = classify_recency_mode(job, pillar)
 
     try:
-        print(f"Starting deep research v4 | mode={job.get('creation_mode')} | pillar={pillar['id']} | lang={job.get('language', 'hinglish')} | {recency['label']}")
+        print(f"Starting deep research v4.2 | mode={job.get('creation_mode')} | pillar={pillar['id']} | lang={job.get('language', 'hinglish')} | {recency['label']}")
         history_resp = call_worker(origin, token, "story-history", {})
         history = history_resp.get("history") or []
 
@@ -1527,6 +1691,18 @@ def main() -> None:
             raise RuntimeError("No credible sources returned from multi-platform research.")
 
         draft = run_three_pass_gemini(origin, token, job, pillar, recency, sources, history)
+        dup = compute_duplicate_overlap(
+            str((draft.get("editorial") or {}).get("headline") or ""),
+            list((draft.get("event") or {}).get("entities") or []),
+            [str(s.get("url") or "") for s in sources],
+            history,
+        )
+        if dup["is_duplicate_risk"]:
+            msg = f"Duplicate warning (sim={dup['max_similarity']}): overlaps with '{dup['matched_headline']}'"
+            print(msg)
+            lims = list((draft.setdefault("verification", {})).get("limitations_and_uncertainty") or [])
+            lims.append(msg)
+            draft["verification"]["limitations_and_uncertainty"] = lims[:20]
 
         print("Delivering completed draft to Worker (FLUX cover + A4 PDF + Telegram card)...")
         delivered = call_worker(origin, token, "deliver", {
@@ -1538,7 +1714,7 @@ def main() -> None:
             "recency_label": recency["label"],
             "visual_theme": draft.get("visual_theme", "editorial_news"),
             "language": (draft.get("metadata") or {}).get("language", "hinglish"),
-            "runner": "github_deep_research_v4",
+            "runner": "github_deep_research_v4.2",
         }, timeout=120)
         if delivered.get("news_id"):
             draft["news_id"] = delivered["news_id"]

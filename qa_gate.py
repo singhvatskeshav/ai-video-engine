@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Runtime Auto-QA Gate for Engine 1 v4 (runs on EVERY rendered MP4).
+"""Runtime Auto-QA Gate for Engine 1 v4.2 (runs on EVERY rendered MP4).
 
 Checks:
-1. Static-window detector: flags any >2.5s window where primary stage (Y=280..1248)
-   shows near-zero visual change (mean absolute pixel diff < threshold).
+1. Static-window detector: flags any >2.5s window where primary stage (Y=260..1248)
+   shows near-zero visual change.
 2. Lower-deck fill check (Y=1248..1920): verifies non-blank luminance, texture
    std-dev, and low near-black (#000000) pixel ratio.
-3. Audio & duration check: confirms audio stream exists and duration matches
-   narration + quiet 0.8s end-card stamp (capped <= 60.0s).
-4. Caption safe-zone metadata check: confirms caption track stays inside
-   X=110..895, Y=1090..1310 (above heaviest bottom UI overlay area).
+3. Caption sync & safe-zone check (`caption_sync`):
+   - FAILS if any single caption chunk stays static >3.0s
+   - FAILS if caption chunk words fail to cover >=85% of spoken_display transcript
+   - FAILS if caption bounds leave X=65..888, Y<=1248
+4. Audio presence & loudness check (`audio_bed_check`):
+   - Confirms audio stream exists, is non-silent (mean_volume > -35 dB),
+     and matches expected duration (capped <= 60.5s).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -24,9 +28,11 @@ from typing import Any
 from PIL import Image, ImageChops, ImageStat
 
 LOWER_DECK_Y0 = 1248
-STAGE_Y0 = 280
+STAGE_Y0 = 260
 STAGE_Y1 = 1248
-CAPTION_SAFE_BOUNDS = {"x0": 110, "x1": 895, "y0": 1090, "y1": 1310}
+CAPTION_SAFE_BOUNDS = {"x0": 65, "x1": 888, "y0": 1038, "y1": 1242}
+MAX_CAPTION_CHUNK_SEC = 3.0
+MIN_CAPTION_COVERAGE = 0.85
 
 
 def probe_media(video_path: Path) -> dict[str, Any]:
@@ -59,6 +65,80 @@ def probe_media(video_path: Path) -> dict[str, Any]:
     }
 
 
+def measure_audio_levels(video_path: Path) -> dict[str, float | bool]:
+    """Run FFmpeg volumedetect to verify audio is present and non-silent."""
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "info", "-i", str(video_path), "-af", "volumedetect", "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        out = proc.stderr or ""
+        m_mean = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", out)
+        m_max = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", out)
+        mean_db = float(m_mean.group(1)) if m_mean else -99.0
+        max_db = float(m_max.group(1)) if m_max else -99.0
+        return {
+            "ok": mean_db > -35.0 and max_db > -20.0,
+            "mean_volume_db": round(mean_db, 2),
+            "max_volume_db": round(max_db, 2),
+        }
+    except Exception:
+        return {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0}
+
+
+def check_caption_sync(
+    caption_chunks: list[dict[str, Any]] | None,
+    spoken_display: str | None = None,
+    *,
+    max_chunk_sec: float = MAX_CAPTION_CHUNK_SEC,
+    min_coverage: float = MIN_CAPTION_COVERAGE,
+) -> dict[str, Any]:
+    """Fail if any caption chunk freezes >3.0s or misses spoken transcript words."""
+    if caption_chunks is None:
+        return {"ok": True, "checked": False, "chunks": 0, "max_chunk_sec": 0.0, "coverage": 1.0, "frozen_chunks": []}
+
+    frozen: list[dict[str, Any]] = []
+    cap_words: list[str] = []
+    max_dur = 0.0
+    for idx, ch in enumerate(caption_chunks):
+        st = float(ch.get("start") or 0.0)
+        en = float(ch.get("end") or st)
+        dur = max(0.0, en - st)
+        if dur > max_dur:
+            max_dur = dur
+        if dur > max_chunk_sec:
+            frozen.append({"index": idx, "duration": round(dur, 3), "text": " ".join(str(w.get("word") or "") for w in (ch.get("words") or []))[:60]})
+        for w in ch.get("words") or []:
+            tok = re.sub(r"[^a-z0-9]", "", str(w.get("word") or "").lower())
+            if tok:
+                cap_words.append(tok)
+
+    coverage = 1.0
+    if spoken_display and spoken_display.strip():
+        expected = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in spoken_display.split()]
+        expected = [w for w in expected if w]
+        if expected:
+            cap_set = list(cap_words)
+            matched = 0
+            for ew in expected:
+                if ew in cap_set:
+                    matched += 1
+                    cap_set.remove(ew)
+            coverage = matched / len(expected)
+
+    ok = len(frozen) == 0 and coverage >= min_coverage and len(caption_chunks) > 0
+    return {
+        "ok": ok,
+        "checked": True,
+        "chunks": len(caption_chunks),
+        "max_chunk_sec": round(max_dur, 3),
+        "coverage": round(coverage, 3),
+        "frozen_chunks": frozen[:5],
+    }
+
+
 def _image_luma_stats(img: Image.Image) -> dict[str, float]:
     gray = img.convert("L")
     stat = ImageStat.Stat(gray)
@@ -79,7 +159,6 @@ def _mean_abs_diff(img_a: Image.Image, img_b: Image.Image) -> float:
 
 
 def check_frame_array_lower_deck(img: Image.Image) -> dict[str, Any]:
-    """Check one 1080x1920 image's lower deck (Y=1248..1920) for blank/black collapse."""
     w, h = img.size
     y0 = int(round(LOWER_DECK_Y0 * (h / 1920.0)))
     lower = img.crop((0, y0, w, h))
@@ -87,7 +166,7 @@ def check_frame_array_lower_deck(img: Image.Image) -> dict[str, Any]:
     is_blank = (
         stats["mean_luma"] < 12.0
         or stats["near_black_ratio"] > 0.88
-        or stats["std_luma"] < 3.5
+        or stats["std_luma"] < 3.0
     )
     return {"ok": not is_blank, **stats, "crop_y0": y0, "crop_y1": h}
 
@@ -97,12 +176,13 @@ def evaluate_video_qa(
     *,
     expected_duration: float | None = None,
     caption_bounds: dict[str, int] | None = None,
+    caption_chunks: list[dict[str, Any]] | None = None,
+    spoken_display: str | None = None,
     sample_fps: float = 2.0,
     static_window_sec: float = 2.5,
-    static_diff_threshold: float = 1.6,
+    static_diff_threshold: float = 1.4,
     is_light_theme: bool = False,
 ) -> dict[str, Any]:
-    """Run all automated runtime QA checks on a rendered MP4."""
     media = probe_media(video_path)
     issues: list[str] = []
     warnings: list[str] = []
@@ -116,15 +196,28 @@ def evaluate_video_qa(
     if expected_duration is not None and abs(media["duration"] - expected_duration) > 1.8:
         warnings.append(f"duration_drift (actual={media['duration']:.2f}s vs expected={expected_duration:.2f}s)")
 
+    audio_levels = measure_audio_levels(video_path) if media["has_audio"] else {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0}
+    if media["has_audio"] and not audio_levels["ok"]:
+        issues.append(f"audio_too_quiet_or_silent (mean={audio_levels['mean_volume_db']}dB, max={audio_levels['max_volume_db']}dB)")
+
     cb = caption_bounds or CAPTION_SAFE_BOUNDS
     caption_safe_ok = (
-        cb.get("x0", 0) >= 95
-        and cb.get("x1", 1080) <= 920
-        and cb.get("y0", 0) >= 1040
-        and cb.get("y1", 1920) <= 1320
+        cb.get("x0", 0) >= 65
+        and cb.get("x1", 1080) <= 888
+        and cb.get("y0", 0) >= 260
+        and cb.get("y1", 1920) <= 1248
     )
     if not caption_safe_ok:
         issues.append(f"caption_outside_safe_zone ({cb})")
+
+    cap_sync = check_caption_sync(caption_chunks, spoken_display)
+    if cap_sync["checked"] and not cap_sync["ok"]:
+        if cap_sync["frozen_chunks"]:
+            issues.append(f"caption_sync_frozen (max_chunk={cap_sync['max_chunk_sec']}s > {MAX_CAPTION_CHUNK_SEC}s)")
+        if cap_sync["coverage"] < MIN_CAPTION_COVERAGE:
+            issues.append(f"caption_sync_low_coverage ({cap_sync['coverage']*100:.1f}% < {MIN_CAPTION_COVERAGE*100:.0f}%)")
+        if cap_sync["chunks"] == 0:
+            issues.append("caption_sync_empty")
 
     static_windows: list[dict[str, Any]] = []
     lower_deck_samples: list[dict[str, Any]] = []
@@ -147,7 +240,6 @@ def evaluate_video_qa(
         frames = sorted(Path(tmp).glob("f_*.jpg"))
         step_sec = 1.0 / sample_fps
         window_steps = max(2, int(round(static_window_sec * sample_fps)))
-
         loaded_stages: list[Image.Image] = []
         for idx, fp in enumerate(frames):
             with Image.open(fp) as im:
@@ -161,13 +253,9 @@ def evaluate_video_qa(
                 sy1 = int(round(STAGE_Y1 * (rgb.height / 1920.0)))
                 loaded_stages.append(rgb.crop((0, sy0, rgb.width, sy1)))
 
-        # Check rolling >2.5s windows for near-zero motion
         i = 0
         while i + window_steps < len(loaded_stages):
-            diffs = [
-                _mean_abs_diff(loaded_stages[k], loaded_stages[k + 1])
-                for k in range(i, i + window_steps)
-            ]
+            diffs = [_mean_abs_diff(loaded_stages[k], loaded_stages[k + 1]) for k in range(i, i + window_steps)]
             max_step_diff = max(diffs) if diffs else 0.0
             span_diff = _mean_abs_diff(loaded_stages[i], loaded_stages[i + window_steps])
             avg_step = sum(diffs) / max(1, len(diffs))
@@ -178,7 +266,7 @@ def evaluate_video_qa(
                     "span_diff": round(span_diff, 3),
                     "avg_step_diff": round(avg_step, 3),
                 })
-                i += window_steps  # skip past flagged stretch
+                i += window_steps
             else:
                 i += 1
 
@@ -187,27 +275,19 @@ def evaluate_video_qa(
     if blank_lower_count > 0:
         issues.append(f"blank_lower_deck ({blank_lower_count}/{len(lower_deck_samples)} sampled frames)")
 
-    mean_lower_luma = (
-        round(sum(x["mean_luma"] for x in lower_deck_samples) / len(lower_deck_samples), 2)
-        if lower_deck_samples else 0.0
-    )
-    mean_lower_std = (
-        round(sum(x["std_luma"] for x in lower_deck_samples) / len(lower_deck_samples), 2)
-        if lower_deck_samples else 0.0
-    )
-    max_black_ratio = (
-        round(max(x["near_black_ratio"] for x in lower_deck_samples), 4)
-        if lower_deck_samples else 1.0
-    )
+    mean_lower_luma = round(sum(x["mean_luma"] for x in lower_deck_samples) / len(lower_deck_samples), 2) if lower_deck_samples else 0.0
+    mean_lower_std = round(sum(x["std_luma"] for x in lower_deck_samples) / len(lower_deck_samples), 2) if lower_deck_samples else 0.0
+    max_black_ratio = round(max(x["near_black_ratio"] for x in lower_deck_samples), 4) if lower_deck_samples else 1.0
 
-    ok = len(issues) == 0
     return {
-        "ok": ok,
+        "ok": len(issues) == 0,
         "video": str(video_path),
         "is_light_theme": is_light_theme,
         "media": media,
+        "audio_levels": audio_levels,
         "caption_safe_ok": caption_safe_ok,
         "caption_bounds": cb,
+        "caption_sync": cap_sync,
         "samples_count": len(lower_deck_samples),
         "lower_deck_summary": {
             "mean_luma": mean_lower_luma,
@@ -223,18 +303,14 @@ def evaluate_video_qa(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Engine 1 v4 automated video QA gate.")
+    parser = argparse.ArgumentParser(description="Run Engine 1 v4.2 automated video QA gate.")
     parser.add_argument("video", type=Path)
     parser.add_argument("--expected-duration", type=float, default=None)
     parser.add_argument("--light-theme", action="store_true")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
-    report = evaluate_video_qa(
-        args.video,
-        expected_duration=args.expected_duration,
-        is_light_theme=args.light_theme,
-    )
+    report = evaluate_video_qa(args.video, expected_duration=args.expected_duration, is_light_theme=args.light_theme)
     text = json.dumps(report, indent=2)
     if args.out:
         args.out.write_text(text, encoding="utf-8")

@@ -144,6 +144,11 @@ const BANNED_CLICHES = [
   "at the end of the day",
   "needless to say",
   "it's important to note",
+  "task homogenization",
+  "structural bifurcation",
+  "wage premium command",
+  "exogenous shock",
+  "paradigm shift",
 ];
 
 // Active Dec 2026 free-tier Gemini priority chains (hard ban on retired models)
@@ -175,14 +180,90 @@ const VISUAL_THEMES = {
   mindset_agency: { id: "mindset_agency", label: "Espresso Ochre", aliases: ["mindset", "agency", "espresso", "ochre", "terracotta", "psychology", "warm", "studio"] },
 };
 
-const VOICE_STYLE_CARD_HINT = `VOICE_STYLE_CARD (Hinglish cadence calibration):
-- Uneven sharp rhythm: one tight observation, then one number-backed consequence.
-- Explain constraint/incentive before naming winners or losers.
-- Hinglish dual-script: Roman Hinglish for captions/display (English for tech terms/numbers like "26.3 GW", "transformers", "₹33,000 crore"); Devanagari Hindi + English tech terms in tts_script.
-- Zero hype, zero motivational filler, zero banned AI clichés.`;
+const VOICE_STYLE_CARD_HINT = `VOICE_STYLE_CARD v1.2 (Hinglish cadence calibration):
+- Target 100-122 spoken words (~42-50s trimmed). Zero academic opening jargon ("task homogenization", "structural bifurcation").
+- Zero stiff English-Hindi hybrids ("wage premium command" -> "zyada salary le rahe hain").
+- India bridge: when citing US regulators (SEC), note the SEBI/RBI parallel honestly without inventing facts.
+- Rule A10/A11 truthfulness: sharp tension WITHOUT fake fear-bait (never fake "salary zero" or fake jail claims).
+- Scene 5 ends with a 1-word binary choice CTA (e.g. 'SHEET' ya 'SIGN').
+- Dual-script: Roman Hinglish captions/display; Devanagari Hindi + English tech terms in tts_script.`;
 
 function currentMonthYear() {
   return new Date().toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+function maxValidPubYear() {
+  return new Date().getUTCFullYear() + 1;
+}
+
+function internalSecret(env) {
+  return trimEnv(env.ENGINE_INTERNAL_SECRET) || trimEnv(env.TELEGRAM_BOT_TOKEN);
+}
+
+async function requireAdminAuth(request, env) {
+  const adminSecret = trimEnv(env.ADMIN_SECRET);
+  if (!adminSecret) return false;
+  const authHeader = String(request.headers.get("authorization") || "");
+  if (authHeader.startsWith("Bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token && await secureEqual(token, adminSecret)) return true;
+  }
+  const hmacHeader = String(request.headers.get("x-admin-signature") || "").trim();
+  if (hmacHeader) {
+    const u = new URL(request.url);
+    const expected = await deriveSecret(adminSecret, `video-engine:admin:${request.method}:${u.pathname}`);
+    if (await secureEqual(hmacHeader, expected)) return true;
+  }
+  return false;
+}
+
+function canonicalUrlForDup(u) {
+  try {
+    const parsed = new URL(String(u || "").trim());
+    return `${parsed.hostname.replace(/^www\./i, "").toLowerCase()}${parsed.pathname.replace(/\/+$/, "").toLowerCase()}`;
+  } catch {
+    return "";
+  }
+}
+
+function headlineTokens(text) {
+  const stop = new Set(["the", "and", "for", "with", "that", "from", "this", "into", "over", "how", "why", "what", "are", "was", "has", "have", "its", "their"]);
+  return new Set((String(text || "").toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter((t) => !stop.has(t)));
+}
+
+function computeDuplicateOverlap(headline, entities, sourceUrls, history) {
+  const curToks = headlineTokens(headline);
+  const curEnts = new Set((Array.isArray(entities) ? entities : []).map((e) => String(e || "").trim().toLowerCase()).filter(Boolean));
+  const curUrls = new Set((Array.isArray(sourceUrls) ? sourceUrls : []).map(canonicalUrlForDup).filter(Boolean));
+  let best = 0;
+  let matched = "";
+  let urlDup = false;
+  for (const h of (Array.isArray(history) ? history : [])) {
+    const hHead = String(h?.headline || "");
+    const hToks = headlineTokens(hHead);
+    let inter = 0;
+    for (const t of curToks) if (hToks.has(t)) inter += 1;
+    const union = new Set([...curToks, ...hToks]).size;
+    const jHead = union ? inter / union : 0;
+    const hEnts = new Set((Array.isArray(h?.entities) ? h.entities : []).map((e) => String(e || "").trim().toLowerCase()).filter(Boolean));
+    let eInter = 0;
+    for (const e of curEnts) if (hEnts.has(e)) eInter += 1;
+    const eUnion = new Set([...curEnts, ...hEnts]).size;
+    const jEnt = eUnion ? eInter / eUnion : 0;
+    let score = Math.max(jHead, 0.65 * jHead + 0.35 * jEnt);
+    const hUrls = new Set((Array.isArray(h?.source_urls) ? h.source_urls : []).map(canonicalUrlForDup).filter(Boolean));
+    for (const u of curUrls) {
+      if (hUrls.has(u)) {
+        urlDup = true;
+        score = Math.max(score, 0.85);
+      }
+    }
+    if (score > best) {
+      best = score;
+      matched = hHead.slice(0, 90);
+    }
+  }
+  return { is_duplicate_risk: best > 0.55 || urlDup, max_similarity: Number(best.toFixed(3)), url_overlap: urlDup, matched_headline: matched };
 }
 
 function resolveVisualTheme(hint, pillarId = 1) {
@@ -216,20 +297,30 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // Health & binding diagnostics (no secrets exposed)
+    // Health & binding diagnostics (public presence-only, zero secrets exposed)
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      const queue = await loadLongformQueue(env);
-      const cursor = await getPillarCursor(env);
-      const perfLog = await loadPerfLog(env);
+      const [queue, cursor, perfLog, rawDraft] = await Promise.all([
+        loadLongformQueue(env),
+        getPillarCursor(env),
+        loadPerfLog(env),
+        env.VIDEO_DRAFTS ? env.VIDEO_DRAFTS.get("current_draft") : Promise.resolve(null),
+      ]);
+      let currentDraftId = null;
+      try { currentDraftId = rawDraft ? (JSON.parse(rawDraft)?.news_id || null) : null; } catch { /* ignore */ }
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v4 — Theme-Adaptive HTML/CSS/GSAP 9:16 Reels & Shorts",
-        spec_version: "2026-12-24-engine1-v4",
+        engine: "Engine 1 v4.2 — Theme-Adaptive HTML/CSS/GSAP 9:16 Reels & Shorts",
+        spec_version: "2026-12-24-engine1-v4.2",
         brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
         default_language: DEFAULT_LANGUAGE,
         themes: Object.keys(VISUAL_THEMES),
+        current_draft_id: currentDraftId,
         perf_log_count: perfLog.length,
+        security: {
+          admin_auth_enabled: Boolean(trimEnv(env.ADMIN_SECRET)),
+          internal_secret_decoupled: Boolean(trimEnv(env.ENGINE_INTERNAL_SECRET)),
+        },
         configured: {
           telegram_token: Boolean(trimEnv(env.TELEGRAM_BOT_TOKEN)),
           telegram_chat_id: Boolean(trimEnv(env.TELEGRAM_CHAT_ID)),
@@ -238,6 +329,8 @@ export default {
           github: Boolean(trimEnv(env.GITHUB_PAT) && trimEnv(env.GITHUB_OWNER) && trimEnv(env.GITHUB_REPO)),
           kv_drafts: Boolean(env.VIDEO_DRAFTS),
           workers_ai: Boolean(env.AI),
+          admin_secret: Boolean(trimEnv(env.ADMIN_SECRET)),
+          internal_secret: Boolean(trimEnv(env.ENGINE_INTERNAL_SECRET)),
         },
         models: {
           deep_chain: GEMINI_DEEP_CHAIN,
@@ -263,8 +356,9 @@ export default {
       });
     }
 
-    // Active FLUX cover smoke-test (verifies Workers AI schema & returns byte count, no KV clutter)
+    // Active FLUX cover smoke-test (P0-02: ADMIN_SECRET required, fail closed 401)
     if (request.method === "GET" && url.pathname === "/check-cover") {
+      if (!(await requireAdminAuth(request, env))) return json({ ok: false, error: "Unauthorized" }, 401);
       try {
         requireBindings(env, ["AI"]);
         const testPrompt = "Minimalist matte black #0A0A0A background with subtle warm gold rim light on geometric dark obsidian cube, NO text, NO words, NO letters";
@@ -290,8 +384,9 @@ export default {
       }
     }
 
-    // Active Gemini probe (never reveals API key)
+    // Active Gemini probe (P0-02: ADMIN_SECRET required, fail closed 401)
     if (request.method === "GET" && url.pathname === "/check-gemini") {
+      if (!(await requireAdminAuth(request, env))) return json({ ok: false, error: "Unauthorized" }, 401);
       try {
         requireBindings(env, ["GEMINI_API_KEY"]);
         const probe = await callGeminiWithFallback(
@@ -320,8 +415,9 @@ export default {
       }
     }
 
-    // Set or refresh Telegram webhook (supports ?force=1)
+    // Set or refresh Telegram webhook (P0-02: ADMIN_SECRET required, fail closed 401)
     if (["GET", "POST"].includes(request.method) && url.pathname === "/setup-webhook") {
+      if (!(await requireAdminAuth(request, env))) return json({ ok: false, error: "Unauthorized" }, 401);
       try {
         requireBindings(env, ["TELEGRAM_BOT_TOKEN"]);
         const force = url.searchParams.get("force") === "1";
@@ -351,8 +447,9 @@ export default {
       }
     }
 
-    // Browser test endpoint (dispatches deep GitHub runner if available, else runs Worker fallback)
+    // Browser test endpoint (P0-02: ADMIN_SECRET required, fail closed 401)
     if (["GET", "POST"].includes(request.method) && url.pathname === "/test-brief") {
+      if (!(await requireAdminAuth(request, env))) return json({ ok: false, error: "Unauthorized" }, 401);
       try {
         requireBindings(env, ["GEMINI_API_KEY", "TAVILY_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "VIDEO_DRAFTS"]);
         const pillarParam = Number.parseInt(url.searchParams.get("pillar") || "", 10);
@@ -387,7 +484,7 @@ export default {
         const sig = url.searchParams.get("sig") || "";
         if (!id || !/^[A-Za-z0-9_-]{4,80}$/.test(id)) return new Response("Invalid id", { status: 400 });
         if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return new Response("Link expired", { status: 403 });
-        const expected = await deriveSecret(trimEnv(env.TELEGRAM_BOT_TOKEN), `video-engine:cover:${id}:${exp}`);
+        const expected = await deriveSecret(internalSecret(env), `video-engine:cover:${id}:${exp}`);
         if (!(await secureEqual(sig, expected))) return new Response("Unauthorized", { status: 401 });
 
         const bytes = await env.VIDEO_DRAFTS.get(`cover:${id}`, { type: "arrayBuffer" });
@@ -410,7 +507,7 @@ export default {
         requireBindings(env, ["TELEGRAM_BOT_TOKEN", "VIDEO_DRAFTS"]);
         const rawBody = await request.text();
         const sig = request.headers.get("x-engine-signature") || "";
-        const expected = await deriveSecret(trimEnv(env.TELEGRAM_BOT_TOKEN), `video-engine:bridge:${rawBody}`);
+        const expected = await deriveSecret(internalSecret(env), `video-engine:bridge:${rawBody}`);
         if (!(await secureEqual(sig, expected))) return json({ ok: false, error: "Unauthorized" }, 401);
 
         const payload = JSON.parse(rawBody || "{}");
@@ -439,7 +536,7 @@ export default {
         requireBindings(env, ["TELEGRAM_BOT_TOKEN", "VIDEO_DRAFTS"]);
         const rawBody = await request.text();
         const providedSig = request.headers.get("x-engine-signature") || "";
-        const expectedSig = await deriveSecret(trimEnv(env.TELEGRAM_BOT_TOKEN), `video-engine:research-step:${rawBody}`);
+        const expectedSig = await deriveSecret(internalSecret(env), `video-engine:research-step:${rawBody}`);
         if (!(await secureEqual(providedSig, expectedSig))) {
           return json({ ok: false, error: "Unauthorized" }, 401);
         }
@@ -707,6 +804,7 @@ async function appendStoryHistory(env, draft) {
       headline: String(draft.editorial?.headline || "").slice(0, 160),
       event_date: String(draft.event?.event_date || "").slice(0, 40),
       entities: Array.isArray(draft.event?.entities) ? draft.event.entities.slice(0, 8).map(String) : [],
+      source_urls: Array.isArray(draft.verification?.sources) ? draft.verification.sources.slice(0, 6).map((s) => String(s?.url || "")).filter(Boolean) : [],
       created_at: draft.metadata?.created_at || new Date().toISOString(),
     };
     const next = [...history.filter((x) => x?.news_id !== entry.news_id), entry].slice(-STORY_HISTORY_LIMIT);
@@ -827,11 +925,27 @@ function parsePatchCommand(text) {
   return null;
 }
 
+async function saveCurrentDraftWithUndo(env, nextDraft, previousDraft = null) {
+  if (previousDraft && typeof previousDraft === "object") {
+    await env.VIDEO_DRAFTS.put("draft:prev", JSON.stringify(previousDraft));
+  }
+  await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(nextDraft));
+}
+
+function maybeGithubPatExpiryWarning(nowDate = new Date()) {
+  const isoDate = nowDate.toISOString().slice(0, 10);
+  if (isoDate >= "2027-03-08") {
+    return "ACTION NEEDED: GITHUB_PAT expires ~2027-03-22. Renew token in GitHub & Cloudflare secrets.";
+  }
+  return "";
+}
+
 function quickCommandMatch(userText) {
   const t = userText.trim();
   const lower = t.toLowerCase();
   if (/^\/?start(?:@\w+)?$/i.test(t)) return { type: "START" };
   if (/^(?:\/)?status\??$/i.test(t)) return { type: "STATUS" };
+  if (/^\/?undo$/i.test(t)) return { type: "UNDO" };
   const stats = parseStatsCommand(t);
   if (stats) return { type: "STATS", ...stats };
   const themeMatch = lower.match(/^(?:switch|set|change)\s+(?:visual\s+)?theme\s+(?:to\s+)?(.+)$/);
@@ -860,8 +974,22 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
   const currentDraft = rawDraft ? JSON.parse(rawDraft) : null;
 
   if (data.startsWith("approve:")) {
+    // P2-03: Verify news_id + version lock matches active current_draft!
+    const m = data.match(/^approve:([^:]+)(?::v(\d+))?$/i);
+    const btnNewsId = m?.[1] || "";
+    const btnVer = m?.[2] ? Number.parseInt(m[2], 10) : null;
+    const curVer = Number.isInteger(currentDraft?.lifecycle?.version) ? currentDraft.lifecycle.version : 1;
+    if (!currentDraft || (btnNewsId && btnNewsId !== String(currentDraft.news_id || "")) || (btnVer !== null && btnVer !== curVer)) {
+      await answer("Stale button — draft changed or expired.");
+      await sendTelegramText(
+        env,
+        `Approval ignored: that button belongs to ${btnNewsId || "an older draft"}${btnVer ? ` v${btnVer}` : ""}, ` +
+        `but active draft is ${currentDraft?.news_id || "none"} v${curVer}. Use the latest card or reply "Generate video".`,
+      );
+      return;
+    }
     await answer("Approval confirmed.");
-    await sendTelegramText(env, "Marked approved. Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.");
+    await sendTelegramText(env, `Marked approved (${currentDraft.news_id} v${curVer}). Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.`);
     return;
   }
   if (data.startsWith("tweak:")) {
@@ -898,9 +1026,10 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
       await answer("No active draft");
       return;
     }
+    const prevSnap = structuredClone(currentDraft);
     currentDraft.visual_theme = themeId;
     currentDraft.video_config = { ...(currentDraft.video_config || {}), visual_theme: themeId };
-    await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(currentDraft));
+    await saveCurrentDraftWithUndo(env, currentDraft, prevSnap);
     await answer(`Theme set: ${VISUAL_THEMES[themeId].label}`);
     try {
       const dispatch = await triggerGithubRender(env, currentDraft, { patch: true, override_theme: themeId });
@@ -937,7 +1066,7 @@ async function handleTelegramUpdate(update, env, origin) {
       const cursor = await getPillarCursor(env);
       const nextPillar = PILLARS[cursor];
       await sendTelegramText(env,
-        `Engine 1 v4 is live — Daily 60s Reels & Shorts (${BRAND_HANDLE}).\n\n` +
+        `Engine 1 v4.2 is live — Daily 60s Reels & Shorts (${BRAND_HANDLE}).\n\n` +
         "Schedule: 9:00 AM (Pillar 1) · 3:00 PM (Pillar 2) · 9:00 PM (Pillar 3) IST\n" +
         `Next in queue: ${nextPillar.short_name}\n` +
         `Default language: ${DEFAULT_LANGUAGE} (say "Switch to English" / "Switch to Hinglish")\n` +
@@ -970,7 +1099,7 @@ async function handleTelegramUpdate(update, env, origin) {
       const nextP = PILLARS[cursor];
       const perf = summarizePerfLog(perfLog);
       const lines = [
-        "ENGINE 1 v4 STATUS",
+        "ENGINE 1 v4.2 STATUS",
         `Next pillar in queue: ${nextP.short_name} (${nextP.slot_ist})`,
         "Schedule: 9 AM · 3 PM · 9 PM IST (single cron)",
         `Longform bridge queue: ${queue.length} pending`,
@@ -981,6 +1110,8 @@ async function handleTelegramUpdate(update, env, origin) {
           (perf.top_hook ? ` · best hook="${perf.top_hook}"` : ""),
         );
       }
+      const patWarn = maybeGithubPatExpiryWarning();
+      if (patWarn) lines.push("", patWarn);
       if (draft) {
         lines.push(
           "",
@@ -1014,6 +1145,25 @@ async function handleTelegramUpdate(update, env, origin) {
       return;
     }
 
+    if (direct?.type === "UNDO") {
+      const [rawPrev, rawCur] = await Promise.all([
+        env.VIDEO_DRAFTS.get("draft:prev"),
+        env.VIDEO_DRAFTS.get("current_draft"),
+      ]);
+      if (!rawPrev) {
+        await sendTelegramText(env, "Nothing to undo yet — no previous draft snapshot saved.");
+        return;
+      }
+      await env.VIDEO_DRAFTS.put("current_draft", rawPrev);
+      if (rawCur) await env.VIDEO_DRAFTS.put("draft:prev", rawCur);
+      const restored = JSON.parse(rawPrev);
+      await sendTelegramText(
+        env,
+        `Restored previous draft: ${restored.editorial?.headline || "Untitled"} (${restored.news_id} v${restored.lifecycle?.version || 1} · Theme: ${restored.visual_theme || "editorial_news"}). Send /undo again to toggle back.`,
+      );
+      return;
+    }
+
     const rawDraft = await env.VIDEO_DRAFTS.get("current_draft");
     const currentDraft = rawDraft ? JSON.parse(rawDraft) : null;
 
@@ -1023,10 +1173,11 @@ async function handleTelegramUpdate(update, env, origin) {
         return;
       }
       const themeId = resolveVisualTheme(direct.theme_hint, currentDraft.pillar_id || 1);
+      const prevSnap = structuredClone(currentDraft);
       currentDraft.visual_theme = themeId;
       currentDraft.video_config = { ...(currentDraft.video_config || {}), visual_theme: themeId };
-      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(currentDraft));
-      await sendTelegramText(env, `Theme updated to ${VISUAL_THEMES[themeId].label} (${themeId}). Reply "Generate video" to render (or tap Switch Theme on the delivered Reel to patch).`);
+      await saveCurrentDraftWithUndo(env, currentDraft, prevSnap);
+      await sendTelegramText(env, `Theme updated to ${VISUAL_THEMES[themeId].label} (${themeId}). Reply "Generate video" to render (or /undo to revert).`);
       return;
     }
 
@@ -1035,6 +1186,7 @@ async function handleTelegramUpdate(update, env, origin) {
         await sendTelegramText(env, `Language preference noted: ${direct.language}. Send a topic to create your next draft in ${direct.language}.`);
         return;
       }
+      const prevSnap = structuredClone(currentDraft);
       const nextVoice = direct.language === "hinglish" ? "hi-IN-MadhurNeural" : "en-IN-PrabhatNeural";
       currentDraft.video_config = {
         ...(currentDraft.video_config || {}),
@@ -1043,8 +1195,8 @@ async function handleTelegramUpdate(update, env, origin) {
         voice_style: VOICE_PRESETS[nextVoice],
       };
       currentDraft.metadata = { ...(currentDraft.metadata || {}), language: direct.language };
-      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(currentDraft));
-      await sendTelegramText(env, `Language switched to ${direct.language} (voice: ${nextVoice}). Reply "Tweak scene ..." to rewrite lines or "Generate video" to render.`);
+      await saveCurrentDraftWithUndo(env, currentDraft, prevSnap);
+      await sendTelegramText(env, `Language switched to ${direct.language} (voice: ${nextVoice}). Reply "Tweak scene ..." to rewrite lines or /undo to revert.`);
       return;
     }
 
@@ -1067,7 +1219,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       });
       updated.cover_config.cover_asset_url = currentDraft.cover_config?.cover_asset_url || "";
       updated.cover_config.cover_exp = currentDraft.cover_config?.cover_exp || 0;
-      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(updated));
+      await saveCurrentDraftWithUndo(env, updated, currentDraft);
       try {
         const dispatch = await triggerGithubRender(env, updated, {
           patch: true,
@@ -1176,7 +1328,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
         updated.cover_config.cover_exp = currentDraft.cover_config.cover_exp;
       }
 
-      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(updated));
+      await saveCurrentDraftWithUndo(env, updated, currentDraft);
       const pdf = buildBriefPdf(updated);
       const card = buildExecutiveCard(updated, { isUpdate: true, note: intent.reply_summary });
       await sendTelegramText(env, card);
@@ -1364,7 +1516,8 @@ function classifyRecencyMode(job, pillar) {
   const creationMode = String(job?.creation_mode || "topic").toLowerCase();
   const text = `${job?.topic || ""} ${job?.user_instructions || ""}`.toLowerCase();
   const deepSignals = /\b(deep\s+research|foundational|seminal|study|studies|white\s*paper|paper|report|history|historical|essay|mental\s+model|cognitive\s+bias|psychology|framework|long[- ]?term|first\s+principles|book|classic)\b/.test(text);
-  const newsSignals = /\b(today|yesterday|this\s+week|breaking|latest|just\s+announced|current\s+event|news|update|this\s+month|recent|2026|now|announcement|earnings|budget|policy\s+just|surge|crisis)\b/.test(text);
+  const curYear = String(new Date().getUTCFullYear());
+  const newsSignals = new RegExp(`\\b(today|yesterday|this\\s+week|breaking|latest|just\\s+announced|current\\s+event|news|update|this\\s+month|recent|${curYear}|now|announcement|earnings|budget|policy\\s+just|surge|crisis)\\b`).test(text);
   const weekSignal = /\b(today|yesterday|this\s+week|past\s+week|last\s+7\s+days|breaking)\b/.test(text);
 
   if (creationMode === "pillar" && Number(pillar?.id) === 3 && !newsSignals) {
@@ -1385,25 +1538,26 @@ const MONTH_MAP_JS = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3
 
 function extractCleanDateFromText(raw) {
   const s = String(raw || "").trim();
+  const maxYear = maxValidPubYear();
   if (!s || /^(date not provided|date unverified|user provided|video transcript|recent|none|null|na|n\/a)$/i.test(s)) return null;
   let m = s.match(/\b(19\d{2}|20\d{2})[-/_.](\d{1,2})[-/_.](\d{1,2})\b/);
-  if (m && +m[1] >= 1990 && +m[1] <= 2027 && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) {
+  if (m && +m[1] >= 1990 && +m[1] <= maxYear && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) {
     return `${+m[3]} ${MONTH_SHORT_JS[+m[2]]} ${m[1]}`;
   }
   m = s.match(/\b(\d{1,2})[- /\s]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[- /\s,]+(19\d{2}|20\d{2})\b/i);
-  if (m && +m[3] >= 1990 && +m[3] <= 2027) {
+  if (m && +m[3] >= 1990 && +m[3] <= maxYear) {
     return `${+m[1]} ${MONTH_SHORT_JS[MONTH_MAP_JS[m[2].toLowerCase()]]} ${m[3]}`;
   }
   m = s.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[- /\s,]+(19\d{2}|20\d{2})\b/i);
-  if (m && +m[2] >= 1990 && +m[2] <= 2027) {
+  if (m && +m[2] >= 1990 && +m[2] <= maxYear) {
     return `${MONTH_SHORT_JS[MONTH_MAP_JS[m[1].toLowerCase()]]} ${m[2]}`;
   }
   m = s.match(/(?:^|[^\d])(19\d{2}|20\d{2})[-/](0[1-9]|1[0-2])(?:[^\d]|$)/);
-  if (m && +m[1] >= 1990 && +m[1] <= 2027) {
+  if (m && +m[1] >= 1990 && +m[1] <= maxYear) {
     return `${MONTH_SHORT_JS[+m[2]]} ${m[1]}`;
   }
   m = s.match(/(?:^|[^\d])(20[0-2]\d)(0[1-9]|1[0-2])(?:[^\d]|$)/);
-  if (m && +m[1] >= 1990 && +m[1] <= 2027) {
+  if (m && +m[1] >= 1990 && +m[1] <= maxYear) {
     return `${MONTH_SHORT_JS[+m[2]]} ${m[1]}`;
   }
   return null;
@@ -1611,25 +1765,25 @@ Return STRICT JSON:
 }`;
   const audit = await callGeminiJson(env, auditPrompt, { mode: "deep", maxOutputTokens: 4096 });
 
-  // Pass 2: Observatory documentary script + poster cutouts + FLUX cover brief
+  // Pass 2: Observatory documentary script + zoomed proof cards + FLUX cover brief
   const verbatimRule = script_mode === "verbatim"
     ? `CRITICAL VERBATIM LOCK: Preserve the user's EXACT spoken words below inside video_script[].spoken_text (split neatly across 5 scenes, DO NOT rewrite or invent words!). Custom script: """${custom_script}"""`
     : (script_mode === "polish"
-      ? `POLISH MODE: Keep the user's core ideas, voice, and structure while tightening phrasing to 45-58 seconds (~115-145 words) and verifying claims. Custom script: """${custom_script}"""`
-      : "Write an original 45-58 second (~115-145 spoken words across EXACTLY 5 scenes) observatory documentary script.");
+      ? `POLISH MODE: Keep the user's core ideas, voice, and structure while tightening phrasing to 42-50 seconds (**100-122 spoken words**) and verifying claims. Custom script: """${custom_script}"""`
+      : "Write an original 42-50 second (**STRICTLY 100-122 spoken words** across EXACTLY 5 scenes) observatory documentary script.");
 
   const scriptPrompt = `${CREATOR_PERSONA_PROMPT}
 ${VOICE_STYLE_CARD_HINT}
 
 You are an elite documentary scriptwriter & editor (calm Nitish Rajput investigative clarity + editorial restraint).
-RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}).
+RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}). Prefer ${new Date().getUTCFullYear() - 1}-${new Date().getUTCFullYear()} primary sources; label any 2024 landmark study as baseline.
 TONE: ${pillar.tone_hint} — insightful, serious, observational, zero shouting, zero robotic AI clichés (${BANNED_CLICHES.join(", ")}).
-STRUCTURE (strictly 9:16 Reel, 45-58 seconds total, NEVER over 60 seconds):
-- Scene 1 (0:00-0:08): First 3-second high-value disruption hook.
-- Scene 2 (0:08-0:20): Verified proof & real poster cutout (exact publisher/video + verbatim excerpt + highlight phrase).
-- Scene 3 (0:20-0:33): Second-order hidden Chain-of-Consequence.
-- Scene 4 (0:33-0:46): Real leverage / solution / what serious operators do (attach second cutout if strong).
-- Scene 5 (0:46-0:55): Quiet authority reflection + thought-provoking question driving comment debate.
+STRUCTURE (strictly 9:16 Reel, 42-50 seconds trimmed, NEVER over 55 seconds):
+- Scene 1 (0:00-0:07): Plain, sharp 3-second disruption hook (NO academic jargon like "task homogenization").
+- Scene 2 (0:07-0:17): Verified proof & zoomed quote card (exact publisher + verbatim excerpt + highlight phrase).
+- Scene 3 (0:17-0:28): Second-order hidden Chain-of-Consequence (node-by-node flowchart).
+- Scene 4 (0:28-0:39): Real leverage + honest India SEBI/RBI parallel when citing US regulators (no stiff English-Hindi hybrids like "wage premium command").
+- Scene 5 (0:39-0:47): End with a 1-word binary choice CTA (e.g., Comment mein ek word likho: 'SHEET' ya 'SIGN'!). Zero fake fear-bait ("salary zero", fake jail claims).
 
 ${verbatimRule}
 
@@ -1708,7 +1862,7 @@ async function generateFluxCoverAsset(env, newsId, fluxPrompt, origin) {
 
     await env.VIDEO_DRAFTS.put(`cover:${newsId}`, bytes, { expirationTtl: COVER_TTL_SECONDS });
     const exp = Math.floor(Date.now() / 1000) + COVER_TTL_SECONDS;
-    const sig = await deriveSecret(trimEnv(env.TELEGRAM_BOT_TOKEN), `video-engine:cover:${newsId}:${exp}`);
+    const sig = await deriveSecret(internalSecret(env), `video-engine:cover:${newsId}:${exp}`);
     const baseOrigin = (origin || "https://video.peacefulife0.workers.dev").replace(/\/+$/, "");
     return {
       url: `${baseOrigin}/cover-asset/${encodeURIComponent(newsId)}?exp=${exp}&sig=${encodeURIComponent(sig)}`,
@@ -1749,7 +1903,24 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     draft.cover_config.cover_exp = cover.exp;
   }
 
-  await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(draft));
+  // P1-13: Deterministic duplicate warning against recent story history (>0.55 Jaccard or canonical URL)
+  const history = await loadStoryHistory(env);
+  const dup = computeDuplicateOverlap(
+    draft.editorial?.headline || "",
+    draft.event?.entities || [],
+    sources.map((s) => s?.url || ""),
+    history,
+  );
+  if (dup.is_duplicate_risk) {
+    draft.verification.limitations_and_uncertainty = [
+      ...(draft.verification.limitations_and_uncertainty || []),
+      `Duplicate warning (sim=${dup.max_similarity}): overlaps with '${dup.matched_headline}'`,
+    ].slice(0, 20);
+  }
+
+  const prevRaw = await env.VIDEO_DRAFTS.get("current_draft");
+  const prevObj = prevRaw ? (() => { try { return JSON.parse(prevRaw); } catch { return null; } })() : null;
+  await saveCurrentDraftWithUndo(env, draft, prevObj);
   await appendStoryHistory(env, draft);
 
   // Send Executive Scannable Card + styled A4 PDF (and optional FLUX raw preview caption hint)
@@ -1915,8 +2086,8 @@ function normalizeDraft(input, sources, options = {}) {
     limitations.push(`Style check: detected cliché(s) (${clicheHits.join(", ")}) — consider tweaking.`);
   }
   const wordCount = countWords(spokenAll);
-  if (wordCount > 158) {
-    limitations.push(`Pacing note: ${wordCount} spoken words may run close to 60s (target 115-145 words).`);
+  if (wordCount > 128) {
+    limitations.push(`Pacing note: ${wordCount} spoken words may run over 52s (target 100-122 words).`);
   }
 
   const rawVoiceCfg = input.video_config && typeof input.video_config === "object" ? input.video_config : {};
@@ -2073,16 +2244,72 @@ function compactDraftForGithubRender(draft) {
   const copy = structuredClone(draft);
   delete copy.research_sources;
   const encLen = (o) => new TextEncoder().encode(JSON.stringify({ event_type: "render_video", client_payload: { draft: o } })).length;
+  // Stage 1: as-is without research_sources
   if (encLen(copy) <= GITHUB_DISPATCH_MAX_BYTES) return copy;
-  copy.verification.sources = (copy.verification.sources || []).map((s) => ({
-    source_id: s.source_id,
-    source_type: s.source_type,
-    publisher: s.publisher,
-    date: s.date,
-    title: String(s.title || "").slice(0, 120),
-    url: String(s.url || "").slice(0, 300),
-  }));
-  return copy;
+
+  // Stage 2: compact verification.sources
+  if (copy.verification?.sources) {
+    copy.verification.sources = copy.verification.sources.map((s) => ({
+      source_id: s.source_id,
+      source_type: s.source_type,
+      publisher: String(s.publisher || "").slice(0, 60),
+      date: String(s.date || "").slice(0, 32),
+      title: String(s.title || "").slice(0, 100),
+      url: String(s.url || "").slice(0, 240),
+    }));
+  }
+  if (encLen(copy) <= GITHUB_DISPATCH_MAX_BYTES) return copy;
+
+  // Stage 3: trim long editorial/verification arrays & cutout quotes
+  if (copy.editorial) {
+    copy.editorial.summary = String(copy.editorial.summary || "").slice(0, 420);
+    copy.editorial.why_it_matters = String(copy.editorial.why_it_matters || "").slice(0, 240);
+    copy.editorial.future_outlook = String(copy.editorial.future_outlook || "").slice(0, 220);
+    copy.editorial.implications = (copy.editorial.implications || []).slice(0, 3).map((x) => String(x).slice(0, 120));
+    copy.editorial.limitations = (copy.editorial.limitations || []).slice(0, 3).map((x) => String(x).slice(0, 120));
+  }
+  if (copy.verification) {
+    copy.verification.verified_claims = (copy.verification.verified_claims || []).slice(0, 6).map((x) => String(x).slice(0, 140));
+    copy.verification.unverified_claims = [];
+    copy.verification.contradictions = (copy.verification.contradictions || []).slice(0, 2).map((x) => String(x).slice(0, 120));
+    copy.verification.limitations_and_uncertainty = (copy.verification.limitations_and_uncertainty || []).slice(0, 4).map((x) => String(x).slice(0, 120));
+    copy.verification.sources = (copy.verification.sources || []).slice(0, 6).map((s) => ({
+      source_id: s.source_id,
+      publisher: String(s.publisher || "").slice(0, 40),
+      date: String(s.date || "").slice(0, 24),
+      url: String(s.url || "").slice(0, 160),
+    }));
+  }
+  if (Array.isArray(copy.video_script)) {
+    copy.video_script = copy.video_script.map((sc) => ({
+      ...sc,
+      article_cutout: sc.article_cutout?.show
+        ? { ...sc.article_cutout, highlight_quote: String(sc.article_cutout.highlight_quote || "").slice(0, 220), headline: String(sc.article_cutout.headline || "").slice(0, 120) }
+        : { show: false },
+    }));
+  }
+  if (encLen(copy) <= GITHUB_DISPATCH_MAX_BYTES) return copy;
+
+  // Stage 4: drop non-render editorial fields (sources stay in KV & PDF!)
+  if (copy.verification) {
+    copy.verification.sources = (copy.verification.sources || []).slice(0, 3).map((s) => ({
+      source_id: s.source_id, publisher: String(s.publisher || "").slice(0, 32), date: String(s.date || "").slice(0, 20),
+    }));
+    copy.verification.verified_claims = [];
+    copy.verification.limitations_and_uncertainty = [];
+  }
+  if (copy.event) copy.event.description = "";
+  if (copy.editorial) {
+    copy.editorial.implications = [];
+    copy.editorial.limitations = [];
+    copy.editorial.future_outlook = "";
+    copy.editorial.why_it_matters = "";
+  }
+  if (copy.lifecycle) copy.lifecycle.correction_history = [];
+  if (copy.social_metadata?.caption) copy.social_metadata.caption = String(copy.social_metadata.caption).slice(0, 600);
+  if (encLen(copy) <= GITHUB_DISPATCH_MAX_BYTES) return copy;
+
+  throw new Error(`Unable to compact draft below ${GITHUB_DISPATCH_MAX_BYTES} bytes (got ${encLen(copy)} bytes).`);
 }
 
 async function triggerGithubRender(env, draft, patchOptions = {}) {
@@ -2139,7 +2366,17 @@ function buildGeminiCandidateModels(env, mode = "deep", discovered = []) {
   return [...new Set(candidates)].filter((m) => m && !BANNED_GEMINI_PATTERN.test(m));
 }
 
-async function discoverGeminiModels(apiKey) {
+async function discoverGeminiModels(apiKey, env = null) {
+  const cacheKey = "gemini:discovered_models";
+  if (env?.VIDEO_DRAFTS) {
+    try {
+      const cached = await env.VIDEO_DRAFTS.get(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      }
+    } catch { /* ignore */ }
+  }
   try {
     const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
       method: "GET",
@@ -2155,7 +2392,11 @@ async function discoverGeminiModels(apiKey) {
       const score = (x) => (x.includes("hydrogen") ? 4 : x.includes("flash-lite") ? 2 : x.includes("flash") ? 3 : 1);
       return score(b) - score(a) || b.localeCompare(a);
     });
-    return names.slice(0, 10);
+    const out = names.slice(0, 10);
+    if (env?.VIDEO_DRAFTS && out.length) {
+      await env.VIDEO_DRAFTS.put(cacheKey, JSON.stringify(out), { expirationTtl: 21600 }).catch(() => {});
+    }
+    return out;
   } catch {
     return [];
   }
@@ -2331,6 +2572,15 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
   let discoveredModels = [];
 
   const tryModel = async (model) => {
+    // P2-11: Skip models in 5-min 429/404 cooldown
+    if (env?.VIDEO_DRAFTS) {
+      try {
+        if (await env.VIDEO_DRAFTS.get(`gemini:cooldown:${model}`)) {
+          attempts.push({ model, status: "COOLDOWN", retry: 0, error: "5m cooldown active" });
+          return null;
+        }
+      } catch { /* ignore */ }
+    }
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const isSlowPrimary = /hydrogen/i.test(model);
     const maxRetries = isSlowPrimary ? 1 : 2;
@@ -2364,6 +2614,9 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
           detail = String(errData?.error?.message || "").slice(0, 160);
         } catch { /* ignore */ }
         attempts.push({ model, status: response.status, retry, error: detail || `HTTP ${response.status}` });
+        if ((response.status === 429 || response.status === 404) && env?.VIDEO_DRAFTS) {
+          await env.VIDEO_DRAFTS.put(`gemini:cooldown:${model}`, "1", { expirationTtl: 300 }).catch(() => {});
+        }
         if (response.status === 503 && isSlowPrimary) {
           return null;
         }
@@ -2394,7 +2647,7 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
     if (hit) return hit;
   }
 
-  discoveredModels = await discoverGeminiModels(apiKey);
+  discoveredModels = await discoverGeminiModels(apiKey, env);
   const tried = new Set(attempts.map((a) => a.model));
   for (const model of discoveredModels) {
     if (tried.has(model)) continue;

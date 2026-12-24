@@ -4,7 +4,10 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-23",
   "vars": {
-    "GEMINI_MODEL": "gemini-4-hydrogen"
+    "GEMINI_MODEL": "gemini-4-hydrogen",
+    "GITHUB_OWNER": "singhvatskeshav",
+    "GITHUB_REPO": "ai-video-engine",
+    "WORKER_ORIGIN": "https://video.peacefulife0.workers.dev"
   },
   "ai": {
     "binding": "AI"
@@ -21,6 +24,7 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
       "head_sampling_rate": 1,

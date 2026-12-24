@@ -49,6 +49,7 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 
 from html_compositor import (
+    build_caption_chunks,
     get_brand_config,
     mux_scene_audio,
     prepare_scene_composition_dir,
@@ -445,15 +446,42 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
 # 2. B-Roll Ladder: Coverr -> Pexels (opt) -> Pixabay (opt) -> Wikimedia -> Rich Theme Plate
 # ---------------------------------------------------------------------------
 
+BROLL_STOP_WORDS = {
+    "emerald", "dark", "glow", "glowing", "moody", "dramatic", "cinematic", "neon",
+    "luxury", "shadow", "shadows", "deep", "warm", "cold", "abstract", "editorial",
+    "minimalist", "aesthetic", "bokeh", "vignette", "charts", "chart", "terminal",
+    "automated", "automation", "dashboard", "analytics", "backdrop", "background",
+    "subtle", "soft", "rich", "style", "theme", "gold", "brass", "crimson", "slate",
+    "parchment", "espresso", "ochre", "blueprint", "light", "bright", "ultra", "4k", "hd",
+}
+BROLL_GENERIC_FALLBACKS = ("finance", "office", "business", "city", "technology")
+
+
 def _simplify_query(query: str) -> list[str]:
     clean = re.sub(r"[^A-Za-z0-9\s]", " ", query or "").strip()
-    words = [w for w in clean.split() if len(w) > 2]
-    candidates = [clean]
-    if len(words) >= 3:
-        candidates.append(" ".join(words[:3]))
-    if len(words) >= 2:
-        candidates.append(" ".join(words[:2]))
-    return list(dict.fromkeys(c for c in candidates if c))
+    raw_words = [w for w in clean.split() if len(w) > 2]
+    filtered = [w for w in raw_words if w.lower() not in BROLL_STOP_WORDS]
+    candidates: list[str] = []
+    if filtered:
+        candidates.append(" ".join(filtered[:4]))
+        if len(filtered) >= 2:
+            candidates.append(" ".join(filtered[:2]))
+        candidates.append(filtered[0])
+    if raw_words:
+        short_raw = " ".join(raw_words[:3])
+        if short_raw not in candidates:
+            candidates.append(short_raw)
+    # Universal 1-word noun fallback tailored to topic words
+    low_all = " ".join(raw_words).lower()
+    if any(k in low_all for k in ("bank", "finance", "capital", "market", "money", "stock", "salary", "equity", "debt", "audit")):
+        candidates.extend(["finance", "office", "business"])
+    elif any(k in low_all for k in ("grid", "power", "energy", "chip", "data", "server", "ai", "tech", "code")):
+        candidates.extend(["technology", "city", "office"])
+    elif any(k in low_all for k in ("law", "court", "policy", "gov", "tax", "sebi", "rbi", "sec", "rule")):
+        candidates.extend(["architecture", "office", "city"])
+    else:
+        candidates.extend(BROLL_GENERIC_FALLBACKS[:3])
+    return list(dict.fromkeys(c.strip() for c in candidates if c.strip()))
 
 
 def coverr_background(query: str, destination: Path, clip_offset: int = 0, used_ids: set[str] | None = None) -> bool:
@@ -801,8 +829,11 @@ def capture_web_cutout(cutout: dict[str, Any], out_img: Path, fallback_log: list
                                 if (!prevSpace && norm.length > 0) { norm += ' '; map.push(i); }
                                 prevSpace = true;
                             } else {
-                                norm += ch.toLowerCase();
-                                map.push(i);
+                                const low = ch.toLowerCase();
+                                for (let k = 0; k < low.length; k++) {
+                                    norm += low[k];
+                                    map.push(i);
+                                }
                                 prevSpace = false;
                             }
                         }
@@ -1205,84 +1236,207 @@ def render_fallback_cutout(cutout: dict[str, Any], out_img: Path, theme: dict[st
     }
 
 
+def render_zoomed_quote_card_meta(cutout: dict[str, Any]) -> dict[str, Any]:
+    """High-contrast mobile-readable (>=38-40px) zoomed proof quote card metadata (zero 6px desktop tables)."""
+    url = str(cutout.get("url") or "").strip()
+    domain = urlparse(url).netloc.replace("www.", "") if url else ""
+    pub = str(cutout.get("publisher") or domain or "VERIFIED SOURCE").upper()
+    kind = str(cutout.get("source_kind") or "REPORT").upper()
+    pub_date = recover_display_date(cutout)
+    quote = normalize_excerpt_text(str(cutout.get("highlight_quote") or cutout.get("headline") or ""))
+    phrase = normalize_excerpt_text(str(cutout.get("highlight_phrase") or ""))
+    if len(quote) > 210:
+        sents = re.split(r"(?<=[.!?])\s+", quote)
+        quote = " ".join(sents[:2])[:210].rstrip()
+        if not quote.endswith("."):
+            quote += "…"
+    key_fig = extract_key_figure(quote or phrase, str(cutout.get("callout_value") or ""))
+    return {
+        "mode": "editorial_quote_card",
+        "image_path": "",
+        "width": 812,
+        "height": 540,
+        "phrase_rects": [],
+        "highlight_lines": [],
+        "number_rect": None,
+        "published_date": pub_date,
+        "key_figure": key_fig,
+        "publisher": pub,
+        "source_kind": kind,
+        "highlight_quote": quote,
+        "highlight_phrase": phrase,
+    }
+
+
 def build_cutout_capture(scene: dict[str, Any], out_img: Path, theme: dict[str, Any], fallback_log: list[str], *, offline_fallback: bool = False) -> dict[str, Any] | None:
     cutout = scene.get("article_cutout") or {}
     if not cutout.get("show"):
         return None
     if offline_fallback:
-        return render_fallback_cutout(cutout, out_img, theme)
+        return render_zoomed_quote_card_meta(cutout) if cutout.get("highlight_quote") else render_fallback_cutout(cutout, out_img, theme)
     url = str(cutout.get("url") or "").strip()
     is_yt = bool(extract_youtube_video_id(url)) or str(cutout.get("source_type") or "").lower() == "video"
     is_pdf = urlparse(url).path.lower().endswith(".pdf") or "_pdf" in urlparse(url).path.lower()
-    result = (
-        capture_youtube_cutout(cutout, out_img, theme) if is_yt
-        else (capture_pdf_cutout(cutout, out_img, fallback_log) if is_pdf else capture_web_cutout(cutout, out_img, fallback_log))
-    )
-    return result if result is not None else render_fallback_cutout(cutout, out_img, theme)
+    if is_yt:
+        result = capture_youtube_cutout(cutout, out_img, theme)
+        return result if result is not None else render_zoomed_quote_card_meta(cutout)
+    if is_pdf:
+        result = capture_pdf_cutout(cutout, out_img, fallback_log)
+        return result if result is not None else render_zoomed_quote_card_meta(cutout)
+    # v4.2: Never render tiny 6px desktop web tables; use crisp zoomed HTML quote card when verbatim quote exists
+    if cutout.get("cutout_type") == "masthead_live":
+        result = capture_web_cutout(cutout, out_img, fallback_log)
+        return result if result is not None else render_zoomed_quote_card_meta(cutout)
+    if cutout.get("highlight_quote"):
+        print(f"Cutout [zoomed_quote_card] from {str(cutout.get('publisher') or 'WEB').upper()} | date={recover_display_date(cutout)}")
+        return render_zoomed_quote_card_meta(cutout)
+    result = capture_web_cutout(cutout, out_img, fallback_log)
+    return result if result is not None else render_zoomed_quote_card_meta(cutout)
 
 
 # ---------------------------------------------------------------------------
-# 4. Hinglish Voice Adapter (Sarvam Bulbul v4 Flash -> edge-tts -> gTTS)
+# 4. Hinglish/Finance Voice Adapter (Preprocessor + Silence Trim + Sarvam -> edge-tts -> gTTS)
 # ---------------------------------------------------------------------------
+
+_TTS_ACRONYM_MAP = [
+    ("SEBI", "S.E.B.I."),
+    ("NBFC", "N.B.F.C."),
+    ("BESS", "B.E.S.S."),
+    ("SEC", "S.E.C."),
+    ("RBI", "R.B.I."),
+    ("GDP", "G.D.P."),
+    ("IPO", "I.P.O."),
+    ("CEO", "C.E.O."),
+    ("CFO", "C.F.O."),
+    ("CPI", "C.P.I."),
+    ("EMI", "E.M.I."),
+    ("UPI", "U.P.I."),
+    ("GST", "G.S.T."),
+    ("IMF", "I.M.F."),
+    ("OECD", "O.E.C.D."),
+    ("GW", "G.W."),
+    ("MW", "M.W."),
+    ("TW", "T.W."),
+    ("FY", "F.Y."),
+    ("AI", "A.I."),
+]
+
+
+def preprocess_tts_script(text: str) -> str:
+    """Strictly applied to tts_script (leaves spoken_display clean!)."""
+    s = str(text or "").strip()
+    if not s:
+        return s
+    # Currency & Indian unit expansions
+    s = re.sub(r"₹\s*([\d,]+(?:\.\d+)?)\s*cr(?:ore)?\b", r"\1 crore rupees", s, flags=re.IGNORECASE)
+    s = re.sub(r"₹\s*([\d,]+(?:\.\d+)?)\s*(?:lk|lakh)\b", r"\1 lakh rupees", s, flags=re.IGNORECASE)
+    s = re.sub(r"₹\s*([\d,]+(?:\.\d+)?)", r"\1 rupees", s)
+    s = re.sub(r"\$\s*([\d,]+(?:\.\d+)?)\s*[Bb]\b", r"\1 billion dollars", s)
+    s = re.sub(r"\$\s*([\d,]+(?:\.\d+)?)\s*[Mm]\b", r"\1 million dollars", s)
+    # Hyphenated compound terms
+    s = re.sub(r"\bAI-augmented\b", "A.I. augmented", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bAI-powered\b", "A.I. powered", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bAI-driven\b", "A.I. driven", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b([A-Za-z]+)-([A-Za-z]+)\b", lambda m: f"{m.group(1)} {m.group(2)}" if m.group(1).lower() in {"ai", "sign", "self", "long", "short", "high", "low", "off", "full", "co", "non", "mid", "post", "pre", "sub"} else m.group(0), s)
+    # Case-sensitive acronyms (so 'ai' inside Hindi words like 'hai'/'nahi' is untouched!)
+    for abbr, spoken in _TTS_ACRONYM_MAP:
+        s = re.sub(rf"(?<![A-Za-z.]){re.escape(abbr)}(?=(?:'s|s)?(?![A-Za-z.]))", spoken, s)
+    # Expand compact "cr" / "lk" after numbers
+    s = re.sub(r"\b(\d[\d,]*(?:\.\d+)?)\s*cr\b", r"\1 crore", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b(\d[\d,]*(?:\.\d+)?)\s*lk\b", r"\1 lakh", s, flags=re.IGNORECASE)
+    # Strip any accidental SSML/XML tags (Sarvam bulbul:v4-flash forbids SSML)
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def trim_internal_silences(src_mp3: Path, dst_mp3: Path, *, max_silence_sec: float = 0.18, keep_breath_sec: float = 0.08) -> Path:
+    """Strip dead-air pauses >0.18s while preserving gentle 0.08s micro-breaths and consonants."""
+    try:
+        af = (
+            f"silenceremove=start_periods=1:start_duration=0.04:start_threshold=-40dB:"
+            f"stop_periods=-1:stop_duration={max_silence_sec:.2f}:stop_threshold=-38dB:stop_silence={keep_breath_sec:.2f}"
+        )
+        run([
+            "ffmpeg", "-y", "-i", str(src_mp3), "-af", af,
+            "-codec:a", "libmp3lame", "-qscale:a", "3", str(dst_mp3),
+        ], timeout=45)
+        if dst_mp3.exists() and dst_mp3.stat().st_size > 1000:
+            raw_d = probe_duration(src_mp3)
+            trim_d = probe_duration(dst_mp3)
+            if trim_d >= max(0.6, raw_d * 0.45):
+                return dst_mp3
+    except Exception as exc:
+        print(f"Silence trim skipped ({exc.__class__.__name__}) — keeping original clip.")
+    if src_mp3.resolve() != dst_mp3.resolve():
+        shutil.copy2(src_mp3, dst_mp3)
+    return dst_mp3
+
 
 def estimate_word_timings(text: str, duration: float) -> list[dict[str, Any]]:
     words = re.findall(r"\S+", text)
     if not words:
         return []
-    total_weight = sum(max(2, len(re.sub(r"[^A-Za-z0-9]", "", w))) + (2 if re.search(r"[.!?,;:—]$", w) else 0) for w in words)
-    t = 0.06
-    usable = max(0.35, duration - 0.14)
+    weights = [max(2, len(re.sub(r"[^A-Za-z0-9]", "", w))) + (3 if re.search(r"[.?!]$", w) else (2 if re.search(r"[,;:—]$", w) else 0)) for w in words]
+    total_weight = max(1, sum(weights))
+    t = 0.04
+    usable = max(0.35, duration - 0.12)
     out = []
-    for w in words:
-        weight = max(2, len(re.sub(r"[^A-Za-z0-9]", "", w))) + (2 if re.search(r"[.!?,;:—]$", w) else 0)
-        span = usable * (weight / max(1, total_weight))
+    for w, wt in zip(words, weights):
+        span = usable * (wt / total_weight)
         out.append({"word": w, "start": round(t, 3), "end": round(t + span, 3)})
         t += span
     return out
 
 
 def align_display_words_to_speech(spoken_display: str, raw_timings: list[dict[str, Any]], duration: float) -> list[dict[str, Any]]:
-    """Map Devanagari/TTS WordBoundary timings smoothly onto Roman-Hinglish display words."""
+    """Map TTS WordBoundary timings onto Roman-Hinglish display words.
+
+    Fixes frozen-caption bug: edge-tts hi-IN-MadhurNeural often emits only 4-5 marks
+    across 20s sentences! When marks are sparser than 60% of display words, fall back
+    to punctuation/breath-weighted timings spanning the full audio duration.
+    """
     disp_words = re.findall(r"\S+", spoken_display or "")
     if not disp_words:
         return raw_timings
-    if not raw_timings:
+    min_required = max(3, int(len(disp_words) * 0.6))
+    if not raw_timings or len(raw_timings) < min_required:
         return estimate_word_timings(spoken_display, duration)
     if len(disp_words) == len(raw_timings):
         return [
             {"word": dw, "start": round(float(rt["start"]), 3), "end": round(float(rt["end"]), 3)}
             for dw, rt in zip(disp_words, raw_timings)
         ]
-    # Proportional index mapping across real speech start..end span (handles Devanagari/Roman token count diffs!)
-    speech_start = float(raw_timings[0]["start"])
-    speech_end = max(speech_start + 0.4, float(raw_timings[-1]["end"]))
+    speech_start = max(0.02, float(raw_timings[0]["start"]))
+    speech_end = max(speech_start + 0.4, min(duration - 0.04, float(raw_timings[-1]["end"])))
     span_total = speech_end - speech_start
-    total_chars = sum(max(2, len(w)) for w in disp_words)
+    total_chars = max(1, sum(max(2, len(w)) for w in disp_words))
     t = speech_start
     aligned: list[dict[str, Any]] = []
     for w in disp_words:
-        d = span_total * (max(2, len(w)) / max(1, total_chars))
+        d = span_total * (max(2, len(w)) / total_chars)
         aligned.append({"word": w, "start": round(t, 3), "end": round(t + d, 3)})
         t += d
     return aligned
 
 
 def synthesize_sarvam_tts(text: str, language: str, destination: Path) -> tuple[bool, str]:
-    """Primary Hinglish TTS when SARVAM_API_KEY env var is set (Bulbul v4 Flash)."""
+    """Primary Hinglish TTS when SARVAM_API_KEY env var is set (Bulbul v4 Flash, NO SSML)."""
     api_key = os.getenv("SARVAM_API_KEY", "").strip()
     if not api_key:
         return False, "unset"
     lang_code = "en-IN" if language == "english" else "hi-IN"
     speaker = os.getenv("SARVAM_SPEAKER", SARVAM_DEFAULT_SPEAKER).strip() or SARVAM_DEFAULT_SPEAKER
     # Guard against legacy v3 short speaker names returning HTTP 400 on bulbul:v4-flash
-    if "_" not in speaker:
+    if "_enhi_" not in speaker and "_hi_" not in speaker and "_en_" not in speaker and speaker.count("_") < 2:
         speaker = SARVAM_DEFAULT_SPEAKER
+    clean_text = preprocess_tts_script(text)[:2400]
     payload = {
-        "text": text[:2400],
+        "text": clean_text,
         "language_code": lang_code,
         "model": SARVAM_DEFAULT_MODEL,
         "speaker": speaker,
         "speech_sample_rate": 22050,
+        "enable_preprocessing": True,
     }
     try:
         resp = requests.post(
@@ -1292,7 +1446,7 @@ def synthesize_sarvam_tts(text: str, language: str, destination: Path) -> tuple[
             timeout=30,
         )
         if not resp.ok:
-            print(f"Sarvam TTS HTTP {resp.status_code} — falling back to edge-tts.")
+            print(f"Sarvam TTS HTTP {resp.status_code} (speaker={speaker}) — falling back to edge-tts.")
             return False, f"http_{resp.status_code}"
         data = resp.json()
         audios = data.get("audios") or []
@@ -1320,51 +1474,57 @@ async def make_voice_with_timings(
     destination: Path,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Synthesize speech using Sarvam (if key set) -> edge-tts (₹0 default) -> gTTS."""
-    ok, sarvam_label = synthesize_sarvam_tts(tts_text, language, destination)
+    prepared_tts = preprocess_tts_script(tts_text)
+    ok, sarvam_label = synthesize_sarvam_tts(prepared_tts, language, destination)
     if ok:
         dur = probe_duration(destination)
         return sarvam_label, estimate_word_timings(display_text or tts_text, dur)
 
-    import edge_tts
+    try:
+        import edge_tts  # type: ignore
 
-    default_order = (
-        [voice, "hi-IN-MadhurNeural", "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural"]
-        if language == "hinglish"
-        else [voice, "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural", "en-US-ChristopherNeural"]
-    )
-    voices = list(dict.fromkeys(v for v in default_order if v))
-    last_err: Exception | None = None
-    for candidate in voices:
-        for attempt in range(2):
-            raw_timings: list[dict[str, Any]] = []
-            try:
-                communicate = edge_tts.Communicate(
-                    text=tts_text, voice=candidate, rate=rate, pitch=pitch, boundary="WordBoundary",
-                )
-                with destination.open("wb") as audio_file:
-                    async for chunk in communicate.stream():
-                        ctype = chunk.get("type")
-                        if ctype == "audio":
-                            audio_file.write(chunk["data"])
-                        elif ctype == "WordBoundary":
-                            start_s = chunk["offset"] / 10_000_000.0
-                            dur_s = max(0.07, chunk["duration"] / 10_000_000.0)
-                            raw_timings.append({"word": chunk["text"], "start": start_s, "end": start_s + dur_s})
-                if destination.exists() and destination.stat().st_size > 1000:
-                    dur = probe_duration(destination)
-                    aligned = align_display_words_to_speech(display_text, raw_timings, dur)
-                    return f"edge-tts({candidate})", aligned
-            except Exception as exc:
-                last_err = exc
-                if attempt == 0:
-                    await asyncio.sleep(1.0)
+        default_order = (
+            [voice, "hi-IN-MadhurNeural", "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural"]
+            if language == "hinglish"
+            else [voice, "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural", "en-US-ChristopherNeural"]
+        )
+        voices = list(dict.fromkeys(v for v in default_order if v))
+        last_err: Exception | None = None
+        for candidate in voices:
+            for attempt in range(2):
+                raw_timings: list[dict[str, Any]] = []
+                try:
+                    communicate = edge_tts.Communicate(
+                        text=prepared_tts, voice=candidate, rate=rate, pitch=pitch, boundary="WordBoundary",
+                    )
+                    with destination.open("wb") as audio_file:
+                        async for chunk in communicate.stream():
+                            ctype = chunk.get("type")
+                            if ctype == "audio":
+                                audio_file.write(chunk["data"])
+                            elif ctype == "WordBoundary":
+                                start_s = chunk["offset"] / 10_000_000.0
+                                dur_s = max(0.07, chunk["duration"] / 10_000_000.0)
+                                raw_timings.append({"word": chunk["text"], "start": start_s, "end": start_s + dur_s})
+                    if destination.exists() and destination.stat().st_size > 1000:
+                        dur = probe_duration(destination)
+                        aligned = align_display_words_to_speech(display_text, raw_timings, dur)
+                        mark_mode = "marks" if len(raw_timings) >= max(3, int(len(re.findall(r"\S+", display_text or "")) * 0.6)) else "weighted"
+                        return f"edge-tts({candidate},{mark_mode}:{len(raw_timings)})", aligned
+                except Exception as exc:
+                    last_err = exc
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
+        edge_err_name = last_err.__class__.__name__ if last_err else "unknown"
+    except Exception as exc:
+        edge_err_name = exc.__class__.__name__
 
-    from gtts import gTTS
+    from gtts import gTTS  # type: ignore
 
-    print(f"Edge-TTS unavailable ({last_err.__class__.__name__ if last_err else 'unknown'}); using gTTS fallback.")
+    print(f"Edge-TTS unavailable ({edge_err_name}); using gTTS fallback.")
     lang = "hi" if language == "hinglish" else "en"
     tld = "co.in" if (language == "hinglish" or voice.startswith("en-IN")) else "com"
-    gTTS(text=tts_text, lang=lang, tld=tld, slow=False).save(str(destination))
+    gTTS(text=prepared_tts, lang=lang, tld=tld, slow=False).save(str(destination))
     return f"gTTS({lang}/{tld})", estimate_word_timings(display_text or tts_text, probe_duration(destination))
 
 
@@ -1670,7 +1830,8 @@ def render(
                 has_flux_bg = (not offline_mode) and download_flux_cover_bg(draft, flux_bg)
                 render_minimalist_cover(draft, flux_bg if has_flux_bg else None, cover_output_path)
 
-        # Step 1: Voiceover & word_timings (reuse cached audio for untouched scenes in --patch!)
+        # Step 1: Voiceover, dead-air trim (>0.18s) & word_timings (reuse cached audio for untouched scenes in --patch!)
+        tts_engines_used: list[str] = []
         scene_audio_raw: list[tuple[Path, float, list[dict[str, Any]]]] = []
         total_raw_dur = 0.0
         for idx, scene in enumerate(script, start=1):
@@ -1678,6 +1839,7 @@ def render(
             tts_txt = str(scene.get("tts_script") or display_txt).strip()
             if not tts_txt:
                 raise ValueError(f"Scene {idx} has no spoken text.")
+            vp_untrimmed = work / f"voice-untrimmed-{idx}.mp3"
             vp = work / f"voice-raw-{idx}.mp3"
             cached_vp = patch_bundle / "audio" / f"scene-{idx}.mp3" if patch_bundle else None
 
@@ -1685,32 +1847,47 @@ def render(
                 shutil.copy2(cached_vp, vp)
                 dur = probe_duration(vp)
                 timings = cached_timings.get(f"scene_{idx}") or estimate_word_timings(display_txt, dur)
+                tts_engines_used.append(f"s{idx}:cached")
                 print(f"Scene {idx} TTS [cached]: {dur:.2f}s | {len(timings)} marks")
             else:
-                backend, timings = asyncio.run(make_voice_with_timings(tts_txt, display_txt, voice_id, rate, pitch, language, vp))
+                backend, timings = asyncio.run(make_voice_with_timings(tts_txt, display_txt, voice_id, rate, pitch, language, vp_untrimmed))
+                raw_untrim_dur = probe_duration(vp_untrimmed)
+                trim_internal_silences(vp_untrimmed, vp, max_silence_sec=0.18, keep_breath_sec=0.08)
                 dur = probe_duration(vp)
-                print(f"Scene {idx} TTS [{backend}]: {dur:.2f}s | {len(timings)} marks")
+                if raw_untrim_dur > 0.5 and abs(dur - raw_untrim_dur) > 0.05:
+                    # Rescale timing marks cleanly onto trimmed duration
+                    scale_t = dur / raw_untrim_dur
+                    timings = [
+                        {"word": w["word"], "start": round(float(w["start"]) * scale_t, 3), "end": round(float(w["end"]) * scale_t, 3)}
+                        for w in timings
+                    ]
+                    if len(timings) < max(3, int(len(re.findall(r"\S+", display_txt)) * 0.6)):
+                        timings = estimate_word_timings(display_txt, dur)
+                tts_engines_used.append(f"s{idx}:{backend}")
+                print(f"Scene {idx} TTS [{backend}]: {raw_untrim_dur:.2f}s -> {dur:.2f}s trimmed | {len(timings)} aligned words")
             scene_audio_raw.append((vp, dur, timings))
-            tail = END_STAMP_TAIL_SEC if idx == len(script) else 0.25
+            tail = END_STAMP_TAIL_SEC if idx == len(script) else 0.22
             total_raw_dur += dur + tail
 
         max_body = MAX_REEL_SECONDS
         speed_factor = 1.0
         if total_raw_dur > max_body:
-            speed_factor = min(1.25, total_raw_dur / max_body)
-            print(f"Total audio {total_raw_dur:.2f}s > {max_body}s — gentle {speed_factor:.2f}x tempo.")
+            speed_factor = min(1.08, total_raw_dur / max_body)
+            print(f"Total audio {total_raw_dur:.2f}s > {max_body}s — gentle capped {speed_factor:.2f}x tempo (max 1.08x).")
+            if total_raw_dur / speed_factor > max_body:
+                print(f"WARNING: Script audio still ~{total_raw_dur / speed_factor:.1f}s even at 1.08x; tighten script to 100-122 words.")
 
         scene_durations: list[float] = []
         per_scene_timings: dict[str, list[dict[str, Any]]] = {}
         final_voice_paths: list[Path] = []
         for idx in range(1, 6):
             raw_vp, raw_dur, raw_t = scene_audio_raw[idx - 1]
-            tail = END_STAMP_TAIL_SEC if idx == len(script) else 0.25
+            tail = END_STAMP_TAIL_SEC if idx == len(script) else 0.20
             if speed_factor > 1.01 and (not patch_mode or idx in scenes_needing_tts):
                 adj_vp = work / f"voice-adj-{idx}.mp3"
                 run(["ffmpeg", "-y", "-i", str(raw_vp), "-filter:a", f"atempo={speed_factor:.4f}", str(adj_vp)], timeout=60)
                 vp_use = adj_vp
-                dur = max(3.0, probe_duration(adj_vp) + (END_STAMP_TAIL_SEC if idx == 5 else 0.16))
+                dur = max(3.0, probe_duration(adj_vp) + (END_STAMP_TAIL_SEC if idx == 5 else 0.14))
                 t_adj = [{"word": w["word"], "start": round(w["start"] / speed_factor, 3), "end": round(w["end"] / speed_factor, 3)} for w in raw_t]
             else:
                 vp_use = raw_vp
@@ -1730,7 +1907,20 @@ def render(
 
         # Step 2: Render (or splice cached) each scene using HTML/CSS/GSAP compositor
         rendered_scenes: list[Path] = []
+        scene_audio_telemetry: list[dict[str, Any]] = []
+        all_caption_chunks: list[dict[str, Any]] = []
+        all_spoken_display_parts: list[str] = []
         for idx, scene in enumerate(script, start=1):
+            all_spoken_display_parts.append(str(scene.get("spoken_display") or scene.get("spoken_text") or "").strip())
+            sc_chunks = build_caption_chunks(per_scene_timings[f"scene_{idx}"])
+            g_off = cumulative_offsets[idx - 1]
+            for ch in sc_chunks:
+                all_caption_chunks.append({
+                    "start": round(float(ch["start"]) + g_off, 3),
+                    "end": round(float(ch["end"]) + g_off, 3),
+                    "words": ch["words"],
+                })
+
             scene_mp4 = work / f"scene-{idx}.mp4"
             cached_mp4 = patch_bundle / "scenes" / f"scene-{idx}.mp4" if patch_bundle else None
             if patch_mode and idx not in scenes_to_render and cached_mp4 and cached_mp4.exists():
@@ -1764,21 +1954,23 @@ def render(
                 bg_path = make_themed_backdrop_plate(theme, work / f"backdrop-{idx}.png", seed_offset=idx)
                 is_video_bg = False
 
-            # Real / cached cutout capture
+            # Real / zoomed quote card / cached cutout capture
             cached_cut_meta = patch_bundle / "cutouts" / f"cutout-{idx}.json" if patch_bundle else None
             cached_cut_png = patch_bundle / "cutouts" / f"cutout-{idx}.png" if patch_bundle else None
-            if patch_mode and cached_cut_meta and cached_cut_meta.exists() and cached_cut_png and cached_cut_png.exists():
+            if patch_mode and cached_cut_meta and cached_cut_meta.exists():
                 cap_meta = json.loads(cached_cut_meta.read_text(encoding="utf-8"))
-                cap_meta["image_path"] = str(cached_cut_png)
+                if cached_cut_png and cached_cut_png.exists():
+                    cap_meta["image_path"] = str(cached_cut_png)
             else:
                 cap_meta = build_cutout_capture(scene, work / f"cutout-{idx}.png", theme, fallback_log, offline_fallback=offline_mode)
 
-            if save_bundle and cap_meta and Path(cap_meta["image_path"]).exists():
-                dst_cut_png = save_bundle / "cutouts" / f"cutout-{idx}.png"
-                if Path(cap_meta["image_path"]).resolve() != dst_cut_png.resolve():
-                    shutil.copy2(cap_meta["image_path"], dst_cut_png)
+            if save_bundle and cap_meta:
                 meta_copy = dict(cap_meta)
-                meta_copy["image_path"] = f"cutouts/cutout-{idx}.png"
+                if cap_meta.get("image_path") and Path(cap_meta["image_path"]).exists():
+                    dst_cut_png = save_bundle / "cutouts" / f"cutout-{idx}.png"
+                    if Path(cap_meta["image_path"]).resolve() != dst_cut_png.resolve():
+                        shutil.copy2(cap_meta["image_path"], dst_cut_png)
+                    meta_copy["image_path"] = f"cutouts/cutout-{idx}.png"
                 (save_bundle / "cutouts" / f"cutout-{idx}.json").write_text(json.dumps(meta_copy, ensure_ascii=False), encoding="utf-8")
 
             scene_comp_dir = prepare_scene_composition_dir(
@@ -1799,16 +1991,20 @@ def render(
                 is_closing=(idx == len(script)),
             )
 
+            expl_obj = scene.get("explainer") if isinstance(scene.get("explainer"), dict) else {}
+            expl_type = str(expl_obj.get("type") or "").strip().lower()
+            fc_steps = len((expl_obj.get("steps") or [])[:4]) if expl_type == "flowchart" else 0
+
             snap_map: dict[float, Path] | None = None
             if export_qa:
                 if idx == 1:
                     snap_map = {min(dur * 0.45, 1.4): export_qa / "qa_01_hook.png"}
                 elif idx == 2:
-                    snap_map = {min(dur * 0.52, 2.8): export_qa / "qa_02_cutout_highlight.png"}
+                    snap_map = {min(dur * 0.56, 3.8): export_qa / "qa_02_zoomed_proof_card.png"}
                 elif idx == 3:
-                    snap_map = {min(dur * 0.55, 3.2): export_qa / "qa_03_explainer_flowchart.png"}
+                    snap_map = {min(dur * 0.58, 4.6): export_qa / "qa_03_active_flowchart_node.png"}
                 elif idx == 5:
-                    snap_map = {max(0.5, dur - 0.35): export_qa / "qa_05_closing_stamp.png"}
+                    snap_map = {max(0.5, dur - 0.35): export_qa / "qa_04_binary_cta_end_card.png"}
 
             raw_vis_mp4 = work / f"vis-{idx}.mp4"
             backend_used = render_scene_visual_mp4(
@@ -1816,11 +2012,14 @@ def render(
             )
             compositor_backends.add(backend_used)
 
-            mux_scene_audio(
+            audio_info = mux_scene_audio(
                 raw_vis_mp4, final_voice_paths[idx - 1], scene_mp4,
-                duration=dur, theme=theme, ambient_audio=ambient_audio,
-                has_cutout=bool(cap_meta), has_explainer=bool(scene.get("explainer")),
+                duration=dur, theme=theme, scene_index=idx, ambient_audio=ambient_audio,
+                has_cutout=bool(cap_meta), has_explainer=bool(expl_type),
+                explainer_type=expl_type, flowchart_steps=fc_steps,
+                is_closing=(idx == len(script)),
             )
+            scene_audio_telemetry.append({"scene": idx, **audio_info})
             rendered_scenes.append(scene_mp4)
 
         concatenate_scenes(rendered_scenes, output_path, work)
@@ -1828,10 +2027,16 @@ def render(
         # Save compact card-free patch bundle (GitHub Actions Artifact, retention-days: 3)
         if save_bundle:
             for idx in range(1, 6):
-                shutil.copy2(final_voice_paths[idx - 1], save_bundle / "audio" / f"scene-{idx}.mp3")
-                shutil.copy2(rendered_scenes[idx - 1], save_bundle / "scenes" / f"scene-{idx}.mp4")
+                dst_aud = save_bundle / "audio" / f"scene-{idx}.mp3"
+                dst_vid = save_bundle / "scenes" / f"scene-{idx}.mp4"
+                if final_voice_paths[idx - 1].resolve() != dst_aud.resolve():
+                    shutil.copy2(final_voice_paths[idx - 1], dst_aud)
+                if rendered_scenes[idx - 1].resolve() != dst_vid.resolve():
+                    shutil.copy2(rendered_scenes[idx - 1], dst_vid)
             if cover_output_path.exists():
-                shutil.copy2(cover_output_path, save_bundle / "cover.png")
+                dst_cov = save_bundle / "cover.png"
+                if cover_output_path.resolve() != dst_cov.resolve():
+                    shutil.copy2(cover_output_path, dst_cov)
             (save_bundle / "word_timings.json").write_text(
                 json.dumps(
                     {
@@ -1847,11 +2052,12 @@ def render(
             (save_bundle / "video_spec.json").write_text(
                 json.dumps(
                     {
-                        "spec_version": "2026-12-24-engine1-v4",
+                        "spec_version": "2026-12-24-engine1-v4.2",
                         "news_id": draft.get("news_id"),
                         "visual_theme": theme["id"],
                         "language": language,
                         "voice_id": voice_id,
+                        "tts_engines": tts_engines_used,
                         "coverr_used": any_coverr_used,
                         "compositor_backends": sorted(compositor_backends),
                         "scene_durations": scene_durations,
@@ -1865,30 +2071,25 @@ def render(
             )
 
     # Step 3: Mandatory Runtime Auto-QA Gate (EVERY render, not just sandbox!)
+    spoken_joined = " ".join(all_spoken_display_parts).strip()
     qa_report = evaluate_video_qa(
         output_path,
         expected_duration=total_est_dur,
+        caption_chunks=all_caption_chunks,
+        spoken_display=spoken_joined,
         is_light_theme=bool(theme.get("is_light")),
     )
     qa_report["theme"] = theme["id"]
     qa_report["language"] = language
+    qa_report["spoken_words"] = len(re.findall(r"\S+", spoken_joined))
+    qa_report["tts_engines"] = tts_engines_used
+    qa_report["scene_audio_telemetry"] = scene_audio_telemetry
     qa_report["compositor_backends"] = sorted(compositor_backends)
     qa_report["coverr_used"] = any_coverr_used
     qa_report["cutout_fallbacks"] = fallback_log
 
     if export_qa:
         (export_qa / "qa_report.json").write_text(json.dumps(qa_report, indent=2), encoding="utf-8")
-        # Export dedicated lower-deck crop verification PNG from final MP4
-        try:
-            sample_frame = export_qa / "_tmp_final_mid.png"
-            run(["ffmpeg", "-y", "-ss", f"{min(total_est_dur * 0.45, 5.0):.2f}", "-i", str(output_path), "-frames:v", "1", str(sample_frame)], timeout=30)
-            if sample_frame.exists():
-                with Image.open(sample_frame) as im:
-                    lower_crop = im.crop((0, 1248, im.width, im.height))
-                    lower_crop.save(export_qa / "qa_04_lower_deck_fill.png")
-                sample_frame.unlink(missing_ok=True)
-        except Exception:
-            pass
     if save_bundle:
         (save_bundle / "qa_report.json").write_text(json.dumps(qa_report, indent=2), encoding="utf-8")
 
@@ -1897,6 +2098,9 @@ def render(
         "theme": qa_report["theme"],
         "backends": qa_report["compositor_backends"],
         "duration": qa_report["media"]["duration"],
+        "spoken_words": qa_report["spoken_words"],
+        "caption_sync": qa_report["caption_sync"],
+        "audio_levels": qa_report["audio_levels"],
         "lower_deck": qa_report["lower_deck_summary"],
         "static_windows": len(qa_report["static_windows"]),
         "issues": qa_report["issues"],
