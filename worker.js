@@ -160,11 +160,48 @@ const GEMINI_FAST_CHAIN = [
   "gemini-4-hydrogen",
 ];
 const BANNED_GEMINI_PATTERN = /^(?:gemini-1\.|gemini-2\.0|gemini-2\.5|gemini-4-argon)/i;
-const EXCLUDED_MODEL_TYPES = /(embedding|imagen|veo|tts|audio|live|robotics|computer-use|aqa|bison|gecko|learnlm)/i;
+const EXCLUDED_MODEL_TYPES = /(embedding|imagen|image|flash-image|pro-image|veo|tts|audio|live|robotics|computer-use|aqa|bison|gecko|learnlm)/i;
+
+const BRAND_NAME = "Keshav Vats";
+const BRAND_HANDLE = "@keshavvats";
+const DEFAULT_LANGUAGE = "hinglish";
+const PERF_LOG_LIMIT = 100;
+
+const VISUAL_THEMES = {
+  editorial_news: { id: "editorial_news", label: "Editorial Newsprint", aliases: ["newspaper", "newsprint", "cream", "broadsheet", "light", "vox", "editorial"] },
+  infra_tech: { id: "infra_tech", label: "Slate Blueprint", aliases: ["blueprint", "slate", "tech", "infra", "infrastructure", "navy", "engineering"] },
+  markets_capital: { id: "markets_capital", label: "Emerald Capital", aliases: ["emerald", "markets", "capital", "finance", "money", "green", "brass", "ledger"] },
+  policy_power: { id: "policy_power", label: "Dossier Parchment", aliases: ["policy", "power", "dossier", "parchment", "stone", "law", "regulatory", "legal"] },
+  mindset_agency: { id: "mindset_agency", label: "Espresso Ochre", aliases: ["mindset", "agency", "espresso", "ochre", "terracotta", "psychology", "warm", "studio"] },
+};
+
+const VOICE_STYLE_CARD_HINT = `VOICE_STYLE_CARD (Hinglish cadence calibration):
+- Uneven sharp rhythm: one tight observation, then one number-backed consequence.
+- Explain constraint/incentive before naming winners or losers.
+- Hinglish dual-script: Roman Hinglish for captions/display (English for tech terms/numbers like "26.3 GW", "transformers", "₹33,000 crore"); Devanagari Hindi + English tech terms in tts_script.
+- Zero hype, zero motivational filler, zero banned AI clichés.`;
+
+function currentMonthYear() {
+  return new Date().toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+function resolveVisualTheme(hint, pillarId = 1) {
+  const raw = String(hint || "").trim().toLowerCase();
+  if (raw) {
+    const norm = raw.replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    if (VISUAL_THEMES[norm]) return VISUAL_THEMES[norm].id;
+    for (const [id, data] of Object.entries(VISUAL_THEMES)) {
+      if (raw.includes(id) || data.aliases.some((a) => raw.includes(a))) return id;
+    }
+  }
+  const byPillar = { 1: "editorial_news", 2: "markets_capital", 3: "mindset_agency" };
+  return byPillar[pillarId] || "editorial_news";
+}
 
 const VOICE_PRESETS = {
-  "en-US-AndrewMultilingualNeural": "Crisp Indian-US Strategist (Default)",
+  "hi-IN-MadhurNeural": "Hinglish Strategist (Default · ₹0 edge-tts)",
   "en-IN-PrabhatNeural": "Crisp Indian Strategist",
+  "en-US-AndrewMultilingualNeural": "Crisp Indian-US Strategist",
   "en-US-ChristopherNeural": "Deep US Strategist",
 };
 
@@ -183,11 +220,16 @@ export default {
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const queue = await loadLongformQueue(env);
       const cursor = await getPillarCursor(env);
+      const perfLog = await loadPerfLog(env);
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 — Daily 60s Reels & Shorts (9:16, 1080x1920)",
-        spec_version: "2026-12-23-engine1-v3",
+        engine: "Engine 1 v4 — Theme-Adaptive HTML/CSS/GSAP 9:16 Reels & Shorts",
+        spec_version: "2026-12-24-engine1-v4",
+        brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
+        default_language: DEFAULT_LANGUAGE,
+        themes: Object.keys(VISUAL_THEMES),
+        perf_log_count: perfLog.length,
         configured: {
           telegram_token: Boolean(trimEnv(env.TELEGRAM_BOT_TOKEN)),
           telegram_chat_id: Boolean(trimEnv(env.TELEGRAM_CHAT_ID)),
@@ -299,7 +341,7 @@ export default {
         const response = await telegramApi(env, "setWebhook", {
           url: target,
           secret_token: secret,
-          allowed_updates: ["message"],
+          allowed_updates: ["message", "callback_query"],
           drop_pending_updates: false,
         });
         return json({ ok: true, forced: force, webhook: target, secret_version: "v2", telegram: response });
@@ -702,11 +744,102 @@ function isExplicitVideoApproval(text) {
   return positive && !blocked && !newTopicClause;
 }
 
+async function loadPerfLog(env) {
+  try {
+    const raw = await env.VIDEO_DRAFTS.get("perf_log");
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(-PERF_LOG_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function appendPerfStat(env, { newsId, views, saves, shares }) {
+  const log = await loadPerfLog(env);
+  const rawDraft = await env.VIDEO_DRAFTS.get("current_draft");
+  const cur = rawDraft ? JSON.parse(rawDraft) : null;
+  const resolvedId = newsId === "latest" || !newsId
+    ? String(cur?.news_id || "latest")
+    : String(newsId).slice(0, 80);
+  const matchCur = cur && cur.news_id === resolvedId;
+  const entry = {
+    news_id: resolvedId,
+    views: Math.max(0, Number(views) || 0),
+    saves: Math.max(0, Number(saves) || 0),
+    shares: Math.max(0, Number(shares) || 0),
+    score: Math.max(0, Number(saves) || 0) * 3 + Math.max(0, Number(shares) || 0) * 4 + Math.round(Math.max(0, Number(views) || 0) / 100),
+    visual_theme: matchCur ? (cur.visual_theme || "editorial_news") : "unknown",
+    pillar_id: matchCur ? (cur.pillar_id || null) : null,
+    hook_preview: matchCur ? String(cur.video_script?.[0]?.on_screen_text || cur.editorial?.headline || "").slice(0, 70) : "",
+    recorded_at: new Date().toISOString(),
+  };
+  const next = [...log.filter((x) => x?.news_id !== resolvedId), entry].slice(-PERF_LOG_LIMIT);
+  await env.VIDEO_DRAFTS.put("perf_log", JSON.stringify(next));
+  return entry;
+}
+
+function summarizePerfLog(log) {
+  if (!Array.isArray(log) || !log.length) return null;
+  const byTheme = new Map();
+  const byPillar = new Map();
+  let best = log[0];
+  for (const e of log) {
+    if ((e.score || 0) > (best.score || 0)) best = e;
+    if (e.visual_theme && e.visual_theme !== "unknown") {
+      const prev = byTheme.get(e.visual_theme) || { sum: 0, n: 0 };
+      byTheme.set(e.visual_theme, { sum: prev.sum + (e.score || 0), n: prev.n + 1 });
+    }
+    if ([1, 2, 3].includes(Number(e.pillar_id))) {
+      const prev = byPillar.get(e.pillar_id) || { sum: 0, n: 0 };
+      byPillar.set(e.pillar_id, { sum: prev.sum + (e.score || 0), n: prev.n + 1 });
+    }
+  }
+  const topTheme = [...byTheme.entries()].sort((a, b) => (b[1].sum / b[1].n) - (a[1].sum / a[1].n))[0]?.[0] || null;
+  const topPillar = [...byPillar.entries()].sort((a, b) => (b[1].sum / b[1].n) - (a[1].sum / a[1].n))[0]?.[0] || null;
+  return {
+    count: log.length,
+    top_theme: topTheme,
+    top_pillar: topPillar,
+    top_hook: best?.hook_preview || "",
+    hint: topTheme || topPillar
+      ? `Audience signal (${log.length} tracked): top theme=${topTheme || "n/a"}, top pillar=${topPillar || "n/a"}, strong hook="${best?.hook_preview || ""}".`
+      : "",
+  };
+}
+
+function parseStatsCommand(text) {
+  const m = String(text || "").trim().match(/^\/?stats?\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)$/i);
+  if (!m) return null;
+  return {
+    newsId: m[1].trim(),
+    views: Number.parseInt(m[2], 10),
+    saves: Number.parseInt(m[3], 10),
+    shares: Number.parseInt(m[4], 10),
+  };
+}
+
+function parsePatchCommand(text) {
+  const t = String(text || "").trim();
+  const rangeMatch = t.match(/^(?:tweak|patch|fix|edit)\s+(\d+:\d+(?:\.\d+)?\s*[-–to]+\s*\d+:\d+(?:\.\d+)?)\s*[:\-]\s*(.+)$/i);
+  if (rangeMatch) return { kind: "range", patch_range: rangeMatch[1].replace(/\s+/g, ""), instruction: rangeMatch[2].trim() };
+  const sceneMatch = t.match(/^(?:tweak|patch|fix|edit)\s+scene\s*([1-5])\s*[:\-]\s*(.+)$/i);
+  if (sceneMatch) return { kind: "scene", patch_scenes: sceneMatch[1], instruction: sceneMatch[2].trim() };
+  return null;
+}
+
 function quickCommandMatch(userText) {
   const t = userText.trim();
   const lower = t.toLowerCase();
   if (/^\/?start(?:@\w+)?$/i.test(t)) return { type: "START" };
   if (/^(?:\/)?status\??$/i.test(t)) return { type: "STATUS" };
+  const stats = parseStatsCommand(t);
+  if (stats) return { type: "STATS", ...stats };
+  const themeMatch = lower.match(/^(?:switch|set|change)\s+(?:visual\s+)?theme\s+(?:to\s+)?(.+)$/);
+  if (themeMatch) return { type: "SWITCH_THEME", theme_hint: themeMatch[1].trim() };
+  if (/^(?:switch|set|change)\s+(?:language\s+|mode\s+)?(?:to\s+)?english$/i.test(t)) return { type: "SWITCH_LANG", language: "english" };
+  if (/^(?:switch|set|change)\s+(?:language\s+|mode\s+)?(?:to\s+)?hinglish$/i.test(t)) return { type: "SWITCH_LANG", language: "hinglish" };
+  const patchCmd = parsePatchCommand(t);
+  if (patchCmd) return { type: "PATCH_TWEAK", ...patchCmd };
   if (/^(?:skip|next\s+pillar|next\s+topic|skip\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: 1 };
   if (/^(?:go\s+back|back|previous\s+pillar|prev\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: -1 };
   const jumpMatch = lower.match(/\b(?:jump|reset|switch|set)\s+(?:queue\s+|cursor\s+)?(?:to\s+)?pillar\s*([1-3])\b/);
@@ -716,12 +849,81 @@ function quickCommandMatch(userText) {
   return null;
 }
 
+async function handleCallbackQuery(callbackQuery, env, origin) {
+  const chatId = String(callbackQuery?.message?.chat?.id || "");
+  if (chatId !== trimEnv(env.TELEGRAM_CHAT_ID)) return;
+  const data = String(callbackQuery?.data || "");
+  const cqId = callbackQuery?.id;
+  const answer = (txt) => cqId ? telegramApi(env, "answerCallbackQuery", { callback_query_id: cqId, text: txt.slice(0, 180) }).catch(() => {}) : Promise.resolve();
+
+  const rawDraft = await env.VIDEO_DRAFTS.get("current_draft");
+  const currentDraft = rawDraft ? JSON.parse(rawDraft) : null;
+
+  if (data.startsWith("approve:")) {
+    await answer("Approval confirmed.");
+    await sendTelegramText(env, "Marked approved. Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.");
+    return;
+  }
+  if (data.startsWith("tweak:")) {
+    await answer("Send your 2s tweak command");
+    await sendTelegramText(env,
+      "2-second patch tweak ready.\nExamples:\n" +
+      "• Tweak 0:12-0:14: sharpen caption to '26.3 GW Wall'\n" +
+      "• Tweak scene 2: change cutout callout to ₹33,000 cr\n" +
+      "Only the edited scene re-renders (cached audio & cover stay frozen).");
+    return;
+  }
+  if (data.startsWith("theme:")) {
+    await answer("Pick an editorial theme");
+    await sendTelegramText(env, "Select a visual theme (patches using cached audio & cutouts):", {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "Newsprint Cream", callback_data: "settheme:editorial_news" },
+            { text: "Slate Blueprint", callback_data: "settheme:infra_tech" },
+          ],
+          [
+            { text: "Emerald Capital", callback_data: "settheme:markets_capital" },
+            { text: "Dossier Parchment", callback_data: "settheme:policy_power" },
+          ],
+          [{ text: "Espresso Ochre", callback_data: "settheme:mindset_agency" }],
+        ],
+      },
+    });
+    return;
+  }
+  if (data.startsWith("settheme:")) {
+    const themeId = data.slice("settheme:".length);
+    if (!VISUAL_THEMES[themeId] || !currentDraft) {
+      await answer("No active draft");
+      return;
+    }
+    currentDraft.visual_theme = themeId;
+    currentDraft.video_config = { ...(currentDraft.video_config || {}), visual_theme: themeId };
+    await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(currentDraft));
+    await answer(`Theme set: ${VISUAL_THEMES[themeId].label}`);
+    try {
+      const dispatch = await triggerGithubRender(env, currentDraft, { patch: true, override_theme: themeId });
+      await sendTelegramText(env, `Theme switched to ${VISUAL_THEMES[themeId].label} — patch render dispatched (HTTP ${dispatch.status}). Cover & Publishing Pack stay frozen.`);
+    } catch (err) {
+      await sendTelegramText(env, `Theme saved as ${VISUAL_THEMES[themeId].label}, but patch dispatch failed: ${sanitizeError(err, 220)}`);
+    }
+    return;
+  }
+  await answer("Action noted");
+}
+
 async function handleTelegramUpdate(update, env, origin) {
   try {
     if (Number.isInteger(update?.update_id)) {
       const dedupKey = `telegram:update:${update.update_id}`;
       if (await env.VIDEO_DRAFTS.get(dedupKey)) return;
       await env.VIDEO_DRAFTS.put(dedupKey, "1", { expirationTtl: 86400 });
+    }
+
+    if (update?.callback_query) {
+      await handleCallbackQuery(update.callback_query, env, origin);
+      return;
     }
 
     const message = update?.message;
@@ -735,39 +937,58 @@ async function handleTelegramUpdate(update, env, origin) {
       const cursor = await getPillarCursor(env);
       const nextPillar = PILLARS[cursor];
       await sendTelegramText(env,
-        "Engine 1 is live — Daily 60s Reels & Shorts (9:16, 1080x1920).\n\n" +
+        `Engine 1 v4 is live — Daily 60s Reels & Shorts (${BRAND_HANDLE}).\n\n` +
         "Schedule: 9:00 AM (Pillar 1) · 3:00 PM (Pillar 2) · 9:00 PM (Pillar 3) IST\n" +
-        `Next in queue: ${nextPillar.short_name}\n\n` +
-        "3 On-Demand Modes (plain English):\n" +
+        `Next in queue: ${nextPillar.short_name}\n` +
+        `Default language: ${DEFAULT_LANGUAGE} (say "Switch to English" / "Switch to Hinglish")\n` +
+        "Themes: newspaper · infra_tech · markets_capital · policy_power · mindset_agency\n\n" +
+        "On-Demand Modes:\n" +
         "1. Topic: Research India's grid bottleneck from AI data centers\n" +
         "2. Guided: Make a Reel on X, argue Y angle, use [link]\n" +
         "3. Own Script: Use my exact script: ... (or Polish my script: ...)\n\n" +
-        "Queue controls: Skip · Go back · Jump to Pillar 2 · Status\n" +
+        "Tweaks & Tracking: Tweak 0:12-0:14: ... · Switch theme to newspaper · /stats latest 1200 45 18\n" +
         "Videos render ONLY after you reply: Generate video.");
       return;
     }
 
+    if (direct?.type === "STATS") {
+      const saved = await appendPerfStat(env, direct);
+      await sendTelegramText(env,
+        `Stats logged for ${saved.news_id}: ${saved.views} views · ${saved.saves} saves · ${saved.shares} shares (theme=${saved.visual_theme}, pillar=${saved.pillar_id || "?"}).\n` +
+        "Use /status anytime to view top-performing theme, pillar & hook pattern.");
+      return;
+    }
+
     if (direct?.type === "STATUS") {
-      const [cursor, rawDraft, queue] = await Promise.all([
+      const [cursor, rawDraft, queue, perfLog] = await Promise.all([
         getPillarCursor(env),
         env.VIDEO_DRAFTS.get("current_draft"),
         loadLongformQueue(env),
+        loadPerfLog(env),
       ]);
       const draft = rawDraft ? JSON.parse(rawDraft) : null;
       const nextP = PILLARS[cursor];
+      const perf = summarizePerfLog(perfLog);
       const lines = [
-        "ENGINE 1 STATUS",
+        "ENGINE 1 v4 STATUS",
         `Next pillar in queue: ${nextP.short_name} (${nextP.slot_ist})`,
         "Schedule: 9 AM · 3 PM · 9 PM IST (single cron)",
         `Longform bridge queue: ${queue.length} pending`,
       ];
+      if (perf) {
+        lines.push(
+          `Performance log (${perf.count}): top theme=${perf.top_theme || "n/a"} · top pillar=${perf.top_pillar || "n/a"}` +
+          (perf.top_hook ? ` · best hook="${perf.top_hook}"` : ""),
+        );
+      }
       if (draft) {
         lines.push(
           "",
           `Active draft: ${draft.editorial?.headline || "Untitled"}`,
-          `Pillar ${draft.pillar_id || "?"} · v${draft.lifecycle?.version || 1} · Voice: ${draft.video_config?.voice_id || "default"}`,
+          `Pillar ${draft.pillar_id || "?"} · v${draft.lifecycle?.version || 1} · Theme: ${draft.visual_theme || "editorial_news"} · Lang: ${draft.video_config?.language || DEFAULT_LANGUAGE}`,
+          `Voice: ${draft.video_config?.voice_id || "default"}`,
           `Cover title: ${draft.cover_config?.title || "Pending"}`,
-          'Reply naturally to tweak, or reply "Generate video" to render.',
+          'Reply naturally to tweak, "Switch theme to ...", or "Generate video" to render.',
         );
       } else {
         lines.push("", "No active draft yet. Send a topic, guided brief, or your own script anytime.");
@@ -795,6 +1016,71 @@ async function handleTelegramUpdate(update, env, origin) {
 
     const rawDraft = await env.VIDEO_DRAFTS.get("current_draft");
     const currentDraft = rawDraft ? JSON.parse(rawDraft) : null;
+
+    if (direct?.type === "SWITCH_THEME") {
+      if (!currentDraft) {
+        await sendTelegramText(env, "No active draft yet. Send a topic first, then switch theme anytime.");
+        return;
+      }
+      const themeId = resolveVisualTheme(direct.theme_hint, currentDraft.pillar_id || 1);
+      currentDraft.visual_theme = themeId;
+      currentDraft.video_config = { ...(currentDraft.video_config || {}), visual_theme: themeId };
+      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(currentDraft));
+      await sendTelegramText(env, `Theme updated to ${VISUAL_THEMES[themeId].label} (${themeId}). Reply "Generate video" to render (or tap Switch Theme on the delivered Reel to patch).`);
+      return;
+    }
+
+    if (direct?.type === "SWITCH_LANG") {
+      if (!currentDraft) {
+        await sendTelegramText(env, `Language preference noted: ${direct.language}. Send a topic to create your next draft in ${direct.language}.`);
+        return;
+      }
+      const nextVoice = direct.language === "hinglish" ? "hi-IN-MadhurNeural" : "en-IN-PrabhatNeural";
+      currentDraft.video_config = {
+        ...(currentDraft.video_config || {}),
+        language: direct.language,
+        voice_id: nextVoice,
+        voice_style: VOICE_PRESETS[nextVoice],
+      };
+      currentDraft.metadata = { ...(currentDraft.metadata || {}), language: direct.language };
+      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(currentDraft));
+      await sendTelegramText(env, `Language switched to ${direct.language} (voice: ${nextVoice}). Reply "Tweak scene ..." to rewrite lines or "Generate video" to render.`);
+      return;
+    }
+
+    if (direct?.type === "PATCH_TWEAK") {
+      if (!currentDraft) {
+        await sendTelegramText(env, "No active draft found to patch. Send a topic first.");
+        return;
+      }
+      await sendTelegramText(env, `Applying 2-second patch (${direct.patch_scenes ? `scene ${direct.patch_scenes}` : direct.patch_range})...`);
+      const editPrompt = `Apply ONLY this targeted tweak to the draft JSON and return the COMPLETE updated draft JSON (EXACTLY 5 scenes, keep untouched scenes verbatim):
+Tweak target: ${direct.patch_scenes ? `Scene ${direct.patch_scenes}` : `Time range ${direct.patch_range}`}
+Instruction: ${direct.instruction}
+Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
+      const editedRaw = await callGeminiJson(env, editPrompt, { mode: "fast", maxOutputTokens: 8192 });
+      const updated = normalizeDraft(editedRaw, currentDraft.research_sources || [], {
+        pillarId: currentDraft.pillar_id || 1,
+        previousDraft: currentDraft,
+        editNote: `${direct.kind} patch: ${direct.instruction}`,
+        brandHandle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE,
+      });
+      updated.cover_config.cover_asset_url = currentDraft.cover_config?.cover_asset_url || "";
+      updated.cover_config.cover_exp = currentDraft.cover_config?.cover_exp || 0;
+      await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(updated));
+      try {
+        const dispatch = await triggerGithubRender(env, updated, {
+          patch: true,
+          patch_scenes: direct.patch_scenes || "",
+          patch_range: direct.patch_range || "",
+          override_theme: updated.visual_theme,
+        });
+        await sendTelegramText(env, `Patch render v${updated.lifecycle.version} dispatched (HTTP ${dispatch.status}) — only changed scene(s) re-render; cover & Publishing Pack stay frozen.`);
+      } catch (err) {
+        await sendTelegramText(env, `Draft updated to v${updated.lifecycle.version}, but patch dispatch failed: ${sanitizeError(err, 220)}`);
+      }
+      return;
+    }
 
     if (direct?.type === "APPROVE_VIDEO") {
       await handleApproveVideo(env, currentDraft, origin);
@@ -1031,6 +1317,7 @@ async function triggerGithubResearch(env, job) {
   const pat = trimEnv(env.GITHUB_PAT);
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
   const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
+  const perfSummary = summarizePerfLog(await loadPerfLog(env));
   const payload = {
     event_type: "research_reel",
     client_payload: {
@@ -1042,6 +1329,9 @@ async function triggerGithubResearch(env, job) {
         source_urls: Array.isArray(job.source_urls) ? job.source_urls.slice(0, 5) : [],
         custom_script: String(job.custom_script || "").slice(0, 3000),
         script_mode: job.script_mode || "",
+        language: job.language || DEFAULT_LANGUAGE,
+        is_scheduled: Boolean(job.is_scheduled),
+        perf_hint: job.is_scheduled && perfSummary?.hint ? perfSummary.hint : "",
         worker_origin: job.origin || "https://video.peacefulife0.workers.dev",
       },
     },
@@ -1232,7 +1522,6 @@ async function searchTavily(env, query, options = {}) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
-  // Graceful fallback if Tavily rejects optional filter_by_published_date field
   if (response.status === 400 && payload.filter_by_published_date) {
     delete payload.filter_by_published_date;
     response = await fetch("https://api.tavily.com/search", {
@@ -1291,10 +1580,11 @@ async function synthesizeReelDraft(env, ctx) {
 
   // Pass 1: Evidence audit & Chain-of-Consequence blueprint
   const auditPrompt = `${CREATOR_PERSONA_PROMPT}
+${VOICE_STYLE_CARD_HINT}
 
-You are the senior investigative evidence auditor for Engine 1.
+You are the senior investigative evidence auditor for Engine 1 v4.
 Audit all sources strictly under the 50-rule editorial framework below.
-RECENCY CONTEXT: ${recencyLabel} (current date: December 2026). Always display true publication dates; never frame old studies as breaking news.
+RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}). Always display true publication dates; never frame old studies as breaking news.
 Eliminate duplicates, source laundering, unsupported hype, and hard-excluded fluff.
 
 HARD EXCLUSIONS (never cover): ${HARD_EXCLUSIONS.join(" | ")}
@@ -1312,8 +1602,8 @@ Return STRICT JSON:
 {
   "chosen_angle": "",
   "core_thesis": "",
-  "chain_of_consequence": ["Trigger", "Physical/Structural Constraint", "Hidden Power or Margin Shift", "Leverage"],
-  "verified_facts": [{"fact": "", "source_id": "1", "verbatim_excerpt": "", "callout_value": "", "callout_label": "", "is_risk_stat": false}],
+  "chain_of_consequence": ["Step 1", "Step 2", "Step 3", "Leverage"],
+  "verified_facts": [{"fact": "", "source_id": "1", "verbatim_excerpt": "", "is_risk_stat": false}],
   "limitations_and_uncertainty": [""],
   "confidence": "High|Medium|Low — 1 line rationale",
   "contradictions": [],
@@ -1329,18 +1619,17 @@ Return STRICT JSON:
       : "Write an original 45-58 second (~115-145 spoken words across EXACTLY 5 scenes) observatory documentary script.");
 
   const scriptPrompt = `${CREATOR_PERSONA_PROMPT}
+${VOICE_STYLE_CARD_HINT}
 
-You are an elite documentary scriptwriter & editor (calm Nitish Rajput investigative clarity + @wealth dark-luxury restraint).
+You are an elite documentary scriptwriter & editor (calm Nitish Rajput investigative clarity + editorial restraint).
+RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}).
 TONE: ${pillar.tone_hint} — insightful, serious, observational, zero shouting, zero robotic AI clichés (${BANNED_CLICHES.join(", ")}).
-RECENCY CONTEXT: ${recencyLabel} (current date: December 2026).
 STRUCTURE (strictly 9:16 Reel, 45-58 seconds total, NEVER over 60 seconds):
-- Scene 1 (0:00-0:08): First 3-second high-value disruption hook (no clickbait trope).
-- Scene 2 (0:08-0:20): Verified proof & real screenshot cutout (exact publisher/video + date + verbatim excerpt + highlight phrase).
+- Scene 1 (0:00-0:08): First 3-second high-value disruption hook.
+- Scene 2 (0:08-0:20): Verified proof & real poster cutout (exact publisher/video + verbatim excerpt + highlight phrase).
 - Scene 3 (0:20-0:33): Second-order hidden Chain-of-Consequence.
 - Scene 4 (0:33-0:46): Real leverage / solution / what serious operators do (attach second cutout if strong).
 - Scene 5 (0:46-0:55): Quiet authority reflection + thought-provoking question driving comment debate.
-
-on_screen_text MUST be ultra-short kinetic beats (2-5 words MAX, never full sentences).
 
 ${verbatimRule}
 
@@ -1495,13 +1784,15 @@ function countWords(text) {
   return String(text || "").trim().split(/\s+/).filter(Boolean).length;
 }
 
-function normalizeVoiceId(value) {
+function normalizeVoiceId(value, language = DEFAULT_LANGUAGE) {
   const raw = String(value || "").trim();
   if (VOICE_PRESETS[raw]) return raw;
   const lower = raw.toLowerCase();
+  if (lower.includes("madhur") || lower.includes("hinglish") || lower.includes("hindi")) return "hi-IN-MadhurNeural";
   if (lower.includes("prabhat") || lower.includes("indian")) return "en-IN-PrabhatNeural";
   if (lower.includes("christopher") || lower.includes("deep")) return "en-US-ChristopherNeural";
-  return "en-US-AndrewMultilingualNeural";
+  if (lower.includes("andrew")) return "en-US-AndrewMultilingualNeural";
+  return language === "hinglish" ? "hi-IN-MadhurNeural" : "en-IN-PrabhatNeural";
 }
 
 function normalizeDraft(input, sources, options = {}) {
@@ -1552,15 +1843,20 @@ function normalizeDraft(input, sources, options = {}) {
     ) : "Date unverified";
     const dateUpdated = String(src?.date_updated || cutout.date_updated || "").slice(0, 40);
     const datePill = String(src?.date_pill || cutout.date_pill || pubDate).slice(0, 40);
+    const spokenDisplay = String(scene?.spoken_display || scene?.spoken_text || "").slice(0, 900);
+    const ttsScript = String(scene?.tts_script || spokenDisplay).slice(0, 1200);
     return {
       scene: index + 1,
       time_range: String(scene?.time_range || DEFAULT_TIME_RANGES[index]).slice(0, 24),
-      spoken_text: String(scene?.spoken_text || "").slice(0, 900),
+      spoken_text: String(scene?.spoken_text || spokenDisplay).slice(0, 900),
+      spoken_display: spokenDisplay,
+      tts_script: ttsScript,
       on_screen_text: String(scene?.on_screen_text || "").slice(0, 90),
       accent_word: String(scene?.accent_word || "").slice(0, 40),
-      visual_query: String(scene?.visual_query || "moody dark cinematic architecture").slice(0, 200),
+      visual_query: String(scene?.visual_query || "editorial documentary architecture").slice(0, 200),
       tone_accent: scene?.tone_accent === "crimson" ? "crimson" : "gold",
       metric_badge: String(scene?.metric_badge || "").slice(0, 32),
+      explainer: scene?.explainer && typeof scene.explainer === "object" ? scene.explainer : null,
       article_cutout: showCutout ? {
         show: true,
         source_id: src.source_id,
@@ -1624,7 +1920,9 @@ function normalizeDraft(input, sources, options = {}) {
   }
 
   const rawVoiceCfg = input.video_config && typeof input.video_config === "object" ? input.video_config : {};
-  const voiceId = normalizeVoiceId(rawVoiceCfg.voice_id || previousDraft?.video_config?.voice_id);
+  const language = String(rawVoiceCfg.language || input.language || previousDraft?.video_config?.language || DEFAULT_LANGUAGE).toLowerCase() === "english" ? "english" : "hinglish";
+  const visualTheme = resolveVisualTheme(input.visual_theme || rawVoiceCfg.visual_theme || previousDraft?.visual_theme, resolvedPillarId);
+  const voiceId = normalizeVoiceId(rawVoiceCfg.voice_id || previousDraft?.video_config?.voice_id, language);
   const rawCover = input.cover_config && typeof input.cover_config === "object" ? input.cover_config : {};
   const prevCover = previousDraft?.cover_config || {};
 
@@ -1641,6 +1939,7 @@ function normalizeDraft(input, sources, options = {}) {
     subdomain: String(input.subdomain || previousDraft?.subdomain || pillar.short_name).slice(0, 100),
     category: `pillar_${resolvedPillarId}`,
     mode: String(input.mode || previousDraft?.mode || "Analysis").slice(0, 60),
+    visual_theme: visualTheme,
     creation_mode: String(previousDraft?.creation_mode || creationMode).slice(0, 40),
     recency_mode: resolvedRecencyMode,
     recency_label: resolvedRecencyLabel,
@@ -1698,12 +1997,14 @@ function normalizeDraft(input, sources, options = {}) {
     },
     video_config: {
       format: "reel_1080p", // Engine 1 strictly 9:16 1080x1920
+      language,
+      visual_theme: visualTheme,
       voice_id: voiceId,
-      voice_style: VOICE_PRESETS[voiceId] || "Crisp Indian-US Strategist",
+      voice_style: VOICE_PRESETS[voiceId] || "Hinglish Strategist",
       voice_rate: /^[+-]?\d{1,2}%$/.test(String(rawVoiceCfg.voice_rate || "")) ? String(rawVoiceCfg.voice_rate) : (previousDraft?.video_config?.voice_rate || "+2%"),
       voice_pitch: /^[+-]?\d{1,2}Hz$/i.test(String(rawVoiceCfg.voice_pitch || "")) ? String(rawVoiceCfg.voice_pitch) : (previousDraft?.video_config?.voice_pitch || "-2Hz"),
       ambient_audio: typeof rawVoiceCfg.ambient_audio === "boolean" ? rawVoiceCfg.ambient_audio : (previousDraft?.video_config?.ambient_audio ?? true),
-      brand_handle: String(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || "").slice(0, 40),
+      brand_handle: String(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || BRAND_HANDLE).slice(0, 40),
     },
     video_script: normalizedScenes,
     social_metadata: {
@@ -1718,7 +2019,7 @@ function normalizeDraft(input, sources, options = {}) {
       spoken_words: wordCount,
       created_at: String(previousDraft?.metadata?.created_at || nowIso),
       updated_at: nowIso,
-      language: "en",
+      language,
     },
     lifecycle: {
       status: "draft",
@@ -1784,7 +2085,7 @@ function compactDraftForGithubRender(draft) {
   return copy;
 }
 
-async function triggerGithubRender(env, draft) {
+async function triggerGithubRender(env, draft, patchOptions = {}) {
   requireBindings(env, ["GITHUB_PAT", "GITHUB_OWNER", "GITHUB_REPO"]);
   const pat = trimEnv(env.GITHUB_PAT);
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
@@ -1793,7 +2094,15 @@ async function triggerGithubRender(env, draft) {
   if (!Array.isArray(compact?.video_script) || compact.video_script.length !== 5) {
     throw new Error("Current draft does not have 5 valid video scenes.");
   }
-  const requestBody = JSON.stringify({ event_type: "render_video", client_payload: { draft: compact } });
+  const clientPayload = { draft: compact };
+  if (patchOptions?.patch) {
+    clientPayload.patch = true;
+    if (patchOptions.patch_scenes) clientPayload.patch_scenes = String(patchOptions.patch_scenes);
+    if (patchOptions.patch_range) clientPayload.patch_range = String(patchOptions.patch_range);
+    if (patchOptions.override_theme) clientPayload.override_theme = String(patchOptions.override_theme);
+    if (patchOptions.override_lang) clientPayload.override_lang = String(patchOptions.override_lang);
+  }
+  const requestBody = JSON.stringify({ event_type: "render_video", client_payload: clientPayload });
   const payloadBytes = new TextEncoder().encode(requestBody).length;
   if (payloadBytes > 64000) {
     throw new Error(`Render payload too large (${payloadBytes} bytes; GitHub limit ~65 KB).`);
@@ -2046,7 +2355,7 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
           ? "Timeout after 15s"
           : String(fetchErr?.message || fetchErr).slice(0, 120);
         attempts.push({ model, status: "TIMEOUT", retry, error: msg });
-        return null; // Immediately fail over to next model (e.g. gemini-3.8-flash)
+        return null;
       }
       if (!response.ok) {
         let detail = "";
@@ -2055,11 +2364,9 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
           detail = String(errData?.error?.message || "").slice(0, 160);
         } catch { /* ignore */ }
         attempts.push({ model, status: response.status, retry, error: detail || `HTTP ${response.status}` });
-        // Immediate failover on 503 from gemini-4-hydrogen (prevents 2x28s overload hangs)
         if (response.status === 503 && isSlowPrimary) {
           return null;
         }
-        // Brief backoff on transient 502/503 only on fast secondary models
         if ((response.status === 502 || response.status === 503) && retry === 0 && !isSlowPrimary) {
           await delayMs(650);
           continue;

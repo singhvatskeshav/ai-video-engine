@@ -1,0 +1,13 @@
+{
+  "name": "ai-video-engine",
+  "private": true,
+  "version": "4.0.0",
+  "description": "Engine 1 v4 deterministic HTML/CSS/GSAP compositor dependencies (HyperFrames + GSAP)",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "gsap": "3.15.1",
+    "hyperframes": "0.10.68"
+  }
+}

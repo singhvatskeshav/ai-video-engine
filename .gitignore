@@ -2,7 +2,12 @@
 .env.*
 !.env.example
 .venv/
+node_modules/
+.patch_out/
+.patch_restore/
 draft.json
 output/
 __pycache__/
 *.py[cod]
+research_archive/*.tmp
+qa_out/
