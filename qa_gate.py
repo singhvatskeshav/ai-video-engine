@@ -29,10 +29,16 @@ from PIL import Image, ImageChops, ImageStat
 
 LOWER_DECK_Y0 = 1248
 STAGE_Y0 = 260
-STAGE_Y1 = 1248
+STAGE_Y1 = 1120
 CAPTION_SAFE_BOUNDS = {"x0": 65, "x1": 888, "y0": 1038, "y1": 1242}
 MAX_CAPTION_CHUNK_SEC = 3.0
 MIN_CAPTION_COVERAGE = 0.85
+MIN_REEL_DURATION = 30.0
+MAX_REEL_DURATION = 59.0
+MAX_BOOK_DURATION = 120.0
+STATIC_WINDOW_SEC = 1.0
+MAX_INTER_SENTENCE_SILENCE_MS = 180.0
+MIN_PROOF_FONT_PX = 30.0
 
 
 def probe_media(video_path: Path) -> dict[str, Any]:
@@ -66,26 +72,48 @@ def probe_media(video_path: Path) -> dict[str, Any]:
 
 
 def measure_audio_levels(video_path: Path) -> dict[str, float | bool]:
-    """Run FFmpeg volumedetect to verify audio is present and non-silent."""
+    """Run FFmpeg volumedetect + ebur128 integrated LUFS to verify high-energy non-silent audio."""
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-v", "info", "-i", str(video_path), "-af", "volumedetect", "-f", "null", "-"],
+            ["ffmpeg", "-v", "info", "-i", str(video_path), "-af", "volumedetect,ebur128=framelog=quiet", "-f", "null", "-"],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=60,
         )
         out = proc.stderr or ""
         m_mean = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", out)
         m_max = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", out)
+        m_lufs = re.search(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", out)
         mean_db = float(m_mean.group(1)) if m_mean else -99.0
         max_db = float(m_max.group(1)) if m_max else -99.0
+        lufs = float(m_lufs.group(1)) if m_lufs else mean_db
         return {
             "ok": mean_db > -35.0 and max_db > -20.0,
             "mean_volume_db": round(mean_db, 2),
             "max_volume_db": round(max_db, 2),
+            "integrated_lufs": round(lufs, 2),
         }
     except Exception:
-        return {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0}
+        return {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0, "integrated_lufs": -99.0}
+
+
+def measure_longest_silence_ms(audio_or_video_path: Path, *, noise_db: str = "-38dB", min_dur: float = 0.08) -> float:
+    """Measure longest dead-air silence gap in ms via FFmpeg silencedetect."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-v", "info", "-i", str(audio_or_video_path),
+                "-af", f"silencedetect=noise={noise_db}:d={min_dur:.2f}",
+                "-f", "null", "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        durs = [float(m.group(1)) for m in re.finditer(r"silence_duration:\s*([\d.]+)", proc.stderr or "")]
+        return round(max(durs) * 1000.0, 1) if durs else 0.0
+    except Exception:
+        return 0.0
 
 
 def check_caption_sync(
@@ -178,27 +206,45 @@ def evaluate_video_qa(
     caption_bounds: dict[str, int] | None = None,
     caption_chunks: list[dict[str, Any]] | None = None,
     spoken_display: str | None = None,
-    sample_fps: float = 2.0,
-    static_window_sec: float = 2.5,
-    static_diff_threshold: float = 1.4,
+    sample_fps: float = 3.0,
+    static_window_sec: float = STATIC_WINDOW_SEC,
+    static_diff_threshold: float = 1.0,
     is_light_theme: bool = False,
+    content_kind: str = "reel",
+    min_proof_font_px: float | None = None,
+    longest_voice_silence_ms: float | None = None,
 ) -> dict[str, Any]:
     media = probe_media(video_path)
     issues: list[str] = []
     warnings: list[str] = []
+    is_book = str(content_kind).lower() == "book_chapter"
 
     if not media["has_video"]:
         issues.append("missing_video_stream")
     if not media["has_audio"]:
         issues.append("missing_audio_stream")
-    if media["duration"] > 60.5:
-        issues.append(f"duration_over_60s ({media['duration']:.2f}s)")
+    if is_book:
+        if media["duration"] > MAX_BOOK_DURATION:
+            issues.append(f"book_duration_over_120s ({media['duration']:.2f}s)")
+    else:
+        if media["duration"] > MAX_REEL_DURATION:
+            issues.append(f"duration_over_59s ({media['duration']:.2f}s)")
+        elif media["duration"] < MIN_REEL_DURATION and expected_duration is not None and expected_duration >= MIN_REEL_DURATION:
+            issues.append(f"duration_under_30s ({media['duration']:.2f}s)")
+        elif media["duration"] < MIN_REEL_DURATION and expected_duration is None:
+            warnings.append(f"short_clip_under_30s ({media['duration']:.2f}s)")
     if expected_duration is not None and abs(media["duration"] - expected_duration) > 1.8:
         warnings.append(f"duration_drift (actual={media['duration']:.2f}s vs expected={expected_duration:.2f}s)")
 
-    audio_levels = measure_audio_levels(video_path) if media["has_audio"] else {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0}
+    audio_levels = measure_audio_levels(video_path) if media["has_audio"] else {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0, "integrated_lufs": -99.0}
     if media["has_audio"] and not audio_levels["ok"]:
         issues.append(f"audio_too_quiet_or_silent (mean={audio_levels['mean_volume_db']}dB, max={audio_levels['max_volume_db']}dB)")
+
+    if min_proof_font_px is not None and min_proof_font_px < MIN_PROOF_FONT_PX:
+        warnings.append(f"proof_font_below_30px ({min_proof_font_px:.1f}px)")
+
+    if longest_voice_silence_ms is not None and longest_voice_silence_ms > MAX_INTER_SENTENCE_SILENCE_MS:
+        warnings.append(f"long_voice_silence ({longest_voice_silence_ms:.0f}ms > {MAX_INTER_SENTENCE_SILENCE_MS:.0f}ms)")
 
     cb = caption_bounds or CAPTION_SAFE_BOUNDS
     caption_safe_ok = (
@@ -222,6 +268,7 @@ def evaluate_video_qa(
     static_windows: list[dict[str, Any]] = []
     lower_deck_samples: list[dict[str, Any]] = []
     blank_lower_count = 0
+    longest_static_sec = 0.0
 
     with tempfile.TemporaryDirectory(prefix="engine1-qa-") as tmp:
         out_pat = Path(tmp) / "f_%04d.jpg"
@@ -241,6 +288,7 @@ def evaluate_video_qa(
         step_sec = 1.0 / sample_fps
         window_steps = max(2, int(round(static_window_sec * sample_fps)))
         loaded_stages: list[Image.Image] = []
+        loaded_full: list[Image.Image] = []
         for idx, fp in enumerate(frames):
             with Image.open(fp) as im:
                 rgb = im.convert("RGB")
@@ -252,26 +300,37 @@ def evaluate_video_qa(
                 sy0 = int(round(STAGE_Y0 * (rgb.height / 1920.0)))
                 sy1 = int(round(STAGE_Y1 * (rgb.height / 1920.0)))
                 loaded_stages.append(rgb.crop((0, sy0, rgb.width, sy1)))
+                loaded_full.append(rgb)
 
         i = 0
         while i + window_steps < len(loaded_stages):
-            diffs = [_mean_abs_diff(loaded_stages[k], loaded_stages[k + 1]) for k in range(i, i + window_steps)]
-            max_step_diff = max(diffs) if diffs else 0.0
-            span_diff = _mean_abs_diff(loaded_stages[i], loaded_stages[i + window_steps])
-            avg_step = sum(diffs) / max(1, len(diffs))
-            if span_diff < static_diff_threshold and max_step_diff < static_diff_threshold:
+            stage_diffs = [_mean_abs_diff(loaded_stages[k], loaded_stages[k + 1]) for k in range(i, i + window_steps)]
+            full_diffs = [_mean_abs_diff(loaded_full[k], loaded_full[k + 1]) for k in range(i, i + window_steps)]
+            stage_span = _mean_abs_diff(loaded_stages[i], loaded_stages[i + window_steps])
+            full_span = _mean_abs_diff(loaded_full[i], loaded_full[i + window_steps])
+            max_stage = max(stage_diffs) if stage_diffs else 0.0
+            max_full = max(full_diffs) if full_diffs else 0.0
+            if (stage_span < static_diff_threshold and max_stage < static_diff_threshold) or (full_span < 0.7 and max_full < 0.7):
+                # Measure contiguous static streak length
+                end_idx = i + window_steps
+                while end_idx + 1 < len(loaded_stages) and _mean_abs_diff(loaded_stages[end_idx], loaded_stages[end_idx + 1]) < static_diff_threshold:
+                    end_idx += 1
+                dur_s = round((end_idx - i) * step_sec, 2)
+                if dur_s > longest_static_sec:
+                    longest_static_sec = dur_s
                 static_windows.append({
                     "start_sec": round(i * step_sec, 2),
-                    "end_sec": round((i + window_steps) * step_sec, 2),
-                    "span_diff": round(span_diff, 3),
-                    "avg_step_diff": round(avg_step, 3),
+                    "end_sec": round(end_idx * step_sec, 2),
+                    "duration_sec": dur_s,
+                    "stage_span_diff": round(stage_span, 3),
+                    "full_span_diff": round(full_span, 3),
                 })
-                i += window_steps
+                i = end_idx
             else:
                 i += 1
 
     if static_windows:
-        warnings.append(f"static_windows_detected ({len(static_windows)} window(s) >{static_window_sec}s)")
+        warnings.append(f"static_windows_detected ({len(static_windows)} window(s) >={static_window_sec:.1f}s, longest={longest_static_sec:.2f}s)")
     if blank_lower_count > 0:
         issues.append(f"blank_lower_deck ({blank_lower_count}/{len(lower_deck_samples)} sampled frames)")
 
@@ -282,9 +341,12 @@ def evaluate_video_qa(
     return {
         "ok": len(issues) == 0,
         "video": str(video_path),
+        "content_kind": content_kind,
         "is_light_theme": is_light_theme,
         "media": media,
         "audio_levels": audio_levels,
+        "longest_voice_silence_ms": longest_voice_silence_ms,
+        "min_proof_font_px": min_proof_font_px,
         "caption_safe_ok": caption_safe_ok,
         "caption_bounds": cb,
         "caption_sync": cap_sync,
@@ -296,6 +358,8 @@ def evaluate_video_qa(
             "blank_frames": blank_lower_count,
             "ok": blank_lower_count == 0,
         },
+        "static_window_sec": static_window_sec,
+        "longest_static_sec": longest_static_sec,
         "static_windows": static_windows,
         "issues": issues,
         "warnings": warnings,

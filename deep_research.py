@@ -1407,7 +1407,11 @@ USER SCRIPT: \"\"\"{custom_script}\"\"\""""
         script_directive = f"""LIGHT POLISH MODE: Preserve the user's exact ideas, voice, and narrative sequence while tightening pacing strictly to 42-50 seconds (~100-122 spoken words across EXACTLY 5 scenes) and verifying any stats.
 USER SCRIPT: \"\"\"{custom_script}\"\"\""""
     else:
-        script_directive = "Write an original, calm, piercing 42-50 second trimmed script (**STRICTLY 100-122 spoken words total** across EXACTLY 5 scenes)."
+        dtier = job.get("duration_tier") or select_duration_tier(topic, instructions, len(sources))
+        script_directive = (
+            f"Write an original, calm, piercing **{dtier['min_s']}-{dtier['max_s']}s** script "
+            f"(tier=`{dtier['tier']}`, **STRICTLY {dtier['min_words']}-{dtier['max_words']} spoken words** across EXACTLY 5 scenes)."
+        )
 
     flow_prompt = f"""{CREATOR_PERSONA_PROMPT}
 {voice_card_block}
@@ -1419,17 +1423,17 @@ BANNED AI CLICHES & JARGON (ZERO tolerance): {", ".join(BANNED_CLICHES)}.
 
 {lang_directive}
 
-v4.2 RETENTION & HONESTY RULES (NON-NEGOTIABLE):
-- Total word budget: **100-122 spoken words** (~42-50s trimmed — NEVER over 55s!).
+v5.0 SOVEREIGN MATRIX, RETENTION & HONESTY RULES (NON-NEGOTIABLE):
+- Include Matrix fields in JSON: `narrative_trap`, `signal`, `untangled_reality`, `tactical_teaching`: {{"name": "...", "rule": "..."}}, `execution_move_24h`, `self_assessment_cta`.
 - NO academic opening jargon (ban "task homogenization", "structural bifurcation").
 - NO stiff English-Hindi hybrids (write "zyada salary le rahe hain", NOT "wage premium command").
 - India bridge: when citing a US regulator (like SEC), include 1 crisp honest line noting the SEBI/RBI parallel without fabricating facts.
 - Rule A10/A11 truthfulness: sharp tension WITHOUT fake fear-bait (never claim "salary zero" or fake jail threats!).
-- Scene 1 (0:00-0:07): Zeigarnik contradiction/curiosity hook in plain crisp words.
-- Scene 2 (0:07-0:17): Verified proof anchored to a primary report, dated filing, or institutional study.
-- Scene 3 (0:17-0:28): Hidden second-order constraint / Chain-of-Consequence (node-by-node flowchart).
-- Scene 4 (0:28-0:39): Real leverage / margin shift / India bridge (with honest caveat).
-- Scene 5 (0:39-0:47): End with a **1-word binary choice CTA** (e.g., Comment mein ek word likho: 'SHEET' ya 'SIGN'!).
+- Scene 1: `narrative_trap` Zeigarnik contradiction hook.
+- Scene 2: `signal` verified proof anchored to primary report/filing.
+- Scene 3: `untangled_reality` node-by-node Chain-of-Consequence.
+- Scene 4: `tactical_teaching` Law Card + `execution_move_24h` + India bridge.
+- Scene 5: `self_assessment_cta` **1-word binary choice CTA** (e.g., Comment mein ek word likho: 'SHEET' ya 'SIGN'!).
 
 {script_directive}
 USER GUIDANCE: {instructions or "None"}
@@ -1658,30 +1662,214 @@ Return STRICT JSON only:
     return final_draft
 
 
+DURATION_TIERS = {
+    "tight_insight": {"min_s": 30, "max_s": 38, "min_words": 75, "max_words": 95},
+    "standard_breakdown": {"min_s": 39, "max_s": 48, "min_words": 98, "max_words": 120},
+    "deep_chain": {"min_s": 49, "max_s": 58, "min_words": 122, "max_words": 145},
+}
+
+
+def select_duration_tier(topic: str, instructions: str = "", source_count: int = 0) -> dict[str, Any]:
+    """Deterministic 0-token duration tier selector (strictly 30s-58s)."""
+    txt = f"{topic} {instructions}".lower()
+    if any(k in txt for k in ("deep", "system", "chain", "policy", "regulation", "history", "war", "insolvency", "architecture", "framework")) or source_count >= 10:
+        tier = "deep_chain"
+    elif any(k in txt for k in ("quick", "stat", "myth", "single", "brief", "habit", "bias", "rule", "one ")) and len(txt) < 120:
+        tier = "tight_insight"
+    else:
+        tier = "standard_breakdown"
+    return {"tier": tier, **DURATION_TIERS[tier]}
+
+
+def run_book_chapter_pipeline(
+    origin: str,
+    token: str,
+    job: dict[str, Any],
+) -> dict[str, Any]:
+    """Knowledge Reel Studio (9:00 PM IST): 6-part 75-110s book chapter breakdown.
+
+    - Whole-Book-First Rule: synthesizes & caches `book_master_map:<book_id>` before Ch N.
+    - Runs at most 1 `basic` Tavily lookup (1 credit) per chapter to prevent hallucinated chapters.
+    - Zero fabricated quotes / zero full-chapter reproduction; original transformative analysis.
+    """
+    book = job.get("book") or {}
+    book_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(book.get("id") or "book"))
+    chapter_num = max(1, int(job.get("chapter_number") or 1))
+    title = str(book.get("title") or "").strip()
+    author = str(book.get("author") or "").strip()
+    if not title:
+        raise RuntimeError("No approved book found in book_syllabus. Add one via Telegram 'Add book: ...'.")
+    language = str(job.get("language") or "hinglish").strip().lower()
+    if language not in ("hinglish", "english"):
+        language = "hinglish"
+
+    tavily_credits = 0
+    routing_log: list[str] = ["deterministic:book_lookup(0)"]
+    # Max 1 basic Tavily lookup (1 credit) to verify real chapter title/concepts
+    chapter_sources: list[dict[str, Any]] = []
+    try:
+        sr = call_worker(origin, token, "tavily-search", {
+            "query": f'"{title}" "{author}" chapter {chapter_num} summary key ideas',
+            "max_results": 4,
+            "search_depth": "basic",
+            "topic": "general",
+        })
+        tavily_credits += 1
+        chapter_sources = sr.get("results") or []
+    except Exception as exc:
+        print(f"Book chapter Tavily lookup skipped ({exc.__class__.__name__})")
+
+    # Whole-Book-First: synthesize or reuse cached book_master_map:<book_id>
+    master_map = job.get("book_master_map")
+    if not isinstance(master_map, dict) or not master_map.get("core_thesis"):
+        print(f"Synthesizing Whole-Book Master Map for '{title}' ({author}) on deep_chain...")
+        map_prompt = f"""{CREATOR_PERSONA_PROMPT}
+You are building a Whole-Book Master Map for Knowledge Reel Studio (zero fabricated quotes, original analytical synthesis).
+BOOK: "{title}" by {author} (Edition: {book.get('edition') or 'standard'}, Domain: {book.get('domain') or 'Business'})
+DECLARED CHAPTER COUNT: {book.get('chapter_count') or 'unknown'}
+WEB SNIPPETS (verify real chapter structure, flag uncertainty plainly): {json.dumps(chapter_sources[:4], ensure_ascii=False)}
+
+Return STRICT JSON only:
+{{
+  "book_id": "{book_id}",
+  "title": "{title}",
+  "author": "{author}",
+  "core_thesis": "1-2 sentence complete thesis of the entire book",
+  "core_concepts": ["5-8 core concepts across the book"],
+  "chapter_map": [{{"number": 1, "title": "real or labeled uncertain title", "summary": "1 line"}}],
+  "uncertainty_note": "State plainly if chapter numbering needs verification"
+}}"""
+        master_map = call_worker(origin, token, "gemini", {
+            "prompt": map_prompt,
+            "mode": "deep",
+            "response_json": True,
+            "max_output_tokens": 4096,
+        }, timeout=120).get("parsed") or {}
+        routing_log.append("deep_chain:book_master_map")
+    else:
+        routing_log.append("cache:book_master_map(0)")
+
+    # Chapter 6-part episode arc (75-110s ideal, hard ceiling 120.0s, 6 scenes)
+    ch_prompt = f"""{CREATOR_PERSONA_PROMPT}
+{format_voice_card_prompt(load_voice_style_card(), language)}
+
+You are writing a 75-110 second (hard ceiling 120s, ~185-245 spoken words across EXACTLY 6 scenes) transformative Book Chapter Breakdown for Knowledge Reel Studio.
+BOOK: "{title}" by {author} — CHAPTER {chapter_num}
+WHOLE-BOOK MASTER MAP: {json.dumps(master_map, ensure_ascii=False)}
+WEB VERIFICATION SNIPPETS: {json.dumps(chapter_sources[:4], ensure_ascii=False)}
+LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari/English `tts_script` if hinglish; crisp English otherwise).
+
+MANDATORY COPYRIGHT & TRUTHFULNESS GUARD:
+- Original transformative analysis ONLY — zero full-chapter reproduction, zero fabricated verbatim quotes.
+- Clearly separate author's argument ("{author} ka claim hai...") vs editorial commentary ("Real-world caveat...").
+- Flag uncertain chapter numbering or disputed claims plainly.
+
+MANDATORY 6-SCENE ARC:
+- Scene 1 (0:00-0:05): Hook — shatter a common assumption related to Chapter {chapter_num}.
+- Scene 2 (0:05-0:15): Mystery / Opening question + callback to prior chapter if N>1.
+- Scene 3 (0:15-0:35): Core Concept explained clearly (visual flowchart/comparison explainer).
+- Scene 4 (0:35-0:60): Story / Real-world Example (analogy or stakeholder map).
+- Scene 5 (0:60-0:82): Practical Application — Tactical Law Card (`law_card`) + concrete 24H MOVE.
+- Scene 6 (0:82-1:48): Takeaway + Next-Chapter Bridge (Chapter {chapter_num + 1}) + 1-word binary CTA.
+
+Return STRICT JSON only:
+{{
+  "content_kind": "book_chapter",
+  "pillar_id": 2,
+  "book_id": "{book_id}",
+  "chapter_number": {chapter_num},
+  "visual_theme": "mindset_agency|markets_capital|policy_power|infra_tech|editorial_news",
+  "editorial": {{"headline": "", "summary": "", "why_it_matters": "", "limitations": []}},
+  "tactical_teaching": {{"name": "", "rule": ""}},
+  "execution_move_24h": "",
+  "self_assessment_cta": "",
+  "cover_config": {{"title": "2-4 WORD BOLD TITLE", "accent_word": "", "tone_badge": "gold", "flux_prompt": ""}},
+  "video_config": {{"format": "reel_1080p", "language": "{language}", "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}", "voice_rate": "+10%", "voice_pitch": "+1Hz", "ambient_audio": true, "brand_handle": "@keshavvats"}},
+  "video_script": [
+    {{
+      "scene": 1, "time_range": "0:00-0:05",
+      "spoken_text": "", "spoken_display": "", "tts_script": "",
+      "on_screen_text": "", "accent_word": "", "visual_query": "",
+      "tone_accent": "gold", "metric_badge": "", "explainer": null,
+      "article_cutout": {{"show": false}}
+    }}
+  ],
+  "social_metadata": {{"youtube_title": "", "caption": "", "pinned_comment": "", "tags": []}}
+}}"""
+    draft = call_worker(origin, token, "gemini", {
+        "prompt": ch_prompt,
+        "mode": "deep",
+        "response_json": True,
+        "max_output_tokens": 8192,
+    }, timeout=180).get("parsed") or {}
+    routing_log.append("deep_chain:chapter_script_6scene")
+
+    draft["content_kind"] = "book_chapter"
+    draft["book_id"] = book_id
+    draft["chapter_number"] = chapter_num
+    draft["book_master_map"] = master_map
+    draft["routing_receipt"] = routing_log
+    draft["tavily_credits_est"] = tavily_credits
+    print(f"Book Chapter routing receipt: {routing_log} | Tavily credits: ~{tavily_credits}")
+
+    delivered = call_worker(origin, token, "deliver", {
+        "draft": draft,
+        "sources": chapter_sources,
+        "pillar_id": int(draft.get("pillar_id") or 2),
+        "creation_mode": "book_chapter",
+        "content_kind": "book_chapter",
+        "book_id": book_id,
+        "chapter_number": chapter_num,
+        "book_master_map": master_map,
+        "recency_mode": "deep_research",
+        "recency_label": f"Knowledge Reel Studio · {title} · Ch {chapter_num}",
+        "visual_theme": draft.get("visual_theme", "mindset_agency"),
+        "language": language,
+        "runner": "github_book_studio_v5.0",
+    }, timeout=120)
+    return delivered
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--job", type=Path, required=True, help="Path to job.json")
     args = parser.parse_args()
 
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    token = os.getenv("ENGINE_INTERNAL_SECRET", "").strip() or os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
-        raise SystemExit("TELEGRAM_BOT_TOKEN secret is required to sign callbacks to the Cloudflare Worker.")
+        raise SystemExit("ENGINE_INTERNAL_SECRET or TELEGRAM_BOT_TOKEN secret is required to sign callbacks to the Cloudflare Worker.")
 
     job = json.loads(args.job.read_text(encoding="utf-8"))
     raw_origin = str(job.get("worker_origin") or "https://video.peacefulife0.workers.dev").strip()
     origin = validate_worker_origin(raw_origin)
+    creation_mode = str(job.get("creation_mode") or "topic").strip().lower()
+    if creation_mode == "book_chapter":
+        try:
+            delivered = run_book_chapter_pipeline(origin, token, job)
+            print("BOOK CHAPTER DELIVERED OK:", json.dumps(delivered, ensure_ascii=False))
+            return
+        except Exception as exc:
+            print(f"BOOK CHAPTER RESEARCH FAILED: {exc}")
+            try:
+                call_worker(origin, token, "error", {"message": str(exc)[:220]})
+            except Exception:
+                pass
+            raise
+
     pillar_id = int(job.get("pillar_id") or 1)
     pillar = PILLARS.get(pillar_id, PILLARS[1])
     recency = classify_recency_mode(job, pillar)
+    dur_tier = select_duration_tier(str(job.get("topic") or ""), str(job.get("user_instructions") or ""))
 
     try:
-        print(f"Starting deep research v4.2 | mode={job.get('creation_mode')} | pillar={pillar['id']} | lang={job.get('language', 'hinglish')} | {recency['label']}")
+        print(f"Starting deep research v5.0 | mode={creation_mode} | pillar={pillar['id']} | tier={dur_tier['tier']} ({dur_tier['min_s']}-{dur_tier['max_s']}s) | lang={job.get('language', 'hinglish')} | {recency['label']}")
         history_resp = call_worker(origin, token, "story-history", {})
         history = history_resp.get("history") or []
 
         sources, tavily_credits = gather_multiplatform_sources(origin, token, job, pillar, recency)
+        dur_tier = select_duration_tier(str(job.get("topic") or ""), str(job.get("user_instructions") or ""), len(sources))
         print(
-            f"Gathered {len(sources)} unique sources | "
+            f"Gathered {len(sources)} unique sources | tier={dur_tier['tier']} ({dur_tier['min_words']}-{dur_tier['max_words']}w) | "
             f"counter_evidence: {sum(1 for s in sources if s.get('pass_origin') == 'counter_evidence')} | "
             f"verified dates: {sum(1 for s in sources if s.get('date_status') == 'verified')} | "
             f"videos with captions: {sum(1 for s in sources if s.get('transcript_excerpt'))}"
@@ -1690,7 +1878,15 @@ def main() -> None:
         if not sources and job.get("creation_mode") != "script_verbatim":
             raise RuntimeError("No credible sources returned from multi-platform research.")
 
-        draft = run_three_pass_gemini(origin, token, job, pillar, recency, sources, history)
+        # 80/20 routing arbitrage receipt: lightweight theme pre-tag on fast_chain
+        routing_log = ["deterministic:recency_and_tier(0)", "deterministic:domain_tiering(0)"]
+        draft = run_three_pass_gemini(origin, token, {**job, "duration_tier": dur_tier}, pillar, recency, sources, history)
+        routing_log.extend(["deep_chain:evidence_audit", "deep_chain:flow_and_matrix", "deep_chain:art_director", "fast_chain:audit_rewrite"])
+        draft["duration_tier"] = dur_tier["tier"]
+        draft["routing_receipt"] = routing_log
+        draft["tavily_credits_est"] = tavily_credits
+        print(f"ROUTING RECEIPT: {routing_log} | Tavily credits est: ~{tavily_credits}")
+
         dup = compute_duplicate_overlap(
             str((draft.get("editorial") or {}).get("headline") or ""),
             list((draft.get("event") or {}).get("entities") or []),
@@ -1710,11 +1906,12 @@ def main() -> None:
             "sources": sources,
             "pillar_id": pillar["id"],
             "creation_mode": job.get("creation_mode") or "topic",
+            "content_kind": "reel",
             "recency_mode": recency["mode"],
             "recency_label": recency["label"],
             "visual_theme": draft.get("visual_theme", "editorial_news"),
             "language": (draft.get("metadata") or {}).get("language", "hinglish"),
-            "runner": "github_deep_research_v4.2",
+            "runner": "github_deep_research_v5.0",
         }, timeout=120)
         if delivered.get("news_id"):
             draft["news_id"] = delivered["news_id"]

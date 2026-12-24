@@ -310,8 +310,8 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v4.2 — Theme-Adaptive HTML/CSS/GSAP 9:16 Reels & Shorts",
-        spec_version: "2026-12-24-engine1-v4.2",
+        engine: "Engine 1 v5.0 — Theme-Adaptive HTML/CSS/GSAP Reels & Book Studio",
+        spec_version: "2026-12-24-engine1-v5.0",
         brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
         default_language: DEFAULT_LANGUAGE,
         themes: Object.keys(VISUAL_THEMES),
@@ -346,7 +346,11 @@ export default {
         },
         schedule: {
           cron_utc: "30 3,9,15 * * *",
-          slots_ist: ["9:00 AM IST -> Pillar 1", "3:00 PM IST -> Pillar 2", "9:00 PM IST -> Pillar 3"],
+          slots_ist: [
+            "9:00 AM IST -> Rotating Pillar (3-in-2 slot_cursor)",
+            "3:00 PM IST -> Rotating Pillar (3-in-2 slot_cursor)",
+            "9:00 PM IST -> Knowledge Reel Studio (Book Chapter)",
+          ],
         },
         longform_clip_queue_count: queue.length,
         endpoints: [
@@ -634,15 +638,23 @@ export default {
     return json({ ok: false, error: "Not found" }, 404);
   },
 
-  // Single cron trigger: `30 3,9,15 * * *` (UTC) -> 9 AM / 3 PM / 9 PM IST
+  // Single cron trigger: `30 3,9,15 * * *` (UTC) -> 9 AM / 3 PM (3-in-2 rotating slot_cursor) & 9 PM (Book Studio)
   async scheduled(controller, env, ctx) {
     const scheduledDate = new Date(controller.scheduledTime || Date.now());
     const utcHour = scheduledDate.getUTCHours();
-    const pillar = pillarForUtcHour(utcHour);
     const origin = trimEnv(env.WORKER_ORIGIN) || "https://video.peacefulife0.workers.dev";
 
     ctx.waitUntil((async () => {
-      await env.VIDEO_DRAFTS.put("pillar_cursor", String((pillar.id) % PILLARS.length));
+      if (utcHour === 15) {
+        // 9:00 PM IST -> Knowledge Reel Studio (Book Chapter Summary)
+        const dispatched = await startNextBookChapterJob(env, origin);
+        if (!dispatched.ok) {
+          await sendTelegramText(env, dispatched.message).catch(() => {});
+        }
+        return;
+      }
+      // 9:00 AM (utc 3) & 3:00 PM (utc 9) IST -> 3-in-2 rotating slot_cursor (P1 -> P2 -> P3 -> P1...)
+      const pillar = await advanceSlotCursor(env);
       await startResearchJob(env, {
         creation_mode: "pillar",
         pillar_id: pillar.id,
@@ -658,6 +670,168 @@ export default {
     })());
   },
 };
+
+const BOOK_DOMAINS = [
+  "Business & entrepreneurship",
+  "Power, strategy, leadership & statecraft",
+  "Wealth & financial intelligence",
+  "Psychology & behavioural science",
+  "Science, technology & AI",
+  "Hidden Shelf",
+];
+
+async function getSlotCursor(env) {
+  const raw = Number.parseInt((await env.VIDEO_DRAFTS.get("slot_cursor")) || "0", 10);
+  return Number.isFinite(raw) && raw >= 0 ? raw % PILLARS.length : 0;
+}
+
+async function advanceSlotCursor(env) {
+  const cur = await getSlotCursor(env);
+  const pillar = PILLARS[cur];
+  const next = (cur + 1) % PILLARS.length;
+  await Promise.all([
+    env.VIDEO_DRAFTS.put("slot_cursor", String(next)),
+    env.VIDEO_DRAFTS.put("pillar_cursor", String(next)),
+  ]);
+  return pillar;
+}
+
+async function loadBookSyllabus(env) {
+  try {
+    const raw = await env.VIDEO_DRAFTS.get("book_syllabus");
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadBookCursor(env) {
+  try {
+    const raw = await env.VIDEO_DRAFTS.get("book_cursor");
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      book_index: Math.max(0, Number.parseInt(parsed.book_index ?? 0, 10) || 0),
+      chapter_index: Math.max(1, Number.parseInt(parsed.chapter_index ?? 1, 10) || 1),
+      completed_books: Array.isArray(parsed.completed_books) ? parsed.completed_books : [],
+    };
+  } catch {
+    return { book_index: 0, chapter_index: 1, completed_books: [] };
+  }
+}
+
+async function saveBookCursor(env, cursor) {
+  await env.VIDEO_DRAFTS.put("book_cursor", JSON.stringify(cursor));
+  return cursor;
+}
+
+async function advanceBookCursor(env, { skipBook = false } = {}) {
+  const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
+  if (!books.length) return { cursor: cur, activeBook: null, rolled: false };
+  const idx = Math.min(cur.book_index, books.length - 1);
+  const book = books[idx];
+  const chCount = Math.max(1, Number(book?.chapter_count) || 10);
+  if (skipBook || cur.chapter_index >= chCount) {
+    const completed = [...new Set([...cur.completed_books, book?.id].filter(Boolean))];
+    const nextIdx = idx + 1;
+    const nextCur = { book_index: nextIdx, chapter_index: 1, completed_books: completed };
+    await saveBookCursor(env, nextCur);
+    return {
+      cursor: nextCur,
+      activeBook: nextIdx < books.length ? books[nextIdx] : null,
+      rolled: true,
+    };
+  }
+  const nextCur = { ...cur, chapter_index: cur.chapter_index + 1 };
+  await saveBookCursor(env, nextCur);
+  return { cursor: nextCur, activeBook: book, rolled: false };
+}
+
+async function startNextBookChapterJob(env, origin, { overrideChapter = null } = {}) {
+  const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
+  if (!books.length || cur.book_index >= books.length) {
+    return {
+      ok: false,
+      message:
+        "9:00 PM Book Studio paused: book syllabus has no queued books.\n" +
+        "Add one anytime with:\nAdd book: Title | Author | ChapterCount | Domain",
+    };
+  }
+  const book = books[cur.book_index];
+  const chapterNumber = overrideChapter || cur.chapter_index || 1;
+  let masterMap = null;
+  try {
+    const rawMap = await env.VIDEO_DRAFTS.get(`book_master_map:${book.id}`);
+    masterMap = rawMap ? JSON.parse(rawMap) : null;
+  } catch { masterMap = null; }
+
+  const pat = trimEnv(env.GITHUB_PAT);
+  const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
+  const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
+  if (!pat || !owner || !repo) {
+    return { ok: false, message: "Book Studio requires GitHub Actions bindings (GITHUB_PAT/OWNER/REPO)." };
+  }
+  const payload = {
+    event_type: "research_reel",
+    client_payload: {
+      job: {
+        creation_mode: "book_chapter",
+        pillar_id: 2,
+        book,
+        chapter_number: chapterNumber,
+        book_master_map: masterMap,
+        language: DEFAULT_LANGUAGE,
+        is_scheduled: true,
+        worker_origin: origin || "https://video.peacefulife0.workers.dev",
+      },
+    },
+  };
+  const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/dispatches`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${pat}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "ai-video-engine1-worker",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (resp.status !== 204) {
+    return { ok: false, message: `Book Studio dispatch failed (HTTP ${resp.status}).` };
+  }
+  return { ok: true, book_id: book.id, title: book.title, chapter_number: chapterNumber, status: resp.status };
+}
+
+function parseAddBookCommand(text) {
+  const m = String(text || "").trim().match(/^(?:\/add_book|add\s+book)\s*[:\s]+(.+)$/i);
+  if (!m) return null;
+  const parts = m[1].split("|").map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const title = parts[0].slice(0, 140);
+  const author = parts[1].slice(0, 100);
+  const chapterCount = Math.max(1, Math.min(60, Number.parseInt(parts[2] || "10", 10) || 10));
+  const domain = parts[3] && BOOK_DOMAINS.some((d) => d.toLowerCase().includes(parts[3].toLowerCase()))
+    ? BOOK_DOMAINS.find((d) => d.toLowerCase().includes(parts[3].toLowerCase()))
+    : BOOK_DOMAINS[0];
+  const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28)}_${crypto.randomUUID().slice(0, 4)}`;
+  return {
+    id: slug,
+    title,
+    author,
+    edition: "",
+    domain,
+    priority: 1,
+    difficulty: "intermediate",
+    prerequisites: [],
+    learning_objectives: [],
+    chapter_count: chapterCount,
+    chapters: [],
+    reading_sequence: 1,
+    lifecycle_stage: "queued",
+    selection_status: "approved_by_user",
+  };
+}
 
 function pillarForUtcHour(utcHour) {
   if (utcHour === 3) return PILLARS[0]; // 9:00 AM IST -> Pillar 1
@@ -946,19 +1120,31 @@ function quickCommandMatch(userText) {
   if (/^\/?start(?:@\w+)?$/i.test(t)) return { type: "START" };
   if (/^(?:\/)?status\??$/i.test(t)) return { type: "STATUS" };
   if (/^\/?undo$/i.test(t)) return { type: "UNDO" };
+  if (/^\/?(?:research|research\s+now)$/i.test(t)) return { type: "RESEARCH_NOW" };
+  if (/^\/?generate$/i.test(t)) return { type: "APPROVE_VIDEO" };
+  if (/^\/?book[_\s]+progress$/i.test(t)) return { type: "BOOK_PROGRESS" };
+  if (/^\/?next[_\s]+chapter$/i.test(t)) return { type: "NEXT_CHAPTER" };
+  if (/^\/?repeat[_\s]+chapter$/i.test(t)) return { type: "REPEAT_CHAPTER" };
+  if (/^\/?skip[_\s]+book$/i.test(t)) return { type: "SKIP_BOOK" };
+  if (/^\/?next[_\s]+book$/i.test(t)) return { type: "NEXT_BOOK" };
+  const addBook = parseAddBookCommand(t);
+  if (addBook) return { type: "ADD_BOOK", book: addBook };
+  if (/^\/?theme$/i.test(t)) return { type: "THEME_MENU" };
+  if (/^\/?hinglish$/i.test(t)) return { type: "SWITCH_LANG", language: "hinglish" };
+  if (/^\/?english$/i.test(t)) return { type: "SWITCH_LANG", language: "english" };
   const stats = parseStatsCommand(t);
   if (stats) return { type: "STATS", ...stats };
-  const themeMatch = lower.match(/^(?:switch|set|change)\s+(?:visual\s+)?theme\s+(?:to\s+)?(.+)$/);
+  const themeMatch = lower.match(/^(?:\/theme\s+|(?:switch|set|change)\s+(?:visual\s+)?theme\s+(?:to\s+)?)(.+)$/);
   if (themeMatch) return { type: "SWITCH_THEME", theme_hint: themeMatch[1].trim() };
   if (/^(?:switch|set|change)\s+(?:language\s+|mode\s+)?(?:to\s+)?english$/i.test(t)) return { type: "SWITCH_LANG", language: "english" };
   if (/^(?:switch|set|change)\s+(?:language\s+|mode\s+)?(?:to\s+)?hinglish$/i.test(t)) return { type: "SWITCH_LANG", language: "hinglish" };
   const patchCmd = parsePatchCommand(t);
   if (patchCmd) return { type: "PATCH_TWEAK", ...patchCmd };
-  if (/^(?:skip|next\s+pillar|next\s+topic|skip\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: 1 };
+  if (/^(?:\/skip_pillar|skip|next\s+pillar|next\s+topic|skip\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: 1 };
   if (/^(?:go\s+back|back|previous\s+pillar|prev\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: -1 };
   const jumpMatch = lower.match(/\b(?:jump|reset|switch|set)\s+(?:queue\s+|cursor\s+)?(?:to\s+)?pillar\s*([1-3])\b/);
   if (jumpMatch) return { type: "CURSOR_JUMP", pillar_id: Number.parseInt(jumpMatch[1], 10) };
-  if (/^reset(?:\s+queue|\s+cursor)?$/i.test(t)) return { type: "CURSOR_JUMP", pillar_id: 1 };
+  if (/^(?:\/reset_queue|reset(?:\s+queue|\s+cursor)?)$/i.test(t)) return { type: "CURSOR_JUMP", pillar_id: 1 };
   if (isExplicitVideoApproval(t) && t.length < 60) return { type: "APPROVE_VIDEO" };
   return null;
 }
@@ -988,8 +1174,16 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
       );
       return;
     }
+    // Approval-gated cursor progression for Book Studio episodes
+    let bookNote = "";
+    if (currentDraft.content_kind === "book_chapter") {
+      const adv = await advanceBookCursor(env);
+      bookNote = adv.rolled
+        ? (adv.activeBook ? `\nBook complete! Next queued: ${adv.activeBook.title} Ch 1.` : "\nBook complete! Syllabus queue finished.")
+        : `\nBook Studio advanced to Chapter ${adv.cursor.chapter_index}.`;
+    }
     await answer("Approval confirmed.");
-    await sendTelegramText(env, `Marked approved (${currentDraft.news_id} v${curVer}). Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.`);
+    await sendTelegramText(env, `Marked approved (${currentDraft.news_id} v${curVer}).${bookNote} Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.`);
     return;
   }
   if (data.startsWith("tweak:")) {
@@ -1066,17 +1260,79 @@ async function handleTelegramUpdate(update, env, origin) {
       const cursor = await getPillarCursor(env);
       const nextPillar = PILLARS[cursor];
       await sendTelegramText(env,
-        `Engine 1 v4.2 is live — Daily 60s Reels & Shorts (${BRAND_HANDLE}).\n\n` +
-        "Schedule: 9:00 AM (Pillar 1) · 3:00 PM (Pillar 2) · 9:00 PM (Pillar 3) IST\n" +
-        `Next in queue: ${nextPillar.short_name}\n` +
-        `Default language: ${DEFAULT_LANGUAGE} (say "Switch to English" / "Switch to Hinglish")\n` +
-        "Themes: newspaper · infra_tech · markets_capital · policy_power · mindset_agency\n\n" +
-        "On-Demand Modes:\n" +
-        "1. Topic: Research India's grid bottleneck from AI data centers\n" +
-        "2. Guided: Make a Reel on X, argue Y angle, use [link]\n" +
-        "3. Own Script: Use my exact script: ... (or Polish my script: ...)\n\n" +
-        "Tweaks & Tracking: Tweak 0:12-0:14: ... · Switch theme to newspaper · /stats latest 1200 45 18\n" +
-        "Videos render ONLY after you reply: Generate video.");
+        `Engine 1 v5.0 is live — Reels & Knowledge Book Studio (${BRAND_HANDLE}).\n\n` +
+        "Schedule: 9:00 AM & 3:00 PM IST (3-in-2 rotating Pillars) · 9:00 PM IST (Book Chapter Studio)\n" +
+        `Next Pillar slot: ${nextPillar.short_name}\n` +
+        `Default language: ${DEFAULT_LANGUAGE} (/hinglish or /english)\n` +
+        "Themes: /theme (editorial_news · infra_tech · markets_capital · policy_power · mindset_agency)\n\n" +
+        "Book Studio: /book_progress · /add_book · /next_chapter · /repeat_chapter · /skip_book · /next_book\n" +
+        "Controls: /research · /generate · /undo · /stats latest 1200 45 18 · /status");
+      return;
+    }
+
+    if (direct?.type === "RESEARCH_NOW") {
+      const pillar = await advanceSlotCursor(env);
+      await sendTelegramText(env, `Pulling ${pillar.short_name} via 3-in-2 rotating slot_cursor...`);
+      await startResearchJob(env, {
+        creation_mode: "pillar", pillar_id: pillar.id, topic: null, user_instructions: "",
+        source_urls: [], custom_script: "", script_mode: null, origin, prefer_sync_fallback: true, is_scheduled: false,
+      });
+      return;
+    }
+
+    if (direct?.type === "THEME_MENU") {
+      await sendTelegramText(env, "Pick an editorial theme:", {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "Newsprint Cream", callback_data: "settheme:editorial_news" }, { text: "Slate Blueprint", callback_data: "settheme:infra_tech" }],
+            [{ text: "Emerald Capital", callback_data: "settheme:markets_capital" }, { text: "Dossier Parchment", callback_data: "settheme:policy_power" }],
+            [{ text: "Espresso Ochre", callback_data: "settheme:mindset_agency" }],
+          ],
+        },
+      });
+      return;
+    }
+
+    if (direct?.type === "ADD_BOOK") {
+      const books = await loadBookSyllabus(env);
+      const nextBook = { ...direct.book, reading_sequence: books.length + 1 };
+      books.push(nextBook);
+      await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(books));
+      await sendTelegramText(env, `Book queued (#${books.length}): "${nextBook.title}" by ${nextBook.author} (${nextBook.chapter_count} chapters · ${nextBook.domain}). Use /next_chapter or wait for 9 PM IST.`);
+      return;
+    }
+
+    if (direct?.type === "BOOK_PROGRESS") {
+      const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
+      if (!books.length) {
+        await sendTelegramText(env, "Book Studio syllabus is empty. Add a book:\nAdd book: Title | Author | ChapterCount | Domain");
+        return;
+      }
+      const active = books[cur.book_index];
+      await sendTelegramText(env,
+        "KNOWLEDGE BOOK STUDIO PROGRESS\n" +
+        `Queued books: ${books.length} · Completed: ${cur.completed_books.length}\n` +
+        (active ? `Current: "${active.title}" by ${active.author} — Ch ${cur.chapter_index}/${active.chapter_count} (${active.domain})` : "All queued books finished! Add a new book."));
+      return;
+    }
+
+    if (direct?.type === "NEXT_CHAPTER") {
+      const res = await startNextBookChapterJob(env, origin);
+      await sendTelegramText(env, res.ok ? `Drafting "${res.title}" Chapter ${res.chapter_number} (75-110s arc)...` : res.message);
+      return;
+    }
+
+    if (direct?.type === "REPEAT_CHAPTER") {
+      const res = await startNextBookChapterJob(env, origin);
+      await sendTelegramText(env, res.ok ? `Re-drafting "${res.title}" Chapter ${res.chapter_number}...` : res.message);
+      return;
+    }
+
+    if (direct?.type === "SKIP_BOOK" || direct?.type === "NEXT_BOOK") {
+      const adv = await advanceBookCursor(env, { skipBook: true });
+      await sendTelegramText(env, adv.activeBook
+        ? `Moved to next book: "${adv.activeBook.title}" by ${adv.activeBook.author} (Ch 1/${adv.activeBook.chapter_count}). Send /next_chapter to draft now.`
+        : "No more books in syllabus queue. Add one via: Add book: Title | Author | Chapters | Domain");
       return;
     }
 
@@ -1089,19 +1345,24 @@ async function handleTelegramUpdate(update, env, origin) {
     }
 
     if (direct?.type === "STATUS") {
-      const [cursor, rawDraft, queue, perfLog] = await Promise.all([
-        getPillarCursor(env),
+      const [slotCur, rawDraft, queue, perfLog, books, bookCur] = await Promise.all([
+        getSlotCursor(env),
         env.VIDEO_DRAFTS.get("current_draft"),
         loadLongformQueue(env),
         loadPerfLog(env),
+        loadBookSyllabus(env),
+        loadBookCursor(env),
       ]);
       const draft = rawDraft ? JSON.parse(rawDraft) : null;
-      const nextP = PILLARS[cursor];
+      const nextP = PILLARS[slotCur];
       const perf = summarizePerfLog(perfLog);
+      const activeBook = books[bookCur.book_index];
       const lines = [
-        "ENGINE 1 v4.2 STATUS",
-        `Next pillar in queue: ${nextP.short_name} (${nextP.slot_ist})`,
-        "Schedule: 9 AM · 3 PM · 9 PM IST (single cron)",
+        "ENGINE 1 v5.0 STATUS",
+        `Next rotating Pillar (3-in-2 slot_cursor): ${nextP.short_name}`,
+        "Schedule: 9 AM & 3 PM IST (Pillars) · 9 PM IST (Book Studio)",
+        `Book Studio: ${books.length} queued · ${bookCur.completed_books.length} done` +
+          (activeBook ? ` · "${activeBook.title}" Ch ${bookCur.chapter_index}/${activeBook.chapter_count}` : " · empty"),
         `Longform bridge queue: ${queue.length} pending`,
       ];
       if (perf) {
@@ -1918,6 +2179,10 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     ].slice(0, 20);
   }
 
+  if (payload.book_master_map && payload.book_id && env.VIDEO_DRAFTS) {
+    await env.VIDEO_DRAFTS.put(`book_master_map:${payload.book_id}`, JSON.stringify(payload.book_master_map));
+  }
+
   const prevRaw = await env.VIDEO_DRAFTS.get("current_draft");
   const prevObj = prevRaw ? (() => { try { return JSON.parse(prevRaw); } catch { return null; } })() : null;
   await saveCurrentDraftWithUndo(env, draft, prevObj);
@@ -1993,8 +2258,11 @@ function normalizeDraft(input, sources, options = {}) {
   const pillar = PILLARS[resolvedPillarId - 1];
   const nowIso = new Date().toISOString();
 
-  const incomingScenes = Array.isArray(input.video_script) ? input.video_script.slice(0, 5) : [];
-  if (incomingScenes.length !== 5) throw new Error("Reel draft must contain exactly 5 scenes");
+  const isBook = String(input.content_kind || previousDraft?.content_kind || "").toLowerCase() === "book_chapter"
+    || (Array.isArray(input.video_script) && input.video_script.length === 6);
+  const expectedScenes = isBook ? 6 : 5;
+  const incomingScenes = Array.isArray(input.video_script) ? input.video_script.slice(0, expectedScenes) : [];
+  if (incomingScenes.length !== expectedScenes) throw new Error(`${isBook ? "Book chapter" : "Reel"} draft must contain exactly ${expectedScenes} scenes`);
 
   const sourceList = Array.isArray(sources) ? sources : [];
   const sourceById = new Map(sourceList.map((s) => [String(s.source_id), s]));
@@ -2104,8 +2372,19 @@ function normalizeDraft(input, sources, options = {}) {
 
   return {
     news_id: String(previousDraft?.news_id || newsId || `${nowIso.slice(0, 10)}_${crypto.randomUUID().slice(0, 8)}`).slice(0, 80),
+    content_kind: isBook ? "book_chapter" : "reel",
     pillar_id: resolvedPillarId,
-    slot_ist: pillar.slot_ist,
+    slot_ist: isBook ? "9:00 PM IST (Book Studio)" : pillar.slot_ist,
+    narrative_trap: String(input.narrative_trap || previousDraft?.narrative_trap || "").slice(0, 260),
+    signal: String(input.signal || previousDraft?.signal || "").slice(0, 320),
+    untangled_reality: String(input.untangled_reality || previousDraft?.untangled_reality || "").slice(0, 360),
+    tactical_teaching: input.tactical_teaching && typeof input.tactical_teaching === "object"
+      ? { name: String(input.tactical_teaching.name || "").slice(0, 80), rule: String(input.tactical_teaching.rule || "").slice(0, 220) }
+      : (previousDraft?.tactical_teaching || null),
+    execution_move_24h: String(input.execution_move_24h || previousDraft?.execution_move_24h || "").slice(0, 220),
+    self_assessment_cta: String(input.self_assessment_cta || previousDraft?.self_assessment_cta || "").slice(0, 120),
+    book_id: String(input.book_id || previousDraft?.book_id || "").slice(0, 80),
+    chapter_number: Number(input.chapter_number || previousDraft?.chapter_number || 0) || undefined,
     domain: pillar.name,
     subdomain: String(input.subdomain || previousDraft?.subdomain || pillar.short_name).slice(0, 100),
     category: `pillar_${resolvedPillarId}`,
@@ -2243,6 +2522,7 @@ function buildExecutiveCard(draft, { isUpdate = false, note = "" } = {}) {
 function compactDraftForGithubRender(draft) {
   const copy = structuredClone(draft);
   delete copy.research_sources;
+  delete copy.book_master_map;
   const encLen = (o) => new TextEncoder().encode(JSON.stringify({ event_type: "render_video", client_payload: { draft: o } })).length;
   // Stage 1: as-is without research_sources
   if (encLen(copy) <= GITHUB_DISPATCH_MAX_BYTES) return copy;
@@ -2318,8 +2598,9 @@ async function triggerGithubRender(env, draft, patchOptions = {}) {
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
   const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
   const compact = compactDraftForGithubRender(draft);
-  if (!Array.isArray(compact?.video_script) || compact.video_script.length !== 5) {
-    throw new Error("Current draft does not have 5 valid video scenes.");
+  const validLen = compact?.content_kind === "book_chapter" ? 6 : 5;
+  if (!Array.isArray(compact?.video_script) || compact.video_script.length !== validLen) {
+    throw new Error(`Current draft does not have ${validLen} valid video scenes.`);
   }
   const clientPayload = { draft: compact };
   if (patchOptions?.patch) {

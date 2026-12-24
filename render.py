@@ -56,7 +56,7 @@ from html_compositor import (
     render_scene_visual_mp4,
     resolve_theme,
 )
-from qa_gate import evaluate_video_qa
+from qa_gate import evaluate_video_qa, measure_longest_silence_ms
 
 # ---------------------------------------------------------------------------
 # Canvas, Palette (kept for FROZEN cover renderer) & Branding Constants
@@ -78,9 +78,10 @@ GOLD_RGB = (212, 175, 55)
 CRIMSON = (178, 58, 58, 255)
 CRIMSON_RGB = (178, 58, 58)
 
-MAX_REEL_SECONDS = 58.8
+MAX_REEL_SECONDS = 58.5
+MAX_BOOK_SECONDS = 118.5
 END_STAMP_TAIL_SEC = 0.8
-MAX_TELEGRAM_BYTES = int(44.5 * 1024 * 1024)
+MAX_TELEGRAM_BYTES = int(44.0 * 1024 * 1024)
 CAPTURE_TIMEOUT_S = 14
 DESKTOP_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -90,6 +91,9 @@ DESKTOP_UA = (
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
 SARVAM_DEFAULT_MODEL = "bulbul:v4-flash"
 SARVAM_DEFAULT_SPEAKER = "shubh_enhi_banking"
+SARVAM_MAX_CHUNK_CHARS = 2400
+DEFAULT_EDGE_TTS_RATE = "+10%"
+DEFAULT_EDGE_TTS_PITCH = "+1Hz"
 
 FONT_CACHE: dict[tuple[str, int, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
 
@@ -228,13 +232,17 @@ def normalize_excerpt_text(text: str) -> str:
 
 
 def sanitize_rate(value: Any) -> str:
-    raw = str(value or "+2%").strip()
-    return raw if re.fullmatch(r"[+-]?\d{1,2}%", raw) else "+2%"
+    raw = str(value or DEFAULT_EDGE_TTS_RATE).strip()
+    if raw in ("+2%", "+0%", "0%"):
+        return os.getenv("EDGE_TTS_RATE", DEFAULT_EDGE_TTS_RATE).strip() or DEFAULT_EDGE_TTS_RATE
+    return raw if re.fullmatch(r"[+-]?\d{1,2}%", raw) else DEFAULT_EDGE_TTS_RATE
 
 
 def sanitize_pitch(value: Any) -> str:
-    raw = str(value or "-2Hz").strip()
-    return raw if re.fullmatch(r"[+-]?\d{1,2}Hz", raw, flags=re.IGNORECASE) else "-2Hz"
+    raw = str(value or DEFAULT_EDGE_TTS_PITCH).strip()
+    if raw == "-2Hz":
+        return os.getenv("EDGE_TTS_PITCH", DEFAULT_EDGE_TTS_PITCH).strip() or DEFAULT_EDGE_TTS_PITCH
+    return raw if re.fullmatch(r"[+-]?\d{1,2}Hz", raw, flags=re.IGNORECASE) else DEFAULT_EDGE_TTS_PITCH
 
 
 def probe_duration(path: Path) -> float:
@@ -901,15 +909,23 @@ def capture_web_cutout(cutout: dict[str, Any], out_img: Path, fallback_log: list
                     const cropLeft = Math.max(0, Math.min(1280 - cropW, (prim.x + prim.width/2) - cropW/2));
                     const cropTop = Math.max(0, Math.min(900 - cropH, (prim.y + prim.height/2) - cropH*0.44));
                     const adj = (r) => ({ x: r.x - cropLeft, y: r.y - cropTop, w: r.width, h: r.height });
+                    const fontSizePx = parseFloat(window.getComputedStyle(fresh.el).fontSize || '16');
+                    const eqOn1080Px = fontSizePx * (790 / cropW);
                     return {
                         clip: { x: cropLeft, y: cropTop, width: cropW, height: cropH },
                         phrase_rects: fresh.rects.slice(0, 6).map(adj),
-                        number_rect: freshNum ? adj(freshNum.rects[0]) : null
+                        number_rect: freshNum ? adj(freshNum.rects[0]) : null,
+                        rendered_font_px: fontSizePx,
+                        eq_1080_font_px: eqOn1080Px
                     };
                 }"""
                 geom = page.evaluate(locate_js, {"searchPhrases": search_phrases, "keyFig": key_fig, "masthead": cutout_type == "masthead"})
                 if not geom or not geom.get("clip"):
                     fallback_log.append(f"{domain}: target bbox not found")
+                    return None
+                eq_font = float(geom.get("eq_1080_font_px") or 32.0)
+                if eq_font < 30.0:
+                    fallback_log.append(f"{domain}: font_too_small ({eq_font:.1f}px < 30px) -> zoomed quote card")
                     return None
                 clip = geom["clip"]
                 page.screenshot(path=str(out_img), clip=clip, timeout=CAPTURE_TIMEOUT_S * 1000)
@@ -1018,9 +1034,9 @@ def capture_pdf_cutout(cutout: dict[str, Any], out_img: Path, fallback_log: list
             else:
                 clip_rect = fitz.Rect(0, 0, pw_pt, min(ph_pt, pw_pt * 0.68))
 
-            dpi = 220
+            dpi = 300
             scale = dpi / 72.0
-            pix = pg.get_pixmap(dpi=dpi, clip=clip_rect, alpha=False)
+            pix = pg.get_pixmap(dpi=dpi, clip=clip_rect, alpha=False, annots=False)
             pix.save(str(out_img))
 
             # Group word bboxes by visual line for smooth progressive left-to-right sweep
@@ -1349,27 +1365,99 @@ def preprocess_tts_script(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def trim_internal_silences(src_mp3: Path, dst_mp3: Path, *, max_silence_sec: float = 0.18, keep_breath_sec: float = 0.08) -> Path:
-    """Strip dead-air pauses >0.18s while preserving gentle 0.08s micro-breaths and consonants."""
+def detect_silence_intervals(src_mp3: Path, *, noise_db: str = "-38dB", min_dur: float = 0.10) -> list[tuple[float, float]]:
+    """Return list of (start_s, end_s) silence spans detected by FFmpeg silencedetect."""
     try:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "info", "-i", str(src_mp3), "-af", f"silencedetect=noise={noise_db}:d={min_dur:.2f}", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=30,
+        )
+        starts: list[float] = []
+        spans: list[tuple[float, float]] = []
+        for line in (proc.stderr or "").splitlines():
+            ms = re.search(r"silence_start:\s*([\d.]+)", line)
+            me = re.search(r"silence_end:\s*([\d.]+)", line)
+            if ms:
+                starts.append(float(ms.group(1)))
+            elif me and starts:
+                st = starts.pop(0)
+                en = float(me.group(1))
+                if en > st:
+                    spans.append((st, en))
+        return spans
+    except Exception:
+        return []
+
+
+def remap_timings_after_trim(
+    timings: list[dict[str, Any]],
+    removed_spans: list[tuple[float, float]],
+    *,
+    keep_breath_sec: float = 0.08,
+    new_duration: float,
+) -> list[dict[str, Any]]:
+    """Shift word timing marks left by exact dead-air removed before each word (zero drift!)."""
+    if not timings:
+        return []
+    if not removed_spans:
+        return timings
+
+    def shift_time(t: float) -> float:
+        removed_before = 0.0
+        for st, en in removed_spans:
+            if en <= t:
+                removed_before += max(0.0, (en - st) - keep_breath_sec)
+            elif st < t < en:
+                removed_before += max(0.0, (t - st) - min(keep_breath_sec, t - st))
+        return max(0.0, min(new_duration - 0.04, t - removed_before))
+
+    out: list[dict[str, Any]] = []
+    for w in timings:
+        ns = shift_time(float(w["start"]))
+        ne = max(ns + 0.05, shift_time(float(w["end"])))
+        out.append({"word": w["word"], "start": round(ns, 3), "end": round(min(new_duration - 0.02, ne), 3)})
+    return out
+
+
+def trim_internal_silences(
+    src_mp3: Path,
+    dst_mp3: Path,
+    *,
+    max_silence_sec: float = 0.06,
+    keep_breath_sec: float = 0.06,
+) -> tuple[Path, list[tuple[float, float]]]:
+    """Aggressively strip edge + internal dead-air pauses down to crisp 0.08-0.12s micro-beats with 8ms fades."""
+    spans = detect_silence_intervals(src_mp3, noise_db="-38dB", min_dur=0.10)
+    try:
+        raw_d = probe_duration(src_mp3)
         af = (
-            f"silenceremove=start_periods=1:start_duration=0.04:start_threshold=-40dB:"
-            f"stop_periods=-1:stop_duration={max_silence_sec:.2f}:stop_threshold=-38dB:stop_silence={keep_breath_sec:.2f}"
+            f"silenceremove=start_periods=1:start_duration=0.02:start_threshold=-40dB:"
+            f"stop_periods=-1:stop_duration={max_silence_sec:.2f}:stop_threshold=-38dB:stop_silence={keep_breath_sec:.2f},"
+            f"afade=t=in:st=0:d=0.008"
         )
         run([
             "ffmpeg", "-y", "-i", str(src_mp3), "-af", af,
             "-codec:a", "libmp3lame", "-qscale:a", "3", str(dst_mp3),
         ], timeout=45)
         if dst_mp3.exists() and dst_mp3.stat().st_size > 1000:
-            raw_d = probe_duration(src_mp3)
             trim_d = probe_duration(dst_mp3)
-            if trim_d >= max(0.6, raw_d * 0.45):
-                return dst_mp3
+            if trim_d >= max(0.55, raw_d * 0.40):
+                # Add gentle 8ms end micro-fade safely on trimmed clip
+                tmp_fade = dst_mp3.with_suffix(".fade.mp3")
+                f_st = max(0.05, trim_d - 0.008)
+                run([
+                    "ffmpeg", "-y", "-i", str(dst_mp3),
+                    "-af", f"afade=t=out:st={f_st:.3f}:d=0.008",
+                    "-codec:a", "libmp3lame", "-qscale:a", "3", str(tmp_fade),
+                ], timeout=30)
+                if tmp_fade.exists() and tmp_fade.stat().st_size > 1000:
+                    shutil.move(str(tmp_fade), str(dst_mp3))
+                return dst_mp3, spans
     except Exception as exc:
         print(f"Silence trim skipped ({exc.__class__.__name__}) — keeping original clip.")
     if src_mp3.resolve() != dst_mp3.resolve():
         shutil.copy2(src_mp3, dst_mp3)
-    return dst_mp3
+    return dst_mp3, []
 
 
 def estimate_word_timings(text: str, duration: float) -> list[dict[str, Any]]:
@@ -1419,48 +1507,118 @@ def align_display_words_to_speech(spoken_display: str, raw_timings: list[dict[st
     return aligned
 
 
-def synthesize_sarvam_tts(text: str, language: str, destination: Path) -> tuple[bool, str]:
-    """Primary Hinglish TTS when SARVAM_API_KEY env var is set (Bulbul v4 Flash, NO SSML)."""
-    api_key = os.getenv("SARVAM_API_KEY", "").strip()
-    if not api_key:
-        return False, "unset"
+def chunk_text_sentence_safe(text: str, max_chars: int = SARVAM_MAX_CHUNK_CHARS) -> list[str]:
+    """Split long narration (e.g. 75-120s book scripts) on sentence boundaries <=max_chars."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not clean:
+        return []
+    if len(clean) <= max_chars:
+        return [clean]
+    sents = re.split(r"(?<=[।.!?])\s+", clean)
+    chunks: list[str] = []
+    cur = ""
+    for s in sents:
+        if len(s) > max_chars:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            words = s.split()
+            for w in words:
+                cand = f"{cur} {w}".strip()
+                if cur and len(cand) > max_chars:
+                    chunks.append(cur)
+                    cur = w
+                else:
+                    cur = cand
+        else:
+            cand = f"{cur} {s}".strip()
+            if cur and len(cand) > max_chars:
+                chunks.append(cur)
+                cur = s
+            else:
+                cur = cand
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def build_sarvam_payload(text: str, language: str) -> dict[str, Any]:
+    """Exact Sarvam AI bulbul:v4-flash REST payload contract (no SSML, real bool enable_preprocessing)."""
     lang_code = "en-IN" if language == "english" else "hi-IN"
     speaker = os.getenv("SARVAM_SPEAKER", SARVAM_DEFAULT_SPEAKER).strip() or SARVAM_DEFAULT_SPEAKER
-    # Guard against legacy v3 short speaker names returning HTTP 400 on bulbul:v4-flash
+    # Reject legacy v3 short speaker names that trigger HTTP 400 on bulbul:v4-flash
     if "_enhi_" not in speaker and "_hi_" not in speaker and "_en_" not in speaker and speaker.count("_") < 2:
         speaker = SARVAM_DEFAULT_SPEAKER
-    clean_text = preprocess_tts_script(text)[:2400]
-    payload = {
-        "text": clean_text,
+    try:
+        pace = max(0.5, min(2.0, float(os.getenv("SARVAM_PACE", "1.10").strip() or "1.10")))
+    except ValueError:
+        pace = 1.10
+    try:
+        pitch = max(-1.0, min(1.0, float(os.getenv("SARVAM_PITCH", "0.0").strip() or "0.0")))
+    except ValueError:
+        pitch = 0.0
+    payload: dict[str, Any] = {
+        "text": text,
         "language_code": lang_code,
         "model": SARVAM_DEFAULT_MODEL,
         "speaker": speaker,
-        "speech_sample_rate": 22050,
+        "speech_sample_rate": 44100,
         "enable_preprocessing": True,
+        "pace": round(pace, 2),
+        "pitch": round(pitch, 2),
+        "temperature": 0.70,
     }
+    dict_id = os.getenv("SARVAM_DICT_ID", "").strip()
+    if re.fullmatch(r"p_[0-9a-fA-F]{8}", dict_id):
+        payload["dict_id"] = dict_id
+    return payload
+
+
+def synthesize_sarvam_tts(text: str, language: str, destination: Path) -> tuple[bool, str]:
+    """Primary Hinglish TTS when SARVAM_API_KEY env var is set (Bulbul v4 Flash, <=2400-char chunking)."""
+    api_key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not api_key:
+        return False, "unset"
+    clean_text = preprocess_tts_script(text)
+    chunks = chunk_text_sentence_safe(clean_text, max_chars=SARVAM_MAX_CHUNK_CHARS)
+    if not chunks:
+        return False, "empty"
+
+    speaker = build_sarvam_payload("x", language)["speaker"]
+    wav_parts: list[Path] = []
     try:
-        resp = requests.post(
-            SARVAM_TTS_URL,
-            json=payload,
-            headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
-            timeout=30,
-        )
-        if not resp.ok:
-            print(f"Sarvam TTS HTTP {resp.status_code} (speaker={speaker}) — falling back to edge-tts.")
-            return False, f"http_{resp.status_code}"
-        data = resp.json()
-        audios = data.get("audios") or []
-        if not audios:
-            return False, "empty_audios"
-        wav_bytes = b"".join(base64.b64decode(a) for a in audios if a)
-        wav_tmp = destination.with_suffix(".sarvam.wav")
-        wav_tmp.write_bytes(wav_bytes)
-        run(["ffmpeg", "-y", "-i", str(wav_tmp), "-codec:a", "libmp3lame", "-qscale:a", "3", str(destination)], timeout=45)
-        wav_tmp.unlink(missing_ok=True)
+        for ci, chunk in enumerate(chunks):
+            payload = build_sarvam_payload(chunk, language)
+            resp = requests.post(
+                SARVAM_TTS_URL,
+                json=payload,
+                headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+                timeout=35,
+            )
+            if not resp.ok:
+                print(f"Sarvam TTS HTTP {resp.status_code} (speaker={speaker}, chunk={ci+1}/{len(chunks)}) — falling back to edge-tts.")
+                return False, f"http_{resp.status_code}"
+            audios = (resp.json() or {}).get("audios") or []
+            if not audios:
+                return False, "empty_audios"
+            wav_tmp = destination.with_suffix(f".sarvam_{ci}.wav")
+            wav_tmp.write_bytes(b"".join(base64.b64decode(a) for a in audios if a))
+            wav_parts.append(wav_tmp)
+
+        if len(wav_parts) == 1:
+            run(["ffmpeg", "-y", "-i", str(wav_parts[0]), "-codec:a", "libmp3lame", "-ar", "44100", "-qscale:a", "2", str(destination)], timeout=45)
+        else:
+            concat_txt = destination.with_suffix(".sarvam.txt")
+            concat_txt.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in wav_parts), encoding="utf-8")
+            run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-codec:a", "libmp3lame", "-ar", "44100", "-qscale:a", "2", str(destination)], timeout=60)
+            concat_txt.unlink(missing_ok=True)
         if destination.exists() and destination.stat().st_size > 1000:
-            return True, f"sarvam({SARVAM_DEFAULT_MODEL}:{speaker})"
+            return True, f"sarvam({SARVAM_DEFAULT_MODEL}:{speaker},chunks:{len(chunks)})"
     except Exception as exc:
         print(f"Sarvam TTS skipped ({exc.__class__.__name__}) — falling back to edge-tts.")
+    finally:
+        for p in wav_parts:
+            p.unlink(missing_ok=True)
     return False, "error"
 
 
@@ -1532,30 +1690,41 @@ async def make_voice_with_timings(
 # 5. Concat, Compression & Patch Bundle Cache (retention-days: 3 GitHub Artifact)
 # ---------------------------------------------------------------------------
 
-def concatenate_scenes(scenes: list[Path], output: Path, work_dir: Path) -> None:
+def compute_safe_video_bitrate_kbps(duration: float, *, target_bytes: int = MAX_TELEGRAM_BYTES, audio_kbps: int = 128) -> int:
+    """Dynamically cap H.264 bitrate so even 120s 1080x1920 Book Chapters stay <=44 MB."""
+    safe_dur = max(1.0, float(duration))
+    total_kbps = int((target_bytes * 8 * 0.94) / safe_dur / 1000)
+    return max(700, min(2600, total_kbps - audio_kbps))
+
+
+def concatenate_scenes(scenes: list[Path], output: Path, work_dir: Path) -> int:
     list_file = work_dir / "concat.txt"
     list_file.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in scenes), encoding="utf-8")
+    est_dur = sum(probe_duration(p) for p in scenes)
+    target_v_kbps = compute_safe_video_bitrate_kbps(est_dur, target_bytes=MAX_TELEGRAM_BYTES, audio_kbps=128)
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
         "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
-        "-b:v", "2600k", "-maxrate", "3400k", "-bufsize", "5200k",
+        "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.18)}k", "-bufsize", f"{target_v_kbps * 2}k",
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
         "-movflags", "+faststart", str(output),
-    ], timeout=180)
+    ], timeout=240)
     if output.stat().st_size > MAX_TELEGRAM_BYTES:
         duration = probe_duration(output)
-        target_video_kbps = max(800, int((MAX_TELEGRAM_BYTES * 8) / duration / 1000) - 160)
+        tight_kbps = compute_safe_video_bitrate_kbps(duration, target_bytes=MAX_TELEGRAM_BYTES, audio_kbps=96)
         reencoded = work_dir / "video-compressed.mp4"
         run([
             "ffmpeg", "-y", "-i", str(output),
             "-c:v", "libx264", "-preset", "medium",
-            "-b:v", f"{target_video_kbps}k",
-            "-maxrate", f"{int(target_video_kbps * 1.15)}k",
-            "-bufsize", f"{target_video_kbps * 2}k",
+            "-b:v", f"{tight_kbps}k",
+            "-maxrate", f"{int(tight_kbps * 1.12)}k",
+            "-bufsize", f"{tight_kbps * 2}k",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
             "-movflags", "+faststart", str(reencoded),
-        ], timeout=180)
+        ], timeout=240)
         shutil.move(str(reencoded), str(output))
+        return tight_kbps
+    return target_v_kbps
 
 
 def parse_patch_scene_indices(patch_scenes: str | None, patch_range: str | None, scene_durations: list[float]) -> set[int]:
@@ -1723,8 +1892,11 @@ def render(
 ) -> dict[str, Any]:
     draft = json.loads(draft_path.read_text(encoding="utf-8"))
     script = draft.get("video_script") or []
-    if len(script) != 5:
-        raise ValueError("Engine 1 drafts must contain exactly 5 scenes.")
+    content_kind = str(draft.get("content_kind") or ("book_chapter" if len(script) == 6 else "reel")).strip().lower()
+    is_book = content_kind == "book_chapter"
+    n_scenes = len(script)
+    if n_scenes not in (5, 6):
+        raise ValueError(f"Engine 1 v5.0 drafts must contain 5 scenes (Reel) or 6 scenes (Book Chapter), got {n_scenes}.")
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         raise RuntimeError("FFmpeg and ffprobe are required.")
 
@@ -1769,15 +1941,15 @@ def render(
         cached_durations = [float(x) for x in (cached_spec.get("scene_durations") or [])]
 
     # Decide which scenes must re-render & which need fresh TTS
-    scenes_to_render: set[int] = set(range(1, 6))
-    scenes_needing_tts: set[int] = set(range(1, 6))
+    scenes_to_render: set[int] = set(range(1, n_scenes + 1))
+    scenes_needing_tts: set[int] = set(range(1, n_scenes + 1))
     if patch_mode and cached_spec:
         old_theme = cached_spec.get("visual_theme")
         old_lang = cached_spec.get("language")
         old_script = (cached_spec.get("draft") or {}).get("video_script") or []
-        explicit_set = parse_patch_scene_indices(patch_scenes_arg, patch_range_arg, cached_durations or [10.0] * 5)
+        explicit_set = parse_patch_scene_indices(patch_scenes_arg, patch_range_arg, cached_durations or [10.0] * n_scenes)
         if override_theme and old_theme != theme["id"]:
-            scenes_to_render = set(range(1, 6))
+            scenes_to_render = set(range(1, n_scenes + 1))
             scenes_needing_tts = set()
         elif explicit_set:
             scenes_to_render = set(explicit_set)
@@ -1852,47 +2024,44 @@ def render(
             else:
                 backend, timings = asyncio.run(make_voice_with_timings(tts_txt, display_txt, voice_id, rate, pitch, language, vp_untrimmed))
                 raw_untrim_dur = probe_duration(vp_untrimmed)
-                trim_internal_silences(vp_untrimmed, vp, max_silence_sec=0.18, keep_breath_sec=0.08)
+                _, removed_spans = trim_internal_silences(vp_untrimmed, vp, max_silence_sec=0.06, keep_breath_sec=0.06)
                 dur = probe_duration(vp)
-                if raw_untrim_dur > 0.5 and abs(dur - raw_untrim_dur) > 0.05:
-                    # Rescale timing marks cleanly onto trimmed duration
-                    scale_t = dur / raw_untrim_dur
-                    timings = [
-                        {"word": w["word"], "start": round(float(w["start"]) * scale_t, 3), "end": round(float(w["end"]) * scale_t, 3)}
-                        for w in timings
-                    ]
+                if raw_untrim_dur > 0.4 and abs(dur - raw_untrim_dur) > 0.03:
+                    timings = remap_timings_after_trim(timings, removed_spans, keep_breath_sec=0.06, new_duration=dur)
                     if len(timings) < max(3, int(len(re.findall(r"\S+", display_txt)) * 0.6)):
                         timings = estimate_word_timings(display_txt, dur)
                 tts_engines_used.append(f"s{idx}:{backend}")
-                print(f"Scene {idx} TTS [{backend}]: {raw_untrim_dur:.2f}s -> {dur:.2f}s trimmed | {len(timings)} aligned words")
+                print(f"Scene {idx} TTS [{backend}]: {raw_untrim_dur:.2f}s -> {dur:.2f}s trimmed ({len(removed_spans)} gaps) | {len(timings)} aligned words")
             scene_audio_raw.append((vp, dur, timings))
-            tail = END_STAMP_TAIL_SEC if idx == len(script) else 0.22
+            tail = END_STAMP_TAIL_SEC if idx == n_scenes else 0.14
             total_raw_dur += dur + tail
 
-        max_body = MAX_REEL_SECONDS
+        max_body = MAX_BOOK_SECONDS if is_book else MAX_REEL_SECONDS
         speed_factor = 1.0
         if total_raw_dur > max_body:
             speed_factor = min(1.08, total_raw_dur / max_body)
             print(f"Total audio {total_raw_dur:.2f}s > {max_body}s — gentle capped {speed_factor:.2f}x tempo (max 1.08x).")
-            if total_raw_dur / speed_factor > max_body:
-                print(f"WARNING: Script audio still ~{total_raw_dur / speed_factor:.1f}s even at 1.08x; tighten script to 100-122 words.")
 
         scene_durations: list[float] = []
         per_scene_timings: dict[str, list[dict[str, Any]]] = {}
         final_voice_paths: list[Path] = []
-        for idx in range(1, 6):
+        longest_voice_silence_ms = 0.0
+        for idx in range(1, n_scenes + 1):
             raw_vp, raw_dur, raw_t = scene_audio_raw[idx - 1]
-            tail = END_STAMP_TAIL_SEC if idx == len(script) else 0.20
+            tail = END_STAMP_TAIL_SEC if idx == n_scenes else 0.12
             if speed_factor > 1.01 and (not patch_mode or idx in scenes_needing_tts):
                 adj_vp = work / f"voice-adj-{idx}.mp3"
                 run(["ffmpeg", "-y", "-i", str(raw_vp), "-filter:a", f"atempo={speed_factor:.4f}", str(adj_vp)], timeout=60)
                 vp_use = adj_vp
-                dur = max(3.0, probe_duration(adj_vp) + (END_STAMP_TAIL_SEC if idx == 5 else 0.14))
+                dur = max(3.0, probe_duration(adj_vp) + (END_STAMP_TAIL_SEC if idx == n_scenes else 0.10))
                 t_adj = [{"word": w["word"], "start": round(w["start"] / speed_factor, 3), "end": round(w["end"] / speed_factor, 3)} for w in raw_t]
             else:
                 vp_use = raw_vp
-                dur = max(3.5, raw_dur + tail)
+                dur = max(3.0, raw_dur + tail)
                 t_adj = raw_t
+            gap_ms = measure_longest_silence_ms(vp_use, noise_db="-38dB", min_dur=0.08)
+            if gap_ms > longest_voice_silence_ms:
+                longest_voice_silence_ms = gap_ms
             scene_durations.append(round(dur, 3))
             per_scene_timings[f"scene_{idx}"] = t_adj
             final_voice_paths.append(vp_use)
@@ -1973,11 +2142,23 @@ def render(
                     meta_copy["image_path"] = f"cutouts/cutout-{idx}.png"
                 (save_bundle / "cutouts" / f"cutout-{idx}.json").write_text(json.dumps(meta_copy, ensure_ascii=False), encoding="utf-8")
 
+            # v5.0: Auto-attach Tactical Teaching Law Card in Scene 4 if provided
+            scene_for_comp = {**scene, "pillar_id": pillar_id}
+            if idx == 4 and not scene_for_comp.get("explainer") and isinstance(draft.get("tactical_teaching"), dict):
+                tt = draft["tactical_teaching"]
+                scene_for_comp["explainer"] = {
+                    "type": "law_card",
+                    "badge": "TACTICAL LAW",
+                    "name": tt.get("name") or "OPERATING RULE",
+                    "rule": tt.get("rule") or "",
+                    "execution_move_24h": draft.get("execution_move_24h") or "",
+                }
+
             scene_comp_dir = prepare_scene_composition_dir(
                 work / f"hf_scene_{idx}",
-                scene={**scene, "pillar_id": pillar_id},
+                scene=scene_for_comp,
                 scene_index=idx,
-                total_scenes=len(script),
+                total_scenes=n_scenes,
                 duration=dur,
                 global_offset=global_off,
                 total_duration=total_est_dur,
@@ -1988,10 +2169,10 @@ def render(
                 is_video_bg=is_video_bg,
                 cap_meta=cap_meta,
                 voice_path=final_voice_paths[idx - 1],
-                is_closing=(idx == len(script)),
+                is_closing=(idx == n_scenes),
             )
 
-            expl_obj = scene.get("explainer") if isinstance(scene.get("explainer"), dict) else {}
+            expl_obj = scene_for_comp.get("explainer") if isinstance(scene_for_comp.get("explainer"), dict) else {}
             expl_type = str(expl_obj.get("type") or "").strip().lower()
             fc_steps = len((expl_obj.get("steps") or [])[:4]) if expl_type == "flowchart" else 0
 
@@ -2003,8 +2184,10 @@ def render(
                     snap_map = {min(dur * 0.56, 3.8): export_qa / "qa_02_zoomed_proof_card.png"}
                 elif idx == 3:
                     snap_map = {min(dur * 0.58, 4.6): export_qa / "qa_03_active_flowchart_node.png"}
-                elif idx == 5:
-                    snap_map = {max(0.5, dur - 0.35): export_qa / "qa_04_binary_cta_end_card.png"}
+                elif idx == 4 and expl_type == "law_card":
+                    snap_map = {min(dur * 0.65, 4.8): export_qa / "qa_04_law_card.png"}
+                elif idx == n_scenes:
+                    snap_map = {max(0.5, dur - 0.35): export_qa / "qa_05_binary_cta_end_card.png"}
 
             raw_vis_mp4 = work / f"vis-{idx}.mp4"
             backend_used = render_scene_visual_mp4(
@@ -2017,16 +2200,16 @@ def render(
                 duration=dur, theme=theme, scene_index=idx, ambient_audio=ambient_audio,
                 has_cutout=bool(cap_meta), has_explainer=bool(expl_type),
                 explainer_type=expl_type, flowchart_steps=fc_steps,
-                is_closing=(idx == len(script)),
+                is_closing=(idx == n_scenes),
             )
             scene_audio_telemetry.append({"scene": idx, **audio_info})
             rendered_scenes.append(scene_mp4)
 
-        concatenate_scenes(rendered_scenes, output_path, work)
+        bitrate_cap_kbps = concatenate_scenes(rendered_scenes, output_path, work)
 
         # Save compact card-free patch bundle (GitHub Actions Artifact, retention-days: 3)
         if save_bundle:
-            for idx in range(1, 6):
+            for idx in range(1, n_scenes + 1):
                 dst_aud = save_bundle / "audio" / f"scene-{idx}.mp3"
                 dst_vid = save_bundle / "scenes" / f"scene-{idx}.mp4"
                 if final_voice_paths[idx - 1].resolve() != dst_aud.resolve():
@@ -2052,12 +2235,14 @@ def render(
             (save_bundle / "video_spec.json").write_text(
                 json.dumps(
                     {
-                        "spec_version": "2026-12-24-engine1-v4.2",
+                        "spec_version": "2026-12-24-engine1-v5.0",
+                        "content_kind": content_kind,
                         "news_id": draft.get("news_id"),
                         "visual_theme": theme["id"],
                         "language": language,
                         "voice_id": voice_id,
                         "tts_engines": tts_engines_used,
+                        "bitrate_cap_kbps": bitrate_cap_kbps,
                         "coverr_used": any_coverr_used,
                         "compositor_backends": sorted(compositor_backends),
                         "scene_durations": scene_durations,
@@ -2070,7 +2255,7 @@ def render(
                 encoding="utf-8",
             )
 
-    # Step 3: Mandatory Runtime Auto-QA Gate (EVERY render, not just sandbox!)
+    # Step 3: Mandatory Runtime Auto-QA Gate (1.0s rolling static windows + LUFS + dynamic bounds!)
     spoken_joined = " ".join(all_spoken_display_parts).strip()
     qa_report = evaluate_video_qa(
         output_path,
@@ -2078,9 +2263,13 @@ def render(
         caption_chunks=all_caption_chunks,
         spoken_display=spoken_joined,
         is_light_theme=bool(theme.get("is_light")),
+        content_kind=content_kind,
+        min_proof_font_px=40.0,
+        longest_voice_silence_ms=longest_voice_silence_ms,
     )
     qa_report["theme"] = theme["id"]
     qa_report["language"] = language
+    qa_report["bitrate_cap_kbps"] = bitrate_cap_kbps
     qa_report["spoken_words"] = len(re.findall(r"\S+", spoken_joined))
     qa_report["tts_engines"] = tts_engines_used
     qa_report["scene_audio_telemetry"] = scene_audio_telemetry

@@ -1,0 +1,35 @@
+{
+  "schema_version": "engine1_book_syllabus_v1",
+  "selection_policy": "EMPTY_BY_DEFAULT — zero fake approved titles. Add verified books via Telegram 'Add book: ...' or Git commit.",
+  "domains": [
+    "Business & entrepreneurship",
+    "Power, strategy, leadership & statecraft",
+    "Wealth & financial intelligence",
+    "Psychology & behavioural science",
+    "Science, technology & AI",
+    "Hidden Shelf"
+  ],
+  "book_schema_template": {
+    "id": "slug_book_id",
+    "title": "",
+    "author": "",
+    "edition": "",
+    "domain": "Business & entrepreneurship",
+    "priority": 1,
+    "difficulty": "intermediate",
+    "prerequisites": [],
+    "learning_objectives": [],
+    "chapter_count": 0,
+    "chapters": [
+      {
+        "number": 1,
+        "title": "",
+        "key_concepts": []
+      }
+    ],
+    "reading_sequence": 1,
+    "lifecycle_stage": "queued",
+    "selection_status": "pending_approval"
+  },
+  "books": []
+}

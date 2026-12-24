@@ -357,6 +357,29 @@ def _render_explainer_html(explainer: dict[str, Any] | None, theme: dict[str, An
         )
         return markup, "case_timeline"
 
+    if etype == "law_card":
+        law_name = _esc(explainer.get("name") or explainer.get("title") or "TACTICAL RULE")
+        law_rule = _esc(explainer.get("rule") or explainer.get("detail") or "")
+        move_24h = _esc(explainer.get("execution_move_24h") or explainer.get("move_24h") or "")
+        num_tag = _esc(explainer.get("badge") or "LAW")
+        move_html = (
+            f'<div class="law-move" id="law-move">'
+            f'  <span class="law-move-stamp">24H MOVE</span>'
+            f'  <span class="law-move-txt">{move_24h}</span>'
+            f'</div>'
+        ) if move_24h else ""
+        markup = (
+            f'<div class="exp-card exp-law" id="explainer-card">'
+            f'  <div class="law-corner-tl"></div><div class="law-corner-br"></div>'
+            f'  <div class="exp-header"><span class="exp-tag">{num_tag}</span><span class="law-save-tag">SAVE THIS RULE</span></div>'
+            f'  <div class="law-title" id="law-title">{law_name}</div>'
+            f'  <div class="law-divider" id="law-divider"></div>'
+            f'  <div class="law-rule" id="law-rule">{law_rule}</div>'
+            f'  {move_html}'
+            f'</div>'
+        )
+        return markup, "law_card"
+
     return "", ""
 
 
@@ -397,11 +420,13 @@ def _build_zoomed_quote_card_html(cap_meta: dict[str, Any], scene: dict[str, Any
     html_out = (
         f'<div class="zq-stage" id="cutout-stage">'
         f'  <div class="zq-card" id="cutout-card">'
+        f'    <div class="zq-clip"></div>'
         f'    <div class="zq-accent-bar"></div>'
         f'    <div class="zq-masthead">'
-        f'      <div class="zq-pub"><span class="zq-kind">{kind}</span> {pub[:24]}</div>'
+        f'      <div class="zq-pub"><span class="zq-kind">{kind}</span> {pub[:22]}</div>'
         f'      <div class="zq-date">{pub_date}</div>'
         f'    </div>'
+        f'    <div class="zq-verified-tag">VERIFIED EXCERPT</div>'
         f'    <div class="zq-quote">&ldquo;{quote_html}&rdquo;</div>'
         f'    {badge_html}'
         f'  </div>'
@@ -567,7 +592,13 @@ def prepare_scene_composition_dir(
     vendor_dir.mkdir(parents=True, exist_ok=True)
 
     src_fonts = REPO_ROOT / "assets" / "fonts"
-    for fname in ("Inter-Regular.ttf", "DMSans.ttf", "Oswald.ttf", "PlayfairDisplay.ttf"):
+    for fname in (
+        "Inter-Regular.ttf", "DMSans.ttf", "Oswald.ttf", "PlayfairDisplay.ttf",
+        "Newsreader.ttf", "Newsreader-Italic.ttf", "JetBrainsMono.ttf",
+        "SpaceGrotesk.ttf", "Fraunces.ttf", "Fraunces-Italic.ttf",
+        "SourceSerif4.ttf", "SourceSerif4-Italic.ttf",
+        "TiroDevanagariHindi.ttf", "TiroDevanagariHindi-Italic.ttf",
+    ):
         fp = src_fonts / fname
         if fp.exists():
             shutil.copy2(fp, fonts_dir / fname)
@@ -645,11 +676,15 @@ def prepare_scene_composition_dir(
         else f"0 3px 14px {theme['caption_stroke']}, 0 0 22px {theme['caption_halo']}"
     )
     card_shadow = (
-        f"0 18px 42px {theme['shadow_color']}, 0 2px 0 rgba(255,255,255,0.65)"
+        f"0 4px 10px rgba(32, 22, 12, 0.14), 0 18px 38px {theme['shadow_color']}, 0 42px 72px rgba(26, 18, 10, 0.18), 0 1px 0 rgba(255,255,255,0.72) inset"
         if theme["is_light"]
-        else f"0 24px 56px {theme['shadow_color']}"
+        else f"0 6px 14px rgba(0, 0, 0, 0.34), 0 22px 48px {theme['shadow_color']}, 0 44px 82px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255,255,255,0.08) inset"
     )
+    font_display = theme.get("font_display") or "'FrauncesHF', 'PlayfairHF', 'TiroDevHF', serif"
+    font_body = theme.get("font_body") or "'DMSansHF', 'InterHF', 'TiroDevHF', sans-serif"
+    font_mono = theme.get("font_mono") or "'JetBrainsMonoHF', monospace"
     mix_mode = "multiply" if theme["is_light"] else "screen"
+    grain_svg = "data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E"
 
     page_html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -663,8 +698,21 @@ def prepare_scene_composition_dir(
   @font-face {{ font-family: 'DMSansHF'; src: url('assets/fonts/DMSans.ttf') format('truetype'); font-weight: 100 900; }}
   @font-face {{ font-family: 'OswaldHF'; src: url('assets/fonts/Oswald.ttf') format('truetype'); font-weight: 200 700; }}
   @font-face {{ font-family: 'PlayfairHF'; src: url('assets/fonts/PlayfairDisplay.ttf') format('truetype'); font-weight: 400 900; }}
+  @font-face {{ font-family: 'NewsreaderHF'; src: url('assets/fonts/Newsreader.ttf') format('truetype'); font-weight: 200 800; font-style: normal; }}
+  @font-face {{ font-family: 'NewsreaderHF'; src: url('assets/fonts/Newsreader-Italic.ttf') format('truetype'); font-weight: 200 800; font-style: italic; }}
+  @font-face {{ font-family: 'SpaceGroteskHF'; src: url('assets/fonts/SpaceGrotesk.ttf') format('truetype'); font-weight: 300 700; }}
+  @font-face {{ font-family: 'FrauncesHF'; src: url('assets/fonts/Fraunces.ttf') format('truetype'); font-weight: 100 900; font-style: normal; }}
+  @font-face {{ font-family: 'FrauncesHF'; src: url('assets/fonts/Fraunces-Italic.ttf') format('truetype'); font-weight: 100 900; font-style: italic; }}
+  @font-face {{ font-family: 'SourceSerif4HF'; src: url('assets/fonts/SourceSerif4.ttf') format('truetype'); font-weight: 200 900; font-style: normal; }}
+  @font-face {{ font-family: 'SourceSerif4HF'; src: url('assets/fonts/SourceSerif4-Italic.ttf') format('truetype'); font-weight: 200 900; font-style: italic; }}
+  @font-face {{ font-family: 'JetBrainsMonoHF'; src: url('assets/fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }}
+  @font-face {{ font-family: 'TiroDevHF'; src: url('assets/fonts/TiroDevanagariHindi.ttf') format('truetype'); font-weight: 400; font-style: normal; }}
+  @font-face {{ font-family: 'TiroDevHF'; src: url('assets/fonts/TiroDevanagariHindi-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }}
 
   :root {{
+    --font-display: {font_display};
+    --font-body: {font_body};
+    --font-mono: {font_mono};
     --bg-start: {theme["bg_start"]};
     --bg-end: {theme["bg_end"]};
     --surface: {theme["surface"]};
@@ -683,11 +731,11 @@ def prepare_scene_composition_dir(
     --cap-halo: {theme["caption_halo"]};
   }}
 
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; font-synthesis: none; }}
   html, body {{
     width: 1080px; height: 1920px; overflow: hidden;
-    background: var(--bg-start);
-    font-family: 'DMSansHF', 'InterHF', sans-serif; color: var(--ink);
+    background: var(--bg-start); font-optical-sizing: auto;
+    font-family: var(--font-body); color: var(--ink);
   }}
   #root {{
     position: relative; width: 1080px; height: 1920px; overflow: hidden;
@@ -708,24 +756,32 @@ def prepare_scene_composition_dir(
       radial-gradient(ellipse 880px 760px at 54% 82%, {theme["accent_secondary"]}28 0%, transparent 72%);
   }}
   .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.94; {tex_css} }}
+  .grain-layer {{
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
+    background-image: url("{grain_svg}"); background-size: 220px 220px;
+    mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
+  }}
   .lower-wash {{
-    position: absolute; left: 0; right: 0; top: 1248px; bottom: 0;
-    z-index: 4; pointer-events: none; background: {theme["lower_wash"]};
-    opacity: 0.62;
+    position: absolute; left: 0; right: 0; top: 1120px; bottom: 0;
+    z-index: 5; pointer-events: none; background: {theme["lower_wash"]};
+    opacity: 0.56;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 100%);
   }}
   .depth-mote {{
     position: absolute; border-radius: 999px; background: var(--accent);
-    opacity: 0.20; z-index: 5; pointer-events: none;
+    opacity: 0.22; z-index: 6; pointer-events: none;
   }}
 
-  /* Top 5-step progress indicator Y=216..252, X=65..888 */
+  /* Top 5/6-step progress indicator Y=216..252, X=65..888 */
   .top-arc-bar {{
     position: absolute; top: 218px; left: 65px; width: 823px; height: 32px;
     display: flex; align-items: center; gap: 12px; z-index: 30;
   }}
   .arc-tag {{
-    font-family: 'OswaldHF', sans-serif; font-size: 20px; font-weight: 700;
-    letter-spacing: 1.5px; color: var(--accent); width: 58px; flex-shrink: 0;
+    font-family: var(--font-mono); font-size: 19px; font-weight: 700;
+    font-variant-numeric: tabular-nums; letter-spacing: 0.6px;
+    color: var(--accent); width: 66px; flex-shrink: 0;
   }}
   .arc-segs {{ flex: 1; display: grid; grid-template-columns: repeat({total_scenes}, 1fr); gap: 8px; }}
   .p-seg {{ height: 7px; border-radius: 999px; background: var(--border); overflow: hidden; }}
@@ -742,13 +798,13 @@ def prepare_scene_composition_dir(
   .ts-left {{ display: flex; align-items: center; gap: 10px; max-width: 620px; }}
   .ts-dot {{ width: 8px; height: 8px; border-radius: 999px; background: var(--accent); flex-shrink: 0; }}
   .ts-label {{
-    font-family: 'InterHF', sans-serif; font-size: 18px; font-weight: 700;
-    letter-spacing: 1.6px; color: var(--ink-muted);
+    font-family: var(--font-mono); font-size: 16px; font-weight: 700;
+    font-variant-numeric: tabular-nums; letter-spacing: 1.1px; color: var(--ink-muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }}
   .brand-watermark {{
-    font-family: 'InterHF', sans-serif; font-size: 18px; font-weight: 700;
-    letter-spacing: 1.3px; color: var(--ink); opacity: {brand["watermark_opacity"]};
+    font-family: var(--font-mono); font-size: 16px; font-weight: 700;
+    letter-spacing: 0.9px; color: var(--ink); opacity: {brand["watermark_opacity"]};
     white-space: nowrap;
   }}
 
@@ -763,14 +819,18 @@ def prepare_scene_composition_dir(
   }}
   .k-kicker {{ font-family: 'InterHF', sans-serif; font-size: 22px; font-weight: 800; letter-spacing: 4px; color: var(--accent); text-transform: uppercase; }}
   .k-headline {{
-    font-family: 'DMSansHF', sans-serif; font-size: 78px; font-weight: 800; line-height: 1.08;
-    letter-spacing: -1.5px; color: var(--ink); max-width: 790px; text-wrap: balance;
+    font-family: var(--font-display); font-size: 76px; font-weight: 700; line-height: 1.06;
+    letter-spacing: -0.032em; color: var(--ink); max-width: 790px; text-wrap: balance;
   }}
   .k-headline .accent-word {{
-    color: var(--accent); text-decoration: underline; text-decoration-thickness: 7px;
-    text-underline-offset: 9px; text-decoration-color: var(--accent-2);
+    color: var(--accent); font-style: italic; font-weight: 700;
+    text-decoration: underline; text-decoration-thickness: 6px;
+    text-underline-offset: 8px; text-decoration-color: var(--accent-2);
   }}
-  .k-big-num {{ font-family: 'OswaldHF', sans-serif; font-size: 158px; font-weight: 700; line-height: 0.95; color: var(--accent); }}
+  .k-big-num {{
+    font-family: var(--font-display); font-size: 164px; font-weight: 800; line-height: 0.94;
+    letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--accent);
+  }}
   .metric-halo {{
     position: absolute; width: 520px; height: 320px; border-radius: 50%;
     background: radial-gradient(circle, {accent_color}30 0%, transparent 68%); z-index: -1;
@@ -800,31 +860,42 @@ def prepare_scene_composition_dir(
   .zq-stage {{ width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
   .zq-card {{
     width: 812px; background: var(--surface); border: 2px solid var(--border-strong);
-    border-radius: 20px; padding: 36px 38px 34px; box-shadow: {card_shadow}; position: relative; overflow: hidden;
+    border-radius: 18px; padding: 38px 40px 36px; box-shadow: {card_shadow}; position: relative; overflow: visible;
   }}
-  .zq-accent-bar {{ position: absolute; top: 0; left: 0; right: 0; height: 10px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }}
+  .zq-clip {{
+    position: absolute; top: -11px; left: 50%; transform: translateX(-50%) rotate(-1.2deg);
+    width: 112px; height: 22px; border-radius: 3px;
+    background: {"rgba(197,150,36,0.52)" if theme["is_light"] else "rgba(212,175,55,0.44)"};
+    border: 1px solid var(--border-strong); z-index: 6;
+  }}
+  .zq-verified-tag {{
+    display: inline-block; margin-bottom: 14px; padding: 4px 10px; border-radius: 4px;
+    border: 1.5px solid var(--accent-2); color: var(--accent-2);
+    font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 1.6px;
+  }}
+  .zq-accent-bar {{ position: absolute; top: 0; left: 0; right: 0; height: 9px; border-radius: 16px 16px 0 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }}
   .zq-masthead {{
     display: flex; align-items: center; justify-content: space-between;
-    padding-bottom: 18px; margin-bottom: 24px; border-bottom: 1.5px solid var(--border);
+    padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1.5px solid var(--border);
   }}
-  .zq-pub {{ font-family: 'InterHF', sans-serif; font-size: 20px; font-weight: 800; letter-spacing: 1.6px; color: var(--ink); display: flex; align-items: center; gap: 10px; }}
-  .zq-kind {{ padding: 4px 10px; border-radius: 5px; background: var(--accent); color: {"#FFF" if theme["is_light"] else "#0D1310"}; font-size: 15px; font-weight: 800; letter-spacing: 1.2px; }}
-  .zq-date {{ font-family: 'OswaldHF', sans-serif; font-size: 22px; font-weight: 700; color: var(--accent-2); letter-spacing: 1px; }}
+  .zq-pub {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; letter-spacing: 0.8px; color: var(--ink); display: flex; align-items: center; gap: 10px; }}
+  .zq-kind {{ padding: 4px 10px; border-radius: 5px; background: var(--accent); color: {"#FFF" if theme["is_light"] else "#0D1310"}; font-size: 14px; font-weight: 800; letter-spacing: 1.2px; }}
+  .zq-date {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent-2); letter-spacing: 0.5px; }}
   .zq-quote {{
-    font-family: 'PlayfairHF', serif; font-size: 40px; font-weight: 700; line-height: 1.32;
-    color: var(--ink); text-wrap: pretty;
+    font-family: var(--font-display); font-size: 40px; font-weight: 600; line-height: 1.30;
+    letter-spacing: -0.02em; color: var(--ink); text-wrap: pretty;
   }}
   .zq-hl {{
     background: linear-gradient(to right, var(--hl-fill), var(--hl-fill)) no-repeat left center / 0% 100%;
     color: var(--ink); padding: 2px 4px; border-bottom: 4px solid var(--hl-bar); border-radius: 4px;
   }}
   .zq-badge {{
-    margin-top: 28px; display: inline-flex; align-items: baseline; gap: 14px;
+    margin-top: 26px; display: inline-flex; align-items: baseline; gap: 14px;
     padding: 12px 22px; border-radius: 12px; background: var(--surface-glass);
     border: 2px solid var(--accent);
   }}
-  .zq-fig {{ font-family: 'OswaldHF', sans-serif; font-size: 48px; font-weight: 700; color: var(--accent); line-height: 1; }}
-  .zq-lbl {{ font-family: 'InterHF', sans-serif; font-size: 19px; font-weight: 800; letter-spacing: 1.4px; color: var(--ink-muted); text-transform: uppercase; }}
+  .zq-fig {{ font-family: var(--font-display); font-size: 48px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--accent); line-height: 1; }}
+  .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; letter-spacing: 1.2px; color: var(--ink-muted); text-transform: uppercase; }}
 
   /* Real PDF / tight cutout */
   .cutout-stage {{ position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
@@ -934,7 +1005,19 @@ def prepare_scene_composition_dir(
   .tl-badge {{ font-family: 'InterHF', sans-serif; font-size: 14px; font-weight: 800; letter-spacing: 1.4px; color: var(--ink-muted); }}
   .tl-recent .tl-badge {{ color: var(--accent); }}
   .tl-lbl {{ font-family: 'DMSansHF', sans-serif; font-size: 23px; font-weight: 700; color: var(--ink); line-height: 1.22; }}
-  .tl-src {{ margin-top: 4px; font-family: 'InterHF', sans-serif; font-size: 16px; color: var(--ink-muted); }}
+  .tl-src {{ margin-top: 4px; font-family: var(--font-mono); font-size: 15px; color: var(--ink-muted); }}
+
+  /* Tactical Teaching Law Card + 24H MOVE stamp */
+  .exp-law {{ border: 2.5px solid var(--accent); background: var(--surface); padding: 34px 36px 32px; overflow: hidden; }}
+  .law-corner-tl {{ position: absolute; top: 10px; left: 10px; width: 22px; height: 22px; border-top: 3px solid var(--accent); border-left: 3px solid var(--accent); }}
+  .law-corner-br {{ position: absolute; bottom: 10px; right: 10px; width: 22px; height: 22px; border-bottom: 3px solid var(--accent); border-right: 3px solid var(--accent); }}
+  .law-save-tag {{ font-family: var(--font-mono); font-size: 15px; font-weight: 700; letter-spacing: 1.8px; color: var(--accent-2); }}
+  .law-title {{ font-family: var(--font-display); font-size: 52px; font-weight: 800; font-style: italic; line-height: 1.08; letter-spacing: -0.028em; color: var(--ink); margin-top: 6px; text-wrap: balance; }}
+  .law-divider {{ width: 96px; height: 5px; background: var(--accent); border-radius: 3px; margin: 20px 0 22px; transform-origin: left center; }}
+  .law-rule {{ font-family: var(--font-body); font-size: 32px; font-weight: 700; line-height: 1.32; color: var(--ink); }}
+  .law-move {{ margin-top: 26px; display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-radius: 12px; background: var(--surface-glass); border: 2px solid var(--accent-2); }}
+  .law-move-stamp {{ flex-shrink: 0; padding: 6px 12px; border-radius: 6px; background: var(--accent); color: {"#FFFFFF" if theme["is_light"] else "#0D1117"}; font-family: var(--font-mono); font-size: 15px; font-weight: 800; letter-spacing: 1.2px; }}
+  .law-move-txt {{ font-family: var(--font-body); font-size: 22px; font-weight: 700; color: var(--ink); line-height: 1.24; }}
 
   /* Dynamic Roman-Hinglish Captions STRICTLY inside X=65..888, Y=1038..1242 */
   .caption-zone {{
@@ -946,8 +1029,9 @@ def prepare_scene_composition_dir(
     justify-content: center; gap: 8px 16px; text-align: center; opacity: 0;
   }}
   .cap-word {{
-    display: inline-block; font-family: 'DMSansHF', sans-serif; font-size: 50px; font-weight: 800;
-    line-height: 1.14; letter-spacing: -0.4px; color: var(--cap-ink);
+    display: inline-block; font-family: var(--font-body); font-size: 50px; font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.14; letter-spacing: -0.02em; color: var(--cap-ink);
     text-shadow: {caption_shadow}; transform-origin: center center; padding: 2px 6px; border-radius: 8px;
   }}
   .cap-word.active {{
@@ -961,6 +1045,7 @@ def prepare_scene_composition_dir(
   <div class="bg-mover" id="bg-mover">{bg_html}</div>
   <div class="bg-tint"></div>
   <div class="texture-layer" id="tex-layer"></div>
+  <div class="grain-layer" id="grain-layer"></div>
   <div class="lower-wash"></div>
   {"".join(motes_html)}
 
@@ -1021,13 +1106,19 @@ def prepare_scene_composition_dir(
 
   const tl = gsap.timeline({{ paused: true }});
 
-  // 1. Continuous full-bleed motion + depth drift (covers Y=0..1920 cleanly!)
+  // 1. Continuous 3-layer full-bleed motion + analog grain + drift (ZERO static 1.0s windows!)
   tl.fromTo('#bg-mover',
-    {{ scale: 1.03, x: SCENE_DIR * -24, y: -18 }},
-    {{ scale: 1.13, x: SCENE_DIR * 28, y: 22, duration: DUR, ease: 'none' }}, 0);
+    {{ scale: 1.04, x: SCENE_DIR * -28, y: -22 }},
+    {{ scale: 1.18, x: SCENE_DIR * 32, y: 26, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#tex-layer',
     {{ backgroundPosition: '0px 0px' }},
-    {{ backgroundPosition: (SCENE_DIR * 78) + 'px 104px', duration: DUR, ease: 'none' }}, 0);
+    {{ backgroundPosition: (SCENE_DIR * 96) + 'px 128px', duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#grain-layer',
+    {{ x: -12, y: -12 }},
+    {{ x: 18, y: 24, duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#primary-stage',
+    {{ scale: 0.992, y: 4 }},
+    {{ scale: 1.022, y: -6, duration: DUR, ease: 'none' }}, 0);
   for (let i = 0; i < 12; i++) {{
     const el = document.getElementById('mote-' + i);
     if (!el) continue;
@@ -1183,6 +1274,12 @@ def prepare_scene_composition_dir(
       document.querySelectorAll('.tl-item').forEach((item, i) => {{
         tl.fromTo(item, {{ opacity: 0, x: -18 }}, {{ opacity: 1, x: 0, duration: 0.34, ease: 'power3.out' }}, EXPLAINER_START + 0.28 + i * 0.34);
       }});
+    }} else if (EXPLAINER_TYPE === 'law_card') {{
+      tl.fromTo('#law-title', {{ opacity: 0, y: 20 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power4.out' }}, EXPLAINER_START + 0.14);
+      tl.fromTo('#law-divider', {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.36, ease: 'power3.out' }}, EXPLAINER_START + 0.36);
+      tl.fromTo('#law-rule', {{ opacity: 0, y: 14 }}, {{ opacity: 1, y: 0, duration: 0.40, ease: 'power3.out' }}, EXPLAINER_START + 0.50);
+      const lm = document.getElementById('law-move');
+      if (lm) tl.fromTo(lm, {{ opacity: 0, scale: 0.92, y: 16 }}, {{ opacity: 1, scale: 1.0, y: 0, duration: 0.42, ease: 'back.out(1.3)' }}, EXPLAINER_START + 0.85);
     }}
   }}
 
@@ -1214,7 +1311,26 @@ def prepare_scene_composition_dir(
   }});
 
   window.__timelines['{comp_id}'] = tl;
-  window.__engine1Ready = true;
+  (async () => {{
+    if (document.fonts && document.fonts.load) {{
+      try {{
+        await Promise.race([
+          Promise.all([
+            document.fonts.ready,
+            document.fonts.load('700 40px NewsreaderHF'),
+            document.fonts.load('700 40px FrauncesHF'),
+            document.fonts.load('italic 700 40px FrauncesHF'),
+            document.fonts.load('700 40px SpaceGroteskHF'),
+            document.fonts.load('700 40px SourceSerif4HF'),
+            document.fonts.load('700 24px JetBrainsMonoHF'),
+            document.fonts.load('400 32px TiroDevHF'),
+          ]),
+          new Promise((r) => setTimeout(r, 2500)),
+        ]);
+      }} catch (e) {{}}
+    }}
+    window.__engine1Ready = true;
+  }})();
 }})();
 </script>
 </body>
@@ -1446,9 +1562,12 @@ def mux_scene_audio(
 
     if voice_path and voice_path.exists():
         inputs += ["-i", str(voice_path)]
+        # Broadcast High-Energy Audio Chain: HPF 80Hz -> +2dB presence lift 3.2kHz -> light acompressor -> loudnorm I=-14 LUFS
         filters.append(
             f"[1:a]apad=pad_dur=0.65,atrim=0:{duration:.2f},"
-            f"loudnorm=I=-15:TP=-1.5:LRA=9,aresample=44100,"
+            f"highpass=f=80,equalizer=f=3200:t=q:w=1.2:g=2,"
+            f"acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=2,"
+            f"loudnorm=I=-14:TP=-1.5:LRA=7,aresample=44100,"
             f"aformat=sample_rates=44100:channel_layouts=stereo[sp]"
         )
         mix_inputs.append("[sp]")

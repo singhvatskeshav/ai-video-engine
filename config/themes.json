@@ -35,6 +35,9 @@
       "texture": "halftone_paper",
       "shadow_color": "rgba(38, 28, 16, 0.24)",
       "ambient_freq": [98.0, 146.83, 196.0],
+      "font_display": "'NewsreaderHF', 'TiroDevHF', serif",
+      "font_body": "'InterHF', 'TiroDevHF', sans-serif",
+      "font_mono": "'JetBrainsMonoHF', monospace",
       "description": "Warm archival newsprint cream, deep charcoal ink, crimson + antique gold, halftone grain and broadsheet shadows."
     },
     "infra_tech": {
@@ -65,6 +68,9 @@
       "texture": "blueprint_grid",
       "shadow_color": "rgba(4, 10, 18, 0.58)",
       "ambient_freq": [73.42, 110.0, 146.83],
+      "font_display": "'SpaceGroteskHF', 'TiroDevHF', sans-serif",
+      "font_body": "'DMSansHF', 'TiroDevHF', sans-serif",
+      "font_mono": "'JetBrainsMonoHF', monospace",
       "description": "Deep Prussian slate-navy, crisp off-white, electric amber + cyan-teal, architectural blueprint grid."
     },
     "markets_capital": {
@@ -95,6 +101,9 @@
       "texture": "capital_ledger",
       "shadow_color": "rgba(4, 14, 10, 0.58)",
       "ambient_freq": [65.41, 98.0, 130.81],
+      "font_display": "'FrauncesHF', 'TiroDevHF', serif",
+      "font_body": "'DMSansHF', 'TiroDevHF', sans-serif",
+      "font_mono": "'JetBrainsMonoHF', monospace",
       "description": "Deep forest-emerald, warm ivory, brushed brass, sage/crimson data bars and subtle ledger texture."
     },
     "policy_power": {
@@ -125,6 +134,9 @@
       "texture": "dossier_stamp",
       "shadow_color": "rgba(38, 30, 22, 0.24)",
       "ambient_freq": [82.41, 123.47, 164.81],
+      "font_display": "'SourceSerif4HF', 'TiroDevHF', serif",
+      "font_body": "'InterHF', 'TiroDevHF', sans-serif",
+      "font_mono": "'JetBrainsMonoHF', monospace",
       "description": "Warm stone parchment, ink black, vermilion + steel blue, dossier-stamp framing."
     },
     "mindset_agency": {
@@ -155,6 +167,9 @@
       "texture": "studio_grain",
       "shadow_color": "rgba(10, 7, 4, 0.60)",
       "ambient_freq": [73.42, 110.0, 164.81],
+      "font_display": "'FrauncesHF', 'TiroDevHF', serif",
+      "font_body": "'DMSansHF', 'TiroDevHF', sans-serif",
+      "font_mono": "'JetBrainsMonoHF', monospace",
       "description": "Warm smoked-espresso ochre, soft cream text, burnt terracotta + warm gold, atmospheric studio depth."
     }
   }
