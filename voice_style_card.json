@@ -1,7 +1,7 @@
 {
   "version": "1.2",
-  "owner": "Keshav Vats",
-  "handle": "@keshavvats",
+  "owner": "KESHAV",
+  "handle": "@keshavats.in",
   "how_to_customize": "Paste 3-5 short paragraphs written in your own natural voice into `few_shot_examples` below. Engine 1 loads this card right beside CREATOR_PERSONA_PROMPT on every research & audit pass. Verbatim user scripts always bypass rewriting.",
   "default_language": "hinglish",
   "target_word_count": "100-122 spoken words (42-50 seconds trimmed, natural 1.0x-1.08x pace)",

@@ -167,8 +167,8 @@ const GEMINI_FAST_CHAIN = [
 const BANNED_GEMINI_PATTERN = /^(?:gemini-1\.|gemini-2\.0|gemini-2\.5|gemini-4-argon)/i;
 const EXCLUDED_MODEL_TYPES = /(embedding|imagen|image|flash-image|pro-image|veo|tts|audio|live|robotics|computer-use|aqa|bison|gecko|learnlm)/i;
 
-const BRAND_NAME = "Keshav Vats";
-const BRAND_HANDLE = "@keshavvats";
+const BRAND_NAME = "KESHAV";
+const BRAND_HANDLE = "@keshavats.in";
 const DEFAULT_LANGUAGE = "hinglish";
 const PERF_LOG_LIMIT = 100;
 
@@ -310,8 +310,8 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v5.0 — Theme-Adaptive HTML/CSS/GSAP Reels & Book Studio",
-        spec_version: "2026-12-24-engine1-v5.0",
+        engine: "Engine 1 v5.1 — Theme-Adaptive HTML/CSS/GSAP Reels & Book Studio",
+        spec_version: "2026-12-24-engine1-v5.1",
         brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
         default_language: DEFAULT_LANGUAGE,
         themes: Object.keys(VISUAL_THEMES),
@@ -1596,8 +1596,8 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       await sendTelegramPdf(
         env,
         pdf,
-        `reel_brief_${updated.news_id}_v${updated.lifecycle.version}.pdf`,
-        `Updated v${updated.lifecycle.version}: ${updated.editorial.headline}\nReply "Generate video" when ready.`,
+        buildDossierFilename(updated),
+        `Updated Dossier v${updated.lifecycle.version}: ${updated.editorial.headline}\nReply "Generate video" when ready.`,
       );
       return;
     }
@@ -2181,6 +2181,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
 
   if (payload.book_master_map && payload.book_id && env.VIDEO_DRAFTS) {
     await env.VIDEO_DRAFTS.put(`book_master_map:${payload.book_id}`, JSON.stringify(payload.book_master_map));
+    draft.book_master_map = payload.book_master_map;
   }
 
   const prevRaw = await env.VIDEO_DRAFTS.get("current_draft");
@@ -2195,8 +2196,8 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
   await sendTelegramPdf(
     env,
     pdf,
-    `reel_brief_${draft.news_id}_v1.pdf`,
-    `Full A4 Brief PDF · ${PILLARS[pillarId - 1].short_name} · ${draft.editorial.headline}\n` +
+    buildDossierFilename(draft),
+    `Research Dossier PDF · ${draft.content_kind === "book_chapter" ? "Book Studio" : PILLARS[pillarId - 1].short_name} · ${draft.editorial.headline}\n` +
     (cover ? "FLUX 9:16 cover background generated & ready.\n" : "") +
     'Reply "Generate video" only when approved.',
   );
@@ -2976,144 +2977,277 @@ async function callGeminiJson(env, prompt, options = {}) {
   return result.parsed;
 }
 
-// Styled pure-JS multi-page A4 PDF brief (595 x 842 pt)
+function slugifyFilename(text, maxLen = 40) {
+  return String(text || "dossier")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, maxLen) || "dossier";
+}
+
+function buildDossierFilename(draft) {
+  const datePart = String(draft?.metadata?.created_at || new Date().toISOString()).slice(0, 10);
+  if (draft?.content_kind === "book_chapter") {
+    const bookSlug = slugifyFilename(draft.book_id || draft.editorial?.headline || "book", 34);
+    const chNum = String(draft.chapter_number || 1).padStart(2, "0");
+    return `${datePart}_${bookSlug}_ch${chNum}_dossier.pdf`;
+  }
+  const slug = slugifyFilename(draft?.editorial?.headline || draft?.event?.title || draft?.news_id || "topic", 38);
+  return `${datePart}_${slug}_research-dossier.pdf`;
+}
+
+function authorityTierLabel(url) {
+  const host = publisherFromUrl(url).toLowerCase();
+  if (/(citigroup|citi|jpmorgan|rbi\.org\.in|sebi\.gov\.in|pib\.gov\.in|imf\.org|oecd\.org|worldbank\.org|sec\.gov|federalreserve|nber\.org|cea\.nic\.in|iea\.org|arxiv\.org|\.gov$|\.gov\.in$|\.nic\.in$|\.edu$)/i.test(host)) {
+    return "Tier 1 Primary";
+  }
+  if (/(reuters|bloomberg|ft\.com|economist|livemint|business-standard|thehindu|economictimes|cnbc|apnews|wsj|bbc|mckinsey|bcg|goldmansachs|morganstanley|\.org$)/i.test(host)) {
+    return "Tier 2 Institutional";
+  }
+  if (/(quintedge|note\.com|linkedin|medium|scribd|quora|ensureias|legacyias)/i.test(host)) {
+    return "Tier 3 Demoted";
+  }
+  return "General Web";
+}
+
+function formatIstStamp(isoStr) {
+  try {
+    const d = new Date(isoStr || Date.now());
+    const utc = d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+    const ist = new Date(d.getTime() + 330 * 60 * 1000).toISOString().slice(0, 16).replace("T", " ") + " IST";
+    return `${utc} | ${ist}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10) + " UTC";
+  }
+}
+
+// Standalone Selectable-Text A4 Research Dossier / Book Chapter PDF (ZERO video/scene clutter!)
 function buildBriefPdf(draft) {
   const PAGE_W = 595;
   const PAGE_H = 842;
   const MX = 42;
   const CW = PAGE_W - MX * 2;
-  const FOOTER_Y = 38;
+  const FOOTER_Y = 36;
+  const isBook = draft?.content_kind === "book_chapter";
   const version = draft.lifecycle?.version || 1;
   const pillar = PILLARS[(draft.pillar_id || 1) - 1] || PILLARS[0];
-  const pageStreams = [];
+  const pages = [];
   let stream = "";
-  let y = PAGE_H - 42;
+  let annots = [];
+  let y = PAGE_H - 40;
+
+  const pushPage = () => {
+    if (stream) pages.push({ stream, annots });
+    stream = "";
+    annots = [];
+  };
 
   const newPage = (first = false) => {
-    if (stream) pageStreams.push(stream);
-    stream = "";
+    pushPage();
     if (first) {
-      stream += "0.039 0.039 0.039 rg\n0 714 595 128 re f\n0.831 0.686 0.216 rg\n0 711 595 3 re f\n";
-      stream += pdfText("/F2", 8.2, MX, 804, sanitizePdfText(`ENGINE 1 · 9:16 REEL BRIEF  |  ${pillar.short_name.toUpperCase()}  |  ${pillar.slot_ist}`), [0.831, 0.686, 0.216]);
-      const hLines = wrapText(sanitizePdfText(draft.editorial?.headline || "Daily Reel Brief"), 52).slice(0, 2);
-      let hy = 776;
+      stream += "0.055 0.125 0.106 rg\n0 726 595 116 re f\n0.831 0.686 0.216 rg\n0 723 595 3 re f\n";
+      const kicker = isBook
+        ? `KNOWLEDGE DOSSIER  |  ${String(draft.domain || "BOOK STUDY").toUpperCase()}  |  CHAPTER ${draft.chapter_number || 1}`
+        : `RESEARCH DOSSIER  |  ${pillar.short_name.toUpperCase()}  |  ${BRAND_NAME} | ${BRAND_HANDLE}`;
+      stream += pdfText("/F2", 7.8, MX, 810, sanitizePdfText(kicker).slice(0, 96), [0.831, 0.686, 0.216]);
+      const hLines = wrapText(sanitizePdfText(draft.editorial?.headline || (isBook ? "Book Chapter Dossier" : "Research Dossier")), 52).slice(0, 2);
+      let hy = 782;
       for (const line of hLines) {
-        stream += pdfText("/F2", 16.5, MX, hy, line, [1, 1, 1]);
-        hy -= 21;
+        stream += pdfText("/F2", 16.0, MX, hy, line, [1, 1, 1]);
+        hy -= 20;
       }
-      stream += pdfText("/F1", 8.0, MX, 725, sanitizePdfText(`Draft v${version}  |  9:16 (1080x1920)  |  ${draft.metadata?.spoken_words || 0} words  |  Mode: ${draft.creation_mode}`), [0.84, 0.84, 0.84]);
-      y = 688;
+      const subMeta = isBook
+        ? `Doc: ${draft.news_id || "book"}  |  v${version}  |  Standalone Reference Memo (No Video Markup)`
+        : `Doc: ${draft.news_id || "dossier"}  |  v${version}  |  ${BRAND_NAME} | ${BRAND_HANDLE}  |  Universal Reference Memo`;
+      stream += pdfText("/F1", 7.6, MX, 736, sanitizePdfText(subMeta).slice(0, 100), [0.84, 0.88, 0.86]);
+      y = 702;
     } else {
-      stream += "0.039 0.039 0.039 rg\n0 812 595 30 re f\n0.831 0.686 0.216 rg\n0 810 595 2 re f\n";
-      stream += pdfText("/F2", 8.0, MX, 823, `ENGINE 1 REEL BRIEF  |  DRAFT v${version}`, [0.831, 0.686, 0.216]);
-      stream += pdfText("/F1", 7.8, 390, 823, sanitizePdfText(draft.news_id || ""), [0.82, 0.82, 0.82]);
-      y = 784;
+      stream += "0.055 0.125 0.106 rg\n0 812 595 30 re f\n0.831 0.686 0.216 rg\n0 810 595 2 re f\n";
+      const hdr = isBook
+        ? `KNOWLEDGE DOSSIER  |  CH ${draft.chapter_number || 1}  |  ${BRAND_NAME} | ${BRAND_HANDLE}`
+        : `RESEARCH DOSSIER  |  v${version}  |  ${BRAND_NAME} | ${BRAND_HANDLE}`;
+      stream += pdfText("/F2", 7.8, MX, 823, sanitizePdfText(hdr), [0.831, 0.686, 0.216]);
+      stream += pdfText("/F1", 7.4, 415, 823, sanitizePdfText(draft.news_id || "").slice(0, 28), [0.82, 0.86, 0.84]);
+      y = 786;
     }
   };
 
-  const ensureSpace = (needed) => { if (y - needed < FOOTER_Y + 22) newPage(false); };
+  const ensureSpace = (needed) => { if (y - needed < FOOTER_Y + 24) newPage(false); };
   const section = (title) => {
-    ensureSpace(52);
+    ensureSpace(46);
     y -= 6;
-    stream += `0.831 0.686 0.216 rg\n${MX} ${y - 4} 3 14 re f\n`;
-    stream += pdfText("/F2", 10.2, MX + 10, y, sanitizePdfText(title), [0.06, 0.06, 0.06]);
-    stream += `0.86 0.86 0.86 RG\n0.6 w\n${MX} ${y - 8} m ${PAGE_W - MX} ${y - 8} l S\n`;
-    y -= 22;
+    stream += `0.831 0.686 0.216 rg\n${MX} ${y - 4} 3 13 re f\n`;
+    stream += pdfText("/F2", 9.8, MX + 10, y, sanitizePdfText(title), [0.06, 0.11, 0.09]);
+    stream += `0.84 0.86 0.85 RG\n0.6 w\n${MX} ${y - 8} m ${PAGE_W - MX} ${y - 8} l S\n`;
+    y -= 20;
   };
   const para = (text, opts = {}) => {
-    const { font = "/F1", size = 8.6, leading = 12.2, maxChars = 94, color = [0.16, 0.16, 0.16], indent = 0, label = "" } = opts;
+    const { font = "/F1", size = 8.4, leading = 11.8, maxChars = 98, color = [0.15, 0.16, 0.15], indent = 0, label = "", linkUrl = "" } = opts;
     const content = sanitizePdfText(label ? `${label}: ${text}` : text);
     if (!content.trim()) return;
-    for (const line of wrapText(content, Math.max(20, maxChars - Math.floor(indent / 5)))) {
+    const lines = wrapText(content, Math.max(24, maxChars - Math.floor(indent / 4.8)));
+    for (const line of lines) {
       ensureSpace(leading + 2);
-      stream += pdfText(font, size, MX + indent, y, line, color);
+      const xPos = MX + indent;
+      stream += pdfText(font, size, xPos, y, line, color);
+      if (linkUrl && /^https?:\/\//i.test(linkUrl)) {
+        const wEst = Math.min(CW - indent, line.length * (size * 0.50));
+        annots.push({ rect: [xPos, y - 2, xPos + wEst, y + size + 1], url: linkUrl });
+      }
       y -= leading;
     }
   };
 
+  const sources = Array.isArray(draft.verification?.sources) ? draft.verification.sources : [];
   newPage(true);
 
-  stream += `0.955 0.945 0.91 rg\n${MX} ${y - 44} ${CW} 50 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 44} ${CW} 50 re S\n`;
-  stream += pdfText("/F2", 8.0, MX + 10, y - 9, sanitizePdfText(`STATUS: HUMAN REVIEW REQUIRED  |  VOICE: ${draft.video_config?.voice_id} (${draft.video_config?.voice_rate}, ${draft.video_config?.voice_pitch})`), [0.08, 0.08, 0.08]);
-  stream += pdfText("/F1", 7.8, MX + 10, y - 22, sanitizePdfText(`Cover Title: "${draft.cover_config?.title}"  |  Ambient Bed: ${draft.video_config?.ambient_audio ? "ON" : "OFF"}  |  Sources: ${(draft.verification?.sources || []).length}  |  Runner: ${draft.metadata?.runner || "worker"}`), [0.24, 0.24, 0.24]);
-  stream += pdfText("/F2", 7.6, MX + 10, y - 35, sanitizePdfText(draft.recency_label || (draft.recency_mode === "news" ? "Recency mode: News" : "Recency mode: Deep Research — foundational dates allowed")), [0.42, 0.31, 0.05]);
-  y -= 62;
+  if (isBook) {
+    // 9:00 PM Book Chapter Standalone Dossier (zero scene/video tags!)
+    const mm = draft.book_master_map || {};
+    stream += `0.955 0.949 0.922 rg\n${MX} ${y - 42} ${CW} 48 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 42} ${CW} 48 re S\n`;
+    stream += pdfText("/F2", 7.8, MX + 10, y - 9, sanitizePdfText(`BOOK: ${mm.title || draft.event?.title || draft.editorial?.headline || "Untitled"}  |  AUTHOR: ${mm.author || "Unverified"}  |  CH ${draft.chapter_number || 1}`).slice(0, 96), [0.08, 0.12, 0.10]);
+    stream += pdfText("/F1", 7.1, MX + 10, y - 22, sanitizePdfText(`Domain: ${draft.domain || "General"}  |  ${formatIstStamp(draft.metadata?.created_at)}  |  Human Review Required`).slice(0, 122), [0.24, 0.26, 0.25]);
+    stream += pdfText("/F2", 7.3, MX + 10, y - 34, sanitizePdfText(`Transformative Analysis Memo | Original commentary separated from author claims | Zero full-chapter copying`), [0.38, 0.30, 0.06]);
+    y -= 60;
 
-  section("1. CORE BRIEF & CHAIN OF CONSEQUENCE");
-  para(draft.editorial?.summary || "", { label: "Summary" });
-  para(draft.editorial?.why_it_matters || "", { label: "Why It Matters" });
-  y -= 2;
-  (draft.cross_domain_chain || []).forEach((step, idx, arr) => {
-    para(`${idx + 1}. ${step}`, { font: idx === arr.length - 1 ? "/F2" : "/F1", indent: 6 });
-  });
-  y -= 6;
+    section("1. WHOLE-BOOK THESIS CONTEXT & CONTINUITY");
+    para(mm.core_thesis || draft.editorial?.summary || "Book thesis context pending master map synthesis.", { label: "Core Thesis" });
+    para(`Previous: ${draft.chapter_number > 1 ? `Chapter ${draft.chapter_number - 1}` : "Opening chapter"} | Next: Chapter ${(draft.chapter_number || 1) + 1}`, { label: "Reading Sequence", font: "/F2", size: 8.1 });
+    if (Array.isArray(mm.core_concepts) && mm.core_concepts.length) {
+      para(mm.core_concepts.slice(0, 8).join(" | "), { label: "Core Concepts", size: 8.1 });
+    }
+    y -= 4;
 
-  section("2. 5-SCENE 9:16 SCRIPT & POSTER CUTOUTS");
-  for (const scene of draft.video_script || []) {
-    const cutout = scene.article_cutout;
-    ensureSpace(cutout?.show ? 132 : 70);
-    stream += `0.075 0.075 0.085 rg\n${MX} ${y - 13} ${CW} 17 re f\n`;
-    stream += pdfText("/F2", 8.3, MX + 8, y - 8, sanitizePdfText(`SCENE ${scene.scene}  |  ${scene.time_range}  |  GOLD: ${scene.accent_word || "-"}  |  TONE: ${scene.tone_accent || "gold"}`), [0.831, 0.686, 0.216]);
-    y -= 24;
-    para(scene.on_screen_text || "", { label: "ON-SCREEN", font: "/F2", size: 8.5, indent: 4 });
-    para(scene.spoken_text || "", { label: "SPOKEN", size: 8.5, indent: 4 });
-    para(scene.visual_query || "", { label: "B-ROLL", size: 7.9, color: [0.34, 0.34, 0.34], indent: 4 });
-    if (cutout?.show) {
-      const hLines = wrapText(sanitizePdfText(cutout.headline || ""), 82).slice(0, 2);
-      const qLines = wrapText(sanitizePdfText(`"${cutout.highlight_quote || ""}"`), 84).slice(0, 2);
-      const boxH = 24 + hLines.length * 10.5 + qLines.length * 10.5 + 12;
-      ensureSpace(boxH + 6);
-      const barRgb = scene.tone_accent === "crimson" ? "0.698 0.227 0.227" : "0.831 0.686 0.216";
-      stream += `0.055 0.06 0.07 rg\n${MX + 8} ${y - boxH + 6} ${CW - 16} ${boxH} re f\n${barRgb} rg\n${MX + 8} ${y - boxH + 6} 3.5 ${boxH} re f\n`;
-      let cy = y - 6;
-      const badge = cutout.source_kind ? `${cutout.source_kind} CUTOUT` : (cutout.source_type === "video" ? "VIDEO CUTOUT" : "POSTER CUTOUT");
-      const pubLineDate = cutout.date_updated ? `Published ${cutout.published_date || cutout.date} | Updated ${cutout.date_updated}` : `${cutout.published_date || cutout.date || "Date unverified"}`;
-      stream += pdfText("/F2", 7.1, MX + 18, cy, sanitizePdfText(`${badge}  |  ${cutout.publisher}  |  ${pubLineDate}`).slice(0, 96), [0.831, 0.686, 0.216]);
-      cy -= 11;
-      for (const hl of hLines) { stream += pdfText("/F2", 7.8, MX + 18, cy, hl, [1, 1, 1]); cy -= 10.5; }
-      for (const ql of qLines) { stream += pdfText("/F1", 7.5, MX + 18, cy, ql, [0.92, 0.85, 0.60]); cy -= 10.5; }
-      stream += pdfText("/F1", 6.8, MX + 18, cy, sanitizePdfText(cutout.url || "").slice(0, 98), [0.68, 0.68, 0.68]);
-      y -= boxH + 8;
+    section("2. AUTHOR'S CORE ARGUMENTS (DISTILLED, NON-VERBATIM)");
+    para(draft.signal || draft.editorial?.summary || "Core chapter thesis summarized strictly from verified overview sources.", { label: "Author's Argument" });
+    for (const claim of draft.verification?.verified_claims || []) {
+      para(`* ${claim}`, { indent: 6, size: 8.2 });
+    }
+    y -= 4;
+
+    section("3. EDITORIAL COMMENTARY & CRITICAL LENS");
+    para(draft.untangled_reality || draft.editorial?.why_it_matters || "Separate author thesis from real-world constraints, incentives, and empirical limits.", { label: "Editorial Analysis" });
+    para(draft.narrative_trap || "Common misreading to avoid when applying this chapter.", { label: "Common Misreading", indent: 4, size: 8.1 });
+    y -= 4;
+
+    section("4. PRACTICAL APPLICATIONS & 24-HOUR EXECUTION");
+    if (draft.tactical_teaching?.name || draft.tactical_teaching?.rule) {
+      para(`${draft.tactical_teaching.name || "Operating Principle"} — ${draft.tactical_teaching.rule || ""}`, { label: "Named Principle", font: "/F2", size: 8.3 });
+    }
+    para(draft.execution_move_24h || "Apply one testable observation from this chapter within 24 hours.", { label: "24-Hour Move" });
+    y -= 4;
+
+    section("5. DISPUTED CLAIMS, UNCERTAINTY & REFERENCE URLS");
+    if (mm.uncertainty_note) para(mm.uncertainty_note, { label: "Structure Caveat", color: [0.46, 0.24, 0.05] });
+    for (const lim of draft.verification?.limitations_and_uncertainty || draft.editorial?.limitations || []) {
+      para(`- ${lim}`, { indent: 6, size: 8.0, color: [0.42, 0.24, 0.08] });
+    }
+    for (const s of sources) {
+      para(`[${s.source_id}] ${s.publisher || "Source"} (${s.published_date || s.date || "Date unverified"}) - ${s.title || ""}`, { font: "/F2", size: 7.7, leading: 10.6 });
+      if (s.url) para(s.url, { size: 7.2, leading: 9.8, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
+    }
+  } else {
+    // Pillar / On-Demand Standalone Research Dossier (ZERO Scene/Storyboard/Video fields!)
+    stream += `0.955 0.949 0.922 rg\n${MX} ${y - 52} ${CW} 58 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 52} ${CW} 58 re S\n`;
+    stream += pdfText("/F2", 7.8, MX + 10, y - 9, sanitizePdfText(`STATUS: HUMAN REVIEW REQUIRED  |  PILLAR: ${pillar.short_name}  |  MODE: ${draft.creation_mode || "topic"}`).slice(0, 96), [0.08, 0.12, 0.10]);
+    stream += pdfText("/F1", 7.1, MX + 10, y - 21, sanitizePdfText(`Timestamp: ${formatIstStamp(draft.metadata?.created_at)}  |  Sources: ${sources.length}  |  Scope: ${draft.event?.geographic_scope || "global"}`).slice(0, 122), [0.24, 0.26, 0.25]);
+    stream += pdfText("/F1", 7.4, MX + 10, y - 33, sanitizePdfText(`Recency: ${draft.recency_label || draft.recency_mode || "Deep Research"}`).slice(0, 102), [0.24, 0.26, 0.25]);
+    stream += pdfText("/F2", 7.4, MX + 10, y - 45, sanitizePdfText(`Confidence: ${draft.verification?.confidence || "Medium - pending human review"}`).slice(0, 102), [0.38, 0.30, 0.06]);
+    y -= 68;
+
+    section("1. EXECUTIVE BRIEF & CORE THESIS");
+    para(draft.editorial?.summary || "", { label: "Executive Summary" });
+    para(draft.editorial?.why_it_matters || "", { label: "Why It Matters" });
+    if (Array.isArray(draft.event?.entities) && draft.event.entities.length) {
+      para(draft.event.entities.join(", "), { label: "Key Entities", size: 8.0, color: [0.28, 0.30, 0.29] });
+    }
+    y -= 4;
+
+    section("2. SOVEREIGN INTELLIGENCE MATRIX");
+    para(draft.narrative_trap || "Surface consensus claim questioned against primary evidence.", { label: "Narrative Trap to Ignore" });
+    para(draft.signal || `${draft.event?.description || draft.editorial?.summary || ""} [${draft.event?.event_date || "Date unverified"}]`, { label: "The Signal" });
+    para(draft.untangled_reality || draft.editorial?.why_it_matters || "", { label: "Untangled Reality" });
+    if (Array.isArray(draft.cross_domain_chain) && draft.cross_domain_chain.length) {
+      para(draft.cross_domain_chain.join(" -> "), { label: "Chain of Consequence", font: "/F2", size: 8.1 });
+    }
+    y -= 4;
+
+    section("3. VERIFIED FACTS, DATA & VERBATIM EXCERPTS");
+    const vClaims = draft.verification?.verified_claims || [];
+    if (vClaims.length) {
+      vClaims.forEach((c, i) => {
+        const cite = sources[Math.min(i, Math.max(0, sources.length - 1))]?.source_id || String(i + 1);
+        para(`[${cite}] ${c}`, { indent: 4, size: 8.1 });
+      });
     } else {
-      y -= 6;
+      para("No isolated claim list supplied — review full Source Registry below.", { size: 8.0, color: [0.36, 0.36, 0.36] });
+    }
+    // Extract ONLY authentic verbatim evidence excerpts (NO video metadata / NO scene labels!)
+    const excerptSeen = new Set();
+    for (const sc of draft.video_script || []) {
+      const cut = sc?.article_cutout;
+      if (!cut?.show || !cut.highlight_quote) continue;
+      const key = `${cut.publisher}|${String(cut.highlight_quote).slice(0, 60)}`;
+      if (excerptSeen.has(key)) continue;
+      excerptSeen.add(key);
+      const citeId = cut.source_id || "1";
+      const dLabel = cut.published_date || cut.date || "Date unverified";
+      para(`"${cut.highlight_quote}" — ${cut.publisher || "Source"} (${dLabel}) [${citeId}]`, {
+        indent: 8, size: 7.9, leading: 11.2, color: [0.16, 0.22, 0.19], label: "Verbatim Excerpt",
+      });
+    }
+    y -= 4;
+
+    section("4. COUNTER-EVIDENCE, CONTRADICTIONS & LIMITATIONS");
+    const contras = draft.verification?.contradictions || [];
+    const lims = [...(draft.verification?.limitations_and_uncertainty || []), ...(draft.editorial?.limitations || [])];
+    if (contras.length) {
+      contras.forEach((c) => para(`Contradiction: ${c}`, { indent: 4, size: 8.0, color: [0.50, 0.18, 0.14] }));
+    }
+    if (lims.length) {
+      lims.slice(0, 10).forEach((l) => para(`Limitation / Caveat: ${l}`, { indent: 4, size: 8.0, color: [0.46, 0.26, 0.06] }));
+    }
+    if (!contras.length && !lims.length) {
+      para("No major contradictions recorded; verify denominators, base rates, and update timestamps before citing.", { size: 8.0 });
+    }
+    y -= 4;
+
+    section("5. TACTICAL TEACHING, 24H MOVE & OUTLOOK");
+    if (draft.tactical_teaching?.name || draft.tactical_teaching?.rule) {
+      para(`${draft.tactical_teaching.name || "Operating Law"} — ${draft.tactical_teaching.rule || ""}`, { label: "Tactical Teaching", font: "/F2", size: 8.3 });
+    }
+    if (draft.execution_move_24h) {
+      para(draft.execution_move_24h, { label: "24-Hour Execution Move" });
+    }
+    if (draft.editorial?.future_outlook) {
+      para(draft.editorial.future_outlook, { label: "Outlook / Falsification Signals" });
+    }
+    y -= 4;
+
+    section("6. COMPLETE NUMBERED SOURCE REGISTRY");
+    for (const s of sources) {
+      const kind = s.source_kind || (s.source_type === "video" ? "VIDEO" : "WEB");
+      const pubDate = s.published_date || s.date || "Date unverified";
+      const tier = authorityTierLabel(s.url || "");
+      const dateInfo = s.date_updated ? `Pub: ${pubDate} | Upd: ${s.date_updated}` : `Pub: ${pubDate}`;
+      const layer = s.date_layer ? ` | Layer: ${s.date_layer}` : "";
+      para(`[${s.source_id}] [${kind}] ${s.publisher || "Source"} — ${s.title || ""}`, { font: "/F2", size: 7.8, leading: 10.6 });
+      para(`${tier} | ${dateInfo}${layer} | Status: ${pubDate === "Date unverified" ? "Date Unverified" : "Verified"}`, { size: 7.1, leading: 9.6, color: [0.34, 0.36, 0.35], indent: 10 });
+      if (s.url) para(s.url, { size: 7.1, leading: 9.6, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
+      y -= 2;
     }
   }
 
-  section("3. MINIMALIST FLUX 9:16 COVER BRIEF");
-  para(draft.cover_config?.title || "", { label: "Cover Title (2-4 words)", font: "/F2" });
-  para(draft.cover_config?.accent_word || "", { label: "Gold Accent Word" });
-  para(draft.cover_config?.flux_prompt || "", { label: "FLUX Prompt", size: 7.9, color: [0.3, 0.3, 0.3] });
-  y -= 6;
-
-  section("4. VERIFICATION & SOURCES");
-  para(draft.recency_label || (draft.recency_mode === "news" ? "Recency mode: News" : "Recency mode: Deep Research — foundational dates allowed"), { label: "Date Policy", font: "/F2", size: 8.1, color: [0.35, 0.26, 0.05] });
-  para(draft.verification?.confidence || "", { label: "Confidence", font: "/F2", size: 8.3 });
-  for (const c of draft.verification?.limitations_and_uncertainty || []) {
-    para(`Caution: ${c}`, { size: 7.9, color: [0.46, 0.24, 0.05], indent: 6, leading: 11.2 });
-  }
-  for (const s of draft.verification?.sources || []) {
-    const kind = s.source_kind || (s.source_type === "video" ? "VIDEO" : "WEB");
-    const pubDate = s.published_date || s.date || "Date unverified";
-    const dateTag = s.date_updated ? `Published: ${pubDate} | Updated: ${s.date_updated}` : `Published: ${pubDate}`;
-    para(`[${s.source_id}] [${kind}] ${s.publisher} (${dateTag}) - ${s.title}`, { font: "/F2", size: 7.8, leading: 10.8 });
-    para(s.url || "", { size: 7.2, leading: 9.8, color: [0.25, 0.35, 0.55], indent: 10 });
-  }
-  y -= 6;
-
-  section("5. COPY-READY PUBLISHING PACK");
-  para(draft.social_metadata?.youtube_title || "", { label: "Shorts Title", font: "/F2" });
-  para(draft.social_metadata?.caption || "", { label: "Reels Caption" });
-  para(draft.social_metadata?.pinned_comment || "", { label: "Pinned Comment" });
-  para((draft.social_metadata?.tags || []).map((t) => `#${String(t).replace(/^#/, "")}`).join(" "), { label: "Hashtags", size: 8.0 });
-
-  if (stream) pageStreams.push(stream);
-  const total = pageStreams.length;
-  const finalPages = pageStreams.map((content, idx) => (
-    content +
-    `0.82 0.82 0.82 RG\n0.5 w\n${MX} ${FOOTER_Y + 12} m ${PAGE_W - MX} ${FOOTER_Y + 12} l S\n` +
-    pdfText("/F1", 7.3, MX, FOOTER_Y, "Engine 1 · Strictly text-first. Reply 'Generate video' in Telegram only when approved.", [0.38, 0.38, 0.38]) +
-    pdfText("/F2", 7.5, PAGE_W - MX - 56, FOOTER_Y, `Page ${idx + 1} of ${total}`, [0.25, 0.25, 0.25])
-  ));
+  pushPage();
+  const total = pages.length;
+  const finalPages = pages.map((pg, idx) => ({
+    annots: pg.annots,
+    stream:
+      pg.stream +
+      `0.82 0.84 0.83 RG\n0.5 w\n${MX} ${FOOTER_Y + 12} m ${PAGE_W - MX} ${FOOTER_Y + 12} l S\n` +
+      pdfText("/F1", 7.2, MX, FOOTER_Y, sanitizePdfText(`${BRAND_NAME} | ${BRAND_HANDLE} — Standalone Research Dossier (Notion / Drive / NotebookLM ready)`), [0.34, 0.36, 0.35]) +
+      pdfText("/F2", 7.4, PAGE_W - MX - 54, FOOTER_Y, `Page ${idx + 1} of ${total}`, [0.22, 0.24, 0.23]),
+  }));
   return encodePdf(finalPages, PAGE_W, PAGE_H);
 }
 
@@ -3158,7 +3292,7 @@ function escapePdf(value) {
   return String(value || "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 }
 
-function encodePdf(streams, pageW = 595, pageH = 842) {
+function encodePdf(pages, pageW = 595, pageH = 842) {
   const enc = new TextEncoder();
   const objects = [];
   const addObj = (v) => { objects.push(v); return objects.length; };
@@ -3166,9 +3300,16 @@ function encodePdf(streams, pageW = 595, pageH = 842) {
   const pagesId = addObj("");
   const fontId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
   const boldId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
-  const pageIds = streams.map((content) => {
+  const pageIds = pages.map((pg) => {
+    const content = typeof pg === "string" ? pg : pg.stream;
+    const annotIds = (typeof pg === "object" && Array.isArray(pg.annots) ? pg.annots : []).map((a) => {
+      const [x1, y1, x2, y2] = a.rect;
+      const safeUrl = escapePdf(String(a.url || "").slice(0, 400));
+      return addObj(`<< /Type /Annot /Subtype /Link /Rect [${x1.toFixed(1)} ${y1.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}] /Border [0 0 0] /A << /S /URI /URI (${safeUrl}) >> >>`);
+    });
     const contentId = addObj(`<< /Length ${enc.encode(content).length} >>\nstream\n${content}endstream`);
-    return addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    const annotsEntry = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(" ")}]` : "";
+    return addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >>${annotsEntry} /Contents ${contentId} 0 R >>`);
   });
   objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
   objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;

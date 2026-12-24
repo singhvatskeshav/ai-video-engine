@@ -27,10 +27,10 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageStat
 
-LOWER_DECK_Y0 = 1248
+LOWER_DECK_Y0 = 1320
 STAGE_Y0 = 260
-STAGE_Y1 = 1120
-CAPTION_SAFE_BOUNDS = {"x0": 65, "x1": 888, "y0": 1038, "y1": 1242}
+STAGE_Y1 = 1140
+CAPTION_SAFE_BOUNDS = {"x0": 65, "x1": 888, "y0": 1140, "y1": 1320}
 MAX_CAPTION_CHUNK_SEC = 3.0
 MIN_CAPTION_COVERAGE = 0.85
 MIN_REEL_DURATION = 30.0
@@ -251,7 +251,7 @@ def evaluate_video_qa(
         cb.get("x0", 0) >= 65
         and cb.get("x1", 1080) <= 888
         and cb.get("y0", 0) >= 260
-        and cb.get("y1", 1920) <= 1248
+        and cb.get("y1", 1920) <= 1328
     )
     if not caption_safe_ok:
         issues.append(f"caption_outside_safe_zone ({cb})")

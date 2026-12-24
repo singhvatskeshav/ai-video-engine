@@ -352,23 +352,22 @@ def save_research_dossier(
     out_path = archive_dir / f"{date_prefix}_{safe_nid}.json"
 
     cutout_quotes = []
-    explainers = []
     for s in draft.get("video_script") or []:
         cut = s.get("article_cutout") or {}
         if cut.get("show") and cut.get("highlight_quote"):
             cutout_quotes.append({
-                "scene": s.get("scene"),
                 "publisher": cut.get("publisher", ""),
                 "published_date": cut.get("published_date") or cut.get("date") or "Date unverified",
                 "url": cut.get("url", ""),
                 "highlight_quote": cut.get("highlight_quote", ""),
                 "highlight_phrase": cut.get("highlight_phrase", ""),
             })
-        if isinstance(s.get("explainer"), dict) and s["explainer"].get("type"):
-            explainers.append({"scene": s.get("scene"), **s["explainer"]})
 
+    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
     dossier = {
-        "schema": "engine1_dossier_v1",
+        "schema": "engine1_dossier_v2",
+        "content_kind": "book_chapter" if is_book else "research_dossier",
+        "brand": {"name": "KESHAV", "handle": "@keshavats.in"},
         "saved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "news_id": nid,
         "pillar_id": draft.get("pillar_id"),
@@ -379,18 +378,28 @@ def save_research_dossier(
         "recency_label": draft.get("recency_label", ""),
         "headline": (draft.get("editorial") or {}).get("headline", ""),
         "summary": (draft.get("editorial") or {}).get("summary", ""),
+        "why_it_matters": (draft.get("editorial") or {}).get("why_it_matters", ""),
+        "narrative_trap": draft.get("narrative_trap", ""),
+        "signal": draft.get("signal", ""),
+        "untangled_reality": draft.get("untangled_reality", ""),
+        "tactical_teaching": draft.get("tactical_teaching"),
+        "execution_move_24h": draft.get("execution_move_24h", ""),
         "entities": (draft.get("event") or {}).get("entities") or [],
         "cross_domain_chain": draft.get("cross_domain_chain") or [],
         "verified_claims": (draft.get("verification") or {}).get("verified_claims") or [],
+        "contradictions": (draft.get("verification") or {}).get("contradictions") or [],
         "limitations": (draft.get("verification") or {}).get("limitations_and_uncertainty") or [],
-        "cutout_quotes": cutout_quotes,
-        "explainers": explainers,
+        "confidence": (draft.get("verification") or {}).get("confidence", ""),
+        "book_id": draft.get("book_id", "") if is_book else "",
+        "chapter_number": draft.get("chapter_number") if is_book else None,
+        "verified_excerpts": cutout_quotes,
         "tags": (draft.get("social_metadata") or {}).get("tags") or [],
         "tavily_credits_est": tavily_credits_est,
         "sources": [
             {
                 "source_id": s.get("source_id", ""),
                 "source_kind": s.get("source_kind", "WEB"),
+                "authority_score": s.get("authority_score", score_domain_authority(str(s.get("url") or ""))),
                 "publisher": s.get("publisher", ""),
                 "title": s.get("title", ""),
                 "url": s.get("url", ""),
@@ -1554,7 +1563,7 @@ Return STRICT JSON only:
     "voice_rate": "+2%",
     "voice_pitch": "-2Hz",
     "ambient_audio": true,
-    "brand_handle": "@keshavvats"
+    "brand_handle": "@keshavats.in"
   }},
   "video_script": [
     {{
@@ -1615,7 +1624,7 @@ Return STRICT JSON only:
     vcfg = final_draft.setdefault("video_config", {})
     vcfg["visual_theme"] = chosen_theme
     vcfg["language"] = language
-    vcfg.setdefault("brand_handle", "@keshavvats")
+    vcfg.setdefault("brand_handle", "@keshavats.in")
     meta = final_draft.setdefault("metadata", {})
     meta["language"] = language
 
@@ -1784,7 +1793,7 @@ Return STRICT JSON only:
   "execution_move_24h": "",
   "self_assessment_cta": "",
   "cover_config": {{"title": "2-4 WORD BOLD TITLE", "accent_word": "", "tone_badge": "gold", "flux_prompt": ""}},
-  "video_config": {{"format": "reel_1080p", "language": "{language}", "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}", "voice_rate": "+10%", "voice_pitch": "+1Hz", "ambient_audio": true, "brand_handle": "@keshavvats"}},
+  "video_config": {{"format": "reel_1080p", "language": "{language}", "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}", "voice_rate": "+10%", "voice_pitch": "+1Hz", "ambient_audio": true, "brand_handle": "@keshavats.in"}},
   "video_script": [
     {{
       "scene": 1, "time_range": "0:00-0:05",

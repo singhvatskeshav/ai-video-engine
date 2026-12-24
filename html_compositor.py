@@ -4,8 +4,8 @@
 Upgrades in v4.2 (strictly preserves all 5 editorial themes & HyperFrames contract):
 - Bottom waveform visualizer REMOVED completely.
 - Sleek 5-step progress indicator (01..05) moved to top safe margin Y=214..252.
-- ALL charts, proof cards, readable captions, and @keshavvats watermark strictly inside
-  middle safe band: X=65..888, Y=260..1248.
+- ALL charts, proof cards, readable captions, and @keshavats.in watermark strictly inside
+  middle safe band: X=65..888, Y=260..1320.
 - Y=1248..1920 strictly pure continuous full-bleed moving B-roll / texture / depth wash
   (NO text, NO bars, NO waveform, NO ghost index, NO flat black slab).
 - Zoomed high-contrast Proof Quote Card (>=38px mobile-readable verbatim excerpt +
@@ -73,8 +73,8 @@ def get_brand_config() -> dict[str, Any]:
     env_handle = os.getenv("BRAND_HANDLE", "").strip()
     if env_handle:
         b["handle"] = env_handle
-    b.setdefault("name", "Keshav Vats")
-    b.setdefault("handle", "@keshavvats")
+    b.setdefault("name", "KESHAV")
+    b.setdefault("handle", "@keshavats.in")
     b.setdefault("watermark_opacity", 0.42)
     return b
 
@@ -808,9 +808,10 @@ def prepare_scene_composition_dir(
     white-space: nowrap;
   }}
 
-  /* Primary Visual Stage Y=312..1028, X=65..888 */
-  .stage {{ position: absolute; top: 312px; left: 65px; width: 823px; height: 716px; z-index: 20; }}
+  /* Primary Visual Stage ~Y=318..1080, X=65..888 (taller hero presence!) */
+  .stage {{ position: absolute; top: 318px; left: 65px; width: 823px; height: 762px; z-index: 20; }}
   .stage-layer {{ position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }}
+  .closing-wrap {{ padding-top: 230px; }}
 
   /* Kinetic beats */
   .kinetic-wrap {{
@@ -853,8 +854,8 @@ def prepare_scene_composition_dir(
   .k-sub-cta {{ font-family: 'InterHF', sans-serif; font-size: 21px; font-weight: 700; color: var(--accent-2); letter-spacing: 2px; text-transform: uppercase; }}
   .end-stamp {{ margin-top: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; }}
   .es-line {{ width: 64px; height: 2px; background: var(--accent); }}
-  .es-name {{ font-family: 'InterHF', sans-serif; font-size: 20px; font-weight: 800; letter-spacing: 2.6px; text-transform: uppercase; color: var(--ink); }}
-  .es-handle {{ color: var(--accent); }}
+  .es-name {{ font-family: var(--font-mono); font-size: 20px; font-weight: 700; letter-spacing: 1.8px; color: var(--ink); }}
+  .es-handle {{ color: var(--accent); text-transform: none; letter-spacing: 0.4px; }}
 
   /* Zoomed Mobile-Readable Proof Quote Card (>=38px text!) */
   .zq-stage {{ width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
@@ -887,7 +888,9 @@ def prepare_scene_composition_dir(
   }}
   .zq-hl {{
     background: linear-gradient(to right, var(--hl-fill), var(--hl-fill)) no-repeat left center / 0% 100%;
-    color: var(--ink); padding: 2px 4px; border-bottom: 4px solid var(--hl-bar); border-radius: 4px;
+    color: var(--ink); padding: 3px 8px; margin: 0 -2px;
+    border-bottom: 4px solid var(--hl-bar); border-radius: 5px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }}
   .zq-badge {{
     margin-top: 26px; display: inline-flex; align-items: baseline; gap: 14px;
@@ -907,7 +910,7 @@ def prepare_scene_composition_dir(
   .cutout-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }}
   .cutout-dim {{ position: absolute; inset: 0; background: {"rgba(20,14,10,0.06)" if theme["is_light"] else "rgba(6,9,15,0.30)"}; opacity: 0; z-index: 2; }}
   .hl-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; }}
-  .hl-sweep {{ position: absolute; background: var(--hl-fill); border-radius: 4px; transform-origin: left center; }}
+  .hl-sweep {{ position: absolute; background: var(--hl-fill); border-radius: 6px; padding: 0 6px; margin-left: -6px; box-sizing: content-box; transform-origin: left center; }}
   .hl-underline {{ position: absolute; left: 0; right: 0; bottom: -2px; height: 4px; background: var(--hl-bar); }}
   .ring-svg {{ position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }}
   .cutout-stamp {{
@@ -1019,9 +1022,9 @@ def prepare_scene_composition_dir(
   .law-move-stamp {{ flex-shrink: 0; padding: 6px 12px; border-radius: 6px; background: var(--accent); color: {"#FFFFFF" if theme["is_light"] else "#0D1117"}; font-family: var(--font-mono); font-size: 15px; font-weight: 800; letter-spacing: 1.2px; }}
   .law-move-txt {{ font-family: var(--font-body); font-size: 22px; font-weight: 700; color: var(--ink); line-height: 1.24; }}
 
-  /* Dynamic Roman-Hinglish Captions STRICTLY inside X=65..888, Y=1038..1242 */
+  /* Dynamic Roman-Hinglish Captions ~Y=1140..1320 (31% bottom clearance, reduces lower void!) */
   .caption-zone {{
-    position: absolute; top: 1038px; left: 65px; width: 823px; height: 204px;
+    position: absolute; top: 1140px; left: 65px; width: 823px; height: 180px;
     z-index: 32; display: flex; align-items: center; justify-content: center; pointer-events: none;
   }}
   .cap-chunk {{
@@ -1055,7 +1058,7 @@ def prepare_scene_composition_dir(
     <div class="arc-segs">{"".join(segs_html)}</div>
   </div>
 
-  <!-- Safe-band source strip + @keshavvats watermark Y=260..302 -->
+  <!-- Safe-band source strip + @keshavats.in watermark Y=260..302 -->
   <div class="top-strip" id="top-strip">
     <div class="ts-left"><span class="ts-dot"></span><span class="ts-label">{eyebrow_left}</span></div>
     <div class="brand-watermark">{_esc(brand["handle"])}</div>

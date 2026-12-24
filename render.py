@@ -23,7 +23,7 @@ Upgrades in v4:
 - Runtime auto-QA gate (qa_gate.py) on every render
 - Partial re-render --patch mode with full single-scene TTS + word_timings splice
 - Optional env-gated secondary B-roll (Pexels / Pixabay) + Wikimedia fallback
-- Tasteful branding constants (Keshav Vats / @keshavvats)
+- Tasteful branding constants (KESHAV / @keshavats.in)
 """
 
 from __future__ import annotations
@@ -68,8 +68,8 @@ SAFE_RIGHT = 960
 SAFE_TOP = 190
 SAFE_BOT = 1310
 
-BRAND_NAME = "Keshav Vats"
-BRAND_HANDLE = "@keshavvats"
+BRAND_NAME = "KESHAV"
+BRAND_HANDLE = "@keshavats.in"
 
 MATTE_BLACK = (10, 10, 10)
 WHITE = (255, 255, 255, 255)
@@ -640,7 +640,9 @@ def wikimedia_archival_image(query: str, destination: Path) -> bool:
 
 
 def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_offset: int) -> Path:
-    """Rich multi-layer editorial collage backdrop (NEVER flat black!) used if all stock APIs fail."""
+    """Smooth atmospheric blurred gradient + soft bokeh + subtle paper/film grain (ZERO blocky rectangles!)."""
+    from PIL import ImageFilter
+
     def _hex_rgb(hx: str) -> tuple[int, int, int]:
         s = hx.lstrip("#")
         return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
@@ -649,11 +651,11 @@ def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_of
     c1 = _hex_rgb(theme["bg_end"])
     ca = _hex_rgb(theme["accent"])
     ca2 = _hex_rgb(theme["accent_secondary"])
+    is_light = bool(theme.get("is_light"))
 
+    # 1. Smooth full-frame base gradient
     img = Image.new("RGBA", (WIDTH, HEIGHT), (*c0, 255))
     draw = ImageDraw.Draw(img, "RGBA")
-
-    # Smooth vertical/diagonal gradient
     for y in range(0, HEIGHT, 4):
         u = y / float(HEIGHT)
         col = (
@@ -664,38 +666,43 @@ def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_of
         )
         draw.rectangle((0, y, WIDTH, y + 4), fill=col)
 
-    rng = random.Random(404 + seed_offset * 97)
-    is_light = bool(theme.get("is_light"))
-    ink_rgb = (28, 24, 20) if is_light else (235, 240, 248)
+    # 2. Smooth blurred volumetric light orbs & soft bokeh depth (quarter-res blur -> silky upscale, 0 blocky edges!)
+    rng = random.Random(510 + seed_offset * 113)
+    sw, sh = WIDTH // 4, HEIGHT // 4
+    glow_s = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(glow_s, "RGBA")
+    orbs = [
+        (int(sw * (0.18 + 0.55 * rng.random())), int(sh * 0.22), rng.randrange(70, 110), ca, 42 if not is_light else 26),
+        (int(sw * (0.25 + 0.60 * rng.random())), int(sh * 0.56), rng.randrange(80, 125), ca2, 50 if not is_light else 30),
+        (int(sw * (0.15 + 0.65 * rng.random())), int(sh * 0.84), rng.randrange(75, 120), ca, 38 if not is_light else 24),
+        (int(sw * rng.random()), int(sh * (0.35 + 0.45 * rng.random())), rng.randrange(45, 70), ca2, 34 if not is_light else 20),
+    ]
+    for cx, cy, rad, rgb, alpha in orbs:
+        gdraw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(*rgb, alpha))
+    glow = glow_s.filter(ImageFilter.GaussianBlur(radius=30)).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+    img = Image.alpha_composite(img, glow)
 
-    # Refined editorial broadsheet/architectural panel hairlines & subtle tonal blocks (no heavy loud blobs!)
-    for _ in range(8):
-        rx0 = rng.randrange(-60, WIDTH - 140)
-        ry0 = rng.randrange(-60, HEIGHT - 140)
-        rw = rng.randrange(260, 620)
-        rh = rng.randrange(200, 540)
-        tint = ca2 if rng.random() > 0.35 else ink_rgb
-        fill_a = 5 if is_light else 7
-        line_a = 18 if is_light else 24
-        draw.rounded_rectangle((rx0, ry0, rx0 + rw, ry0 + rh), radius=8, outline=(*tint, line_a), fill=(*tint, fill_a), width=2)
-
-    # Fine diagonal architectural drafting lines (editorial depth without clutter)
+    # 3. Delicate out-of-focus bokeh circles
+    bokeh_s = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    bdraw = ImageDraw.Draw(bokeh_s, "RGBA")
     for _ in range(14):
-        ox = rng.randrange(-180, WIDTH + 220)
-        draw.line([(ox, 0), (ox - 380, HEIGHT)], fill=(*ink_rgb, 18), width=1)
+        bx = rng.randrange(10, sw - 10)
+        by = rng.randrange(20, sh - 20)
+        br = rng.randrange(6, 23)
+        tint = ca if rng.random() > 0.45 else ca2
+        bdraw.ellipse((bx - br, by - br, bx + br, by + br), fill=(*tint, rng.randrange(14, 28)))
+    bokeh = bokeh_s.filter(ImageFilter.GaussianBlur(radius=7)).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+    img = Image.alpha_composite(img, bokeh)
 
-    # Subtle registration crosshairs / dot accents
-    for gy in range(160, HEIGHT, 320):
-        for gx in range(120, WIDTH, 280):
-            draw.line([(gx - 10, gy), (gx + 10, gy)], fill=(*ca, 44), width=2)
-            draw.line([(gx, gy - 10), (gx, gy + 10)], fill=(*ca, 44), width=2)
-
-    # Tactile paper/film micro-grain dots
-    for _ in range(9500):
+    # 4. Ultra-subtle tactile paper/film micro-grain
+    grain = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    grdraw = ImageDraw.Draw(grain, "RGBA")
+    for _ in range(8500):
         px = rng.randrange(0, WIDTH)
         py = rng.randrange(0, HEIGHT)
-        tint = (20, 18, 15, 26) if is_light else (255, 255, 255, 20)
-        draw.point((px, py), fill=tint)
+        tint = (20, 18, 15, 20) if is_light else (255, 255, 255, 16)
+        grdraw.point((px, py), fill=tint)
+    img = Image.alpha_composite(img, grain)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").save(destination, format="PNG")
