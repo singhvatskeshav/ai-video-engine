@@ -1,4 +1,4 @@
-name: Render 9:16 Reel (Engine 1)
+name: Render 9:16 Reel / Book Episode (Engine 1 v5.0)
 
 on:
   repository_dispatch:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       draft_json:
-        description: JSON for a reviewed five-scene 9:16 Reel draft
+        description: JSON for a reviewed five-scene Reel or six-scene Book Chapter draft
         required: true
         type: string
       patch_mode:
@@ -69,15 +69,19 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install FFmpeg, libatomic1, and editorial fonts
+      - name: Install FFmpeg, libatomic1, and fallback editorial fonts
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y ffmpeg libatomic1 fonts-dejavu-core fonts-liberation2 curl
           mkdir -p assets/fonts
           [ -s assets/fonts/Inter-Regular.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" -o assets/fonts/Inter-Regular.ttf || true
           [ -s assets/fonts/DMSans.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf" -o assets/fonts/DMSans.ttf || true
-          [ -s assets/fonts/Oswald.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/oswald/Oswald%5Bwght%5D.ttf" -o assets/fonts/Oswald.ttf || true
-          [ -s assets/fonts/PlayfairDisplay.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf" -o assets/fonts/PlayfairDisplay.ttf || true
+          [ -s assets/fonts/Newsreader.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf" -o assets/fonts/Newsreader.ttf || true
+          [ -s assets/fonts/JetBrainsMono.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" -o assets/fonts/JetBrainsMono.ttf || true
+          [ -s assets/fonts/SpaceGrotesk.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" -o assets/fonts/SpaceGrotesk.ttf || true
+          [ -s assets/fonts/Fraunces.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/fraunces/Fraunces%5BSOFT%2CWONK%2Copsz%2Cwght%5D.ttf" -o assets/fonts/Fraunces.ttf || true
+          [ -s assets/fonts/SourceSerif4.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/sourceserif4/SourceSerif4%5Bopsz%2Cwght%5D.ttf" -o assets/fonts/SourceSerif4.ttf || true
+          [ -s assets/fonts/TiroDevanagariHindi.ttf ] || curl -fsSL "https://github.com/google/fonts/raw/main/ofl/tirodevanagarihindi/TiroDevanagariHindi-Regular.ttf" -o assets/fonts/TiroDevanagariHindi.ttf || true
 
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
@@ -161,12 +165,16 @@ jobs:
             echo "::warning::Artifact storage is ${TOTAL_MB} MB (>=350 MB). Consider waiting for 3-day expiry or clearing old artifacts."
           fi
 
-      - name: Render 1080x1920 Reel (v4 Theme-Adaptive HTML/CSS/GSAP + Auto-QA)
+      - name: Render 1080x1920 Video (v5.0 Typography + High-Energy Audio + Auto-QA)
         env:
           COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          SARVAM_SPEAKER: ${{ vars.SARVAM_SPEAKER || secrets.SARVAM_SPEAKER }}
+          SARVAM_PACE: ${{ vars.SARVAM_PACE || '' }}
+          SARVAM_DICT_ID: ${{ secrets.SARVAM_DICT_ID || vars.SARVAM_DICT_ID }}
+          ENGINE_INTERNAL_SECRET: ${{ secrets.ENGINE_INTERNAL_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           BRAND_HANDLE: ${{ vars.BRAND_HANDLE }}
