@@ -2938,8 +2938,8 @@ def render(
     is_book = explicit_kind == "book_chapter" or bool(draft.get("book_id") or draft.get("book_title"))
     content_kind = "book_chapter" if is_book else "reel"
     n_scenes = len(script)
-    if is_book and n_scenes != 6:
-        raise ValueError(f"Engine 1 v6.0 Book Chapter drafts must contain exactly 6 scenes, got {n_scenes}.")
+    if is_book and not (5 <= n_scenes <= 12):
+        raise ValueError(f"Engine 1 v6.0 Book Chapter drafts must contain 8-12 scenes (or 5-6 legacy), got {n_scenes}.")
     if not is_book and not (5 <= n_scenes <= 12):
         raise ValueError(f"Engine 1 v6.0 Reel drafts must contain 6-12 scenes (or 5 legacy), got {n_scenes}.")
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
@@ -3276,7 +3276,7 @@ def render(
             # Auto-attach Tactical Teaching Law Card in Beat 5 (Book Studio 16:9) or penultimate Reel scene (9:16)
             format_archetype = str(draft.get("format_archetype") or "").strip().lower()
             scene_for_comp = {**scene, "pillar_id": pillar_id, "niche": niche_id, "format_archetype": format_archetype}
-            law_attach_idx = 5 if is_book else max(4, n_scenes - 1)
+            law_attach_idx = (n_scenes - 1 if n_scenes >= 6 else n_scenes) if is_book else max(4, n_scenes - 1)
             if idx == law_attach_idx and not scene_for_comp.get("explainer") and isinstance(draft.get("tactical_teaching"), dict):
                 tt = draft["tactical_teaching"]
                 scene_for_comp["explainer"] = {
@@ -3320,7 +3320,7 @@ def render(
                         snap_map = {min(dur * 0.50, 3.2): export_qa / "qa_book_02_setup.png"}
                     elif idx == 3:
                         snap_map = {min(dur * 0.52, 5.2): export_qa / "qa_book_03_concept_diagram.png"}
-                    elif idx == 5:
+                    elif idx == law_attach_idx:
                         snap_map = {min(dur * 0.62, 5.8): export_qa / "qa_book_05_law_24h.png"}
                     elif idx == n_scenes:
                         snap_map = {max(0.8, dur - 0.45): export_qa / "qa_book_06_next_ch_cta.png"}

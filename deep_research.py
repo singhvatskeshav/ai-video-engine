@@ -318,11 +318,12 @@ NICHES = {
         "persona_name": "The Midnight Archivist",
         "header_tag": "ARCHIVE // CHAPTER & LAW",
         "default_theme": "mindset_agency",
-        "default_voice_rate": "+4%",
+        "default_voice_rate": "+2%",
         "structure_hint": (
-            "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> "
-            "15-35s core diagram -> 35-60s archival story/source note -> 60-82s Law Card + 24H MOVE -> "
-            "82-110s mindset shift + next-chapter teaser + topic-specific 1-word comment trigger."
+            "5-Beat Masterclass (180-270s, hard cap <=285s, 420-650 Hinglish words, 8-12 scenes): "
+            "Beat 1 Chapter Title Plate (0-6s) -> Beat 2 Core Problem / Illusion -> "
+            "Beat 3 Deep Mechanism & Historical Origin -> Beat 4 Modern System Application -> "
+            "Beat 5 Chapter Lock-In Law (ZERO comment/like/share CTAs, ZERO hashtags)."
         ),
         "broll_cue": "noir ink archival engraving, moody candlelit library, chessboard shadows, vintage printing press, dark parchment",
     },
@@ -2536,6 +2537,7 @@ Return STRICT JSON only:
 
     from data_inspector import ensure_amplified_dossier_fields
     ensure_amplified_dossier_fields(final_draft, sources, audit=audit, flow=flow)
+    attach_verified_claim_sources(final_draft, sources, audit=audit)
 
     pron_notes = detect_pronunciation_notes(final_draft)
     if pron_notes:
@@ -2591,17 +2593,324 @@ BOOK_DOMAIN_DEFAULT_THEMES = {
 }
 
 
+def _canon_url_for_claim(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw.startswith("http"):
+        return ""
+    try:
+        parsed = urlparse(raw)
+        host = parsed.netloc.lower().removeprefix("www.")
+        path = parsed.path.rstrip("/")
+        return f"{host}{path}"
+    except Exception:
+        return raw.lower().rstrip("/")
+
+
+def match_claim_to_source(
+    claim_text: str,
+    sources: list[dict[str, Any]],
+    *,
+    source_id: str = "",
+    source_url: str = "",
+) -> dict[str, Any] | None:
+    """Strictly match a claim to its exact source by ID, URL, or explicit host/domain mention. Never defaults to sources[0]."""
+    srcs = [s for s in (sources or []) if isinstance(s, dict)]
+    if not srcs:
+        return None
+    req_id = str(source_id or "").strip()
+    if req_id:
+        by_id = next((s for s in srcs if str(s.get("source_id") or "").strip() == req_id), None)
+        if by_id:
+            return by_id
+    req_canon = _canon_url_for_claim(source_url)
+    if req_canon:
+        by_url = next((s for s in srcs if _canon_url_for_claim(str(s.get("url") or "")) == req_canon), None)
+        if by_url:
+            return by_url
+    low_claim = str(claim_text or "").lower()
+    if not low_claim:
+        return None
+    # Explicit URL inside claim text
+    for u_match in re.findall(r"https?://[^\s)\]>]+", low_claim):
+        c_u = _canon_url_for_claim(u_match.rstrip(".,;:"))
+        if c_u:
+            by_u = next((s for s in srcs if _canon_url_for_claim(str(s.get("url") or "")) == c_u), None)
+            if by_u:
+                return by_u
+    # Exact publisher domain match (longest domain wins; require unique match)
+    host_hits: list[tuple[int, dict[str, Any]]] = []
+    for s in srcs:
+        pub = str(s.get("publisher") or "").strip().lower().removeprefix("www.")
+        host = ""
+        try:
+            host = urlparse(str(s.get("url") or "")).netloc.lower().removeprefix("www.")
+        except Exception:
+            host = ""
+        cand_tokens = {t for t in (pub, host) if len(t) >= 4}
+        for tok in cand_tokens:
+            if tok in low_claim:
+                host_hits.append((len(tok), s))
+                break
+    if host_hits:
+        host_hits.sort(key=lambda x: x[0], reverse=True)
+        top_len = host_hits[0][0]
+        top_matches = [s for ln, s in host_hits if ln == top_len]
+        if len(top_matches) == 1:
+            return top_matches[0]
+    return None
+
+
+def attach_verified_claim_sources(
+    draft: dict[str, Any],
+    sources: list[dict[str, Any]],
+    *,
+    audit: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Build exact claim -> source mappings in verification.verified_claim_sources without defaulting to sources[0]."""
+    ver = draft.setdefault("verification", {})
+    srcs = [s for s in (sources or []) if isinstance(s, dict)]
+    audit_facts = list((audit or {}).get("verified_facts") or []) if isinstance(audit, dict) else []
+
+    mappings: list[dict[str, Any]] = []
+    seen_claims: set[str] = set()
+
+    def _add_mapping(claim_str: str, src: dict[str, Any] | None) -> None:
+        clean = re.sub(r"\s+", " ", str(claim_str or "").strip())
+        if not clean:
+            return
+        key = clean.lower()
+        if key in seen_claims:
+            return
+        seen_claims.add(key)
+        mappings.append({
+            "claim": clean[:320],
+            "source_id": str(src.get("source_id") or "") if src else "",
+            "publisher": str(src.get("publisher") or "") if src else "",
+            "url": str(src.get("url") or "") if src else "",
+            "published_date": str(src.get("published_date") or "Date unverified") if src else "",
+        })
+
+    # Prefer explicit source_id bindings from Audit Pass 1 verified_facts
+    fact_lookup: list[tuple[str, dict[str, Any] | None]] = []
+    for vf in audit_facts:
+        if not isinstance(vf, dict):
+            continue
+        f_txt = str(vf.get("fact") or "").strip()
+        if not f_txt:
+            continue
+        matched_src = match_claim_to_source(
+            f_txt,
+            srcs,
+            source_id=str(vf.get("source_id") or ""),
+            source_url=str(vf.get("url") or vf.get("source_url") or ""),
+        )
+        fact_lookup.append((f_txt, matched_src))
+
+    raw_claims = list(ver.get("verified_claims") or [])
+    normalized_claim_strings: list[str] = []
+    for rc in raw_claims:
+        if isinstance(rc, dict):
+            c_txt = str(rc.get("claim") or rc.get("fact") or rc.get("text") or "").strip()
+            if not c_txt:
+                continue
+            normalized_claim_strings.append(c_txt)
+            matched_src = match_claim_to_source(
+                c_txt,
+                srcs,
+                source_id=str(rc.get("source_id") or ""),
+                source_url=str(rc.get("url") or rc.get("source_url") or ""),
+            )
+            _add_mapping(c_txt, matched_src)
+        else:
+            c_txt = str(rc or "").strip()
+            if not c_txt:
+                continue
+            normalized_claim_strings.append(c_txt)
+            matched_src = match_claim_to_source(c_txt, srcs)
+            if not matched_src and fact_lookup:
+                c_words = {w for w in re.findall(r"[a-z0-9]{4,}", c_txt.lower())}
+                best_score = 0
+                best_src: dict[str, Any] | None = None
+                tied = False
+                for f_txt, f_src in fact_lookup:
+                    if not f_src:
+                        continue
+                    f_words = {w for w in re.findall(r"[a-z0-9]{4,}", f_txt.lower())}
+                    overlap = len(c_words & f_words)
+                    if overlap > best_score:
+                        best_score = overlap
+                        best_src = f_src
+                        tied = False
+                    elif overlap == best_score and overlap > 0 and best_src and best_src.get("url") != f_src.get("url"):
+                        tied = True
+                if best_score >= 3 and not tied:
+                    matched_src = best_src
+            _add_mapping(c_txt, matched_src)
+
+    if not normalized_claim_strings and fact_lookup:
+        for f_txt, f_src in fact_lookup[:10]:
+            normalized_claim_strings.append(f_txt)
+            _add_mapping(f_txt, f_src)
+
+    ver["verified_claims"] = normalized_claim_strings[:15]
+    ver["verified_claim_sources"] = mappings[:15]
+    return mappings
+
+
+def validate_book_chapter_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    """Validate Book Studio v6.0 3.0-4.5 min Dark Systems depth (8-12 scenes, 420-650 words, <=285s, voice_cue)."""
+    allowed_cues = ("dark_hook", "origin_reveal", "proof_cold", "leverage_punch")
+    script = list(draft.get("video_script") or [])
+    scene_count = len(script)
+    spoken_text = " ".join(
+        str(s.get("spoken_display") or s.get("spoken_text") or "")
+        for s in script
+        if isinstance(s, dict)
+    )
+    word_count = len(re.findall(r"[A-Za-z0-9\u0900-\u097F']+", spoken_text))
+    # Hinglish narration runs ~2.3-2.5 words/sec at +2% / 0.99x pace -> ~2.35 wps estimate
+    est_duration_sec = round(word_count / 2.35, 1) if word_count else 0.0
+    missing_voice_cues: list[int] = []
+    for idx, sc in enumerate(script, start=1):
+        if not isinstance(sc, dict):
+            continue
+        cue = str(sc.get("voice_cue") or "").strip().lower()
+        if cue not in allowed_cues and cue != "tension_drop":
+            missing_voice_cues.append(idx)
+    issues: list[str] = []
+    if not (8 <= scene_count <= 12):
+        issues.append(f"scene_count={scene_count} outside target 8-12")
+    if not (420 <= word_count <= 650):
+        issues.append(f"word_count={word_count} outside target 420-650")
+    if est_duration_sec > 285.0:
+        issues.append(f"est_duration_sec={est_duration_sec} exceeds hard ceiling 285s")
+    elif est_duration_sec < 180.0 and word_count > 0:
+        issues.append(f"est_duration_sec={est_duration_sec} below target 180s")
+    if missing_voice_cues:
+        issues.append(f"missing_voice_cues={missing_voice_cues}")
+    return {
+        "ok": len(issues) == 0,
+        "scene_count": scene_count,
+        "word_count": word_count,
+        "est_duration_sec": est_duration_sec,
+        "hard_cap_sec": 285.0,
+        "missing_voice_cues": missing_voice_cues,
+        "issues": issues,
+    }
+
+
+def build_book_studio_stage_c_prompt(
+    *,
+    title: str,
+    author: str,
+    book_id: str,
+    chapter_num: int,
+    resolved_ch_title: str,
+    book_domain: str,
+    resolved_theme: str,
+    visual_look_override: str,
+    special_instructions: str,
+    raw_context: str,
+    language: str,
+    loc_book_hits: list[dict[str, Any]],
+    deconstruction: dict[str, Any],
+) -> str:
+    """Build the locked v6.0 Dark-Systems 3.0-4.5 min Book Studio Stage C prompt using hidden_library persona."""
+    persona_block = format_isolated_persona_prompt("hidden_library")
+    voice_block = format_voice_card_prompt(load_voice_style_card(), language)
+    ch_suffix = f": {resolved_ch_title}" if resolved_ch_title else ""
+    return f"""{CREATOR_PERSONA_PROMPT}
+{persona_block}
+{voice_block}
+
+You are Stage C (Episode Scriptwriter & Widescreen 16:9 Archival Director) for THE HIDDEN LIBRARY (v6.0 Verified Dark Systems Masterclass).
+Embody **The Midnight Archivist**: cold, analytical, exposing hidden power laws, psychological engineering, and systemic leverage in plain everyday Hinglish — ZERO generic self-help fluff.
+Write a calm, atmospheric, story-rich Hinglish chapter breakdown for **1920x1080 (16:9 Landscape)** video.
+TARGET DURATION: **180-270 seconds (3.0-4.5 min)** — HARD CEILING: **<= 285.0s**.
+TARGET SPOKEN WORDS: **420-650 Hinglish words** across **8-12 scenes** strictly following the **5-Beat Masterclass flow**.
+STRICT CLEAN DELIVERY RULES:
+- **NO quizzes**, **NO LMS JSON bundles**, **NO social captions**, **NO hashtags**, **NO 'Neeche comment mein 1 word likho'**, **NO Follow/Like/Subscribe CTAs**, **NO PINNED COMMENT**.
+- **NEVER** request generic corporate B-roll! Assign story-driven dark archival visuals per scene directly from the narrative:
+  * Historical/real-world beats: `loc.gov` / Wikimedia archival scan (`article_cutout.mode = "archival_scan"`, `is_historical: true`).
+  * Conceptual/psychological beats: bespoke Dark Archival noir ink/charcoal illustration metaphor in `visual_query`.
+  * Framework/principle beats: `flowchart`, `svg_trend_chart`, `then_vs_now`, `myth_flip`, or stamped `law_card`.
+- Persistent frame chrome already renders Top-Left **Author Name** (`{author}`) + Top-Right **Book Title · CH. {chapter_num:02d}** (`{title} · CH. {chapter_num:02d}`).
+- Set `video_script[].voice_cue` on EVERY scene using strictly: `dark_hook` | `origin_reveal` | `proof_cold` | `leverage_punch` (for Sarvam story-adaptive prosody).
+
+BOOK: "{title}" by {author} — CHAPTER {chapter_num}{ch_suffix}
+DOMAIN: {book_domain}
+VISUAL THEME TO APPLY: {resolved_theme} (User override: {visual_look_override or "archival noir default"})
+USER SPECIAL INSTRUCTIONS (MUST OBEY): {special_instructions or "None"}
+USER RAW CONTEXT TO RESPECT: {raw_context[:1800] or "None"}
+LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari `tts_script` when hinglish; crisp natural English when english).
+ARCHIVAL SOURCES (0-credit LOC public-domain hits if found): {json.dumps(loc_book_hits, ensure_ascii=False)}
+
+STAGE B DECONSTRUCTION (keep Author Claims vs Editorial Commentary distinct):
+{json.dumps(deconstruction, ensure_ascii=False)}
+
+5-BEAT MASTERCLASS FLOW (8 to 12 scenes, 420-650 words, 180-270s total, hard cap <= 285s):
+- Beat 1 — Chapter Title Plate (0-6s, Scene 1): Atmospheric cold-open line + Author/Book/Chapter anchor (`voice_cue: "dark_hook"`).
+- Beat 2 — Core Problem / Illusion (Scenes 2-3): Why smart people fall into the psychological/systemic trap this chapter diagnoses (`voice_cue: "dark_hook"` or `"origin_reveal"`).
+- Beat 3 — Deep Mechanism & Historical Origin (Scenes 4-6): Primary archival origin, power law mechanism, mental-model diagram, or verified archival scan (`voice_cue: "origin_reveal"` or `"proof_cold"`).
+- Beat 4 — Modern System Application (Scenes 7-9): How the exact same mechanism runs inside 2026 institutions, markets, and tech platforms (`svg_trend_chart`, `then_vs_now`, or `myth_flip`; `voice_cue: "proof_cold"`).
+- Beat 5 — Chapter Lock-In Law (Final 1-2 scenes): Stamped `law_card` (`name` + `rule` + `execution_move_24h`) + quiet closing reflection leading naturally to Chapter {chapter_num + 1} (`voice_cue: "leverage_punch"`). ZERO comment/like/share CTAs.
+
+Return STRICT JSON only:
+{{
+  "content_kind": "book_chapter",
+  "book_id": "{book_id}",
+  "book_title": "{title}",
+  "book_author": "{author}",
+  "chapter_number": {chapter_num},
+  "chapter_title": "{resolved_ch_title}",
+  "domain": "{book_domain}",
+  "visual_theme": "{resolved_theme}",
+  "editorial": {{"headline": "", "summary": "", "why_it_matters": "", "limitations": []}},
+  "narrative_trap": "",
+  "signal": "",
+  "untangled_reality": "",
+  "tactical_teaching": {{"name": "", "rule": ""}},
+  "execution_move_24h": "",
+  "cover_config": {{
+    "title": "2-4 WORD BOLD TITLE",
+    "accent_word": "",
+    "tone_badge": "antique_gold",
+    "flux_prompt": "dark archival noir ink and charcoal editorial illustration, 16:9 widescreen, zero text, zero letters, negative space for title"
+  }},
+  "video_config": {{
+    "format": "landscape_1080p",
+    "language": "{language}",
+    "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}",
+    "voice_rate": "+2%",
+    "voice_pitch": "+0Hz",
+    "ambient_audio": true,
+    "brand_handle": "@integrate.ais"
+  }},
+  "video_script": [
+    {{
+      "scene": 1, "time_range": "0:00-0:06", "beat_label": "CHAPTER PLATE",
+      "spoken_text": "", "spoken_display": "", "tts_script": "",
+      "on_screen_text": "", "accent_word": "", "visual_query": "",
+      "voice_cue": "dark_hook", "is_historical": true,
+      "tone_accent": "gold", "metric_badge": "", "explainer": null,
+      "article_cutout": {{"show": false}}
+    }}
+  ],
+  "social_metadata": {{"youtube_title": "{title} — Ch. {chapter_num:02d}{ch_suffix}", "caption": "", "pinned_comment": "", "tags": []}}
+}}"""
+
+
 def run_book_chapter_pipeline(
     origin: str,
     token: str,
     job: dict[str, Any],
 ) -> dict[str, Any]:
-    """Knowledge Reel Studio v5.2 (9:00 PM IST & on-demand): 16:9 6-beat 75-110s breakdown.
+    """Book Studio v6.0 ('Verified Dark Systems' — 9:00 PM IST & on-demand): 16:9 5-Beat Masterclass.
 
-    Clean 3-stage modular handoff:
-    - Stage A: Whole-Book Intelligence (`book_master_map:<book_id>`) — at most 1 basic Tavily lookup when unverified.
-    - Stage B: Chapter Deconstruction + Raw User Context Merge (strictly separates Author Claims vs Editorial Commentary).
-    - Stage C: Deep Logical & Psychological 6-Beat Episode Script (13 ethical principles, 190-255 words, 60.5-119.5s hard bounds).
+    Clean 3-stage modular handoff (0 Tavily credits by default):
+    - Stage A: Whole-Book Intelligence (`book_master_map:<book_id>`).
+    - Stage B: Chapter Deconstruction + Raw User Context Merge (separates Author Claims vs Editorial Commentary).
+    - Stage C: Midnight Archivist 5-Beat Masterclass (180-270s, hard cap <=285s, 420-650 Hinglish words, 8-12 scenes).
     """
     book = job.get("book") or {}
     book_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(book.get("id") or "book"))
@@ -2640,8 +2949,8 @@ def run_book_chapter_pipeline(
     need_toc_lookup = (not matched_ch) or (not has_cached_map)
 
     chapter_sources: list[dict[str, Any]] = []
-    # v5.4 Zero-Waste Lock: standard Niche 3 Book Studio uses 0 Tavily credits unless explicitly forced!
-    if need_toc_lookup and bool(job.get("force_web_lookup")):
+    # v6.0 Zero-Waste Lock: standard Hidden Library Book Studio uses 0 Tavily credits unless explicitly forced with budget > 0!
+    if need_toc_lookup and bool(job.get("force_web_lookup")) and int(job.get("tavily_credits_budget") or 0) > 0:
         try:
             sr = call_worker(origin, token, "tavily-search", {
                 "query": f'"{title}" "{author}" table of contents chapter {chapter_num} summary',
@@ -2665,7 +2974,8 @@ def run_book_chapter_pipeline(
     if not has_cached_map:
         print(f"Stage A: Synthesizing Whole-Book Master Map for '{title}' ({author})...")
         map_prompt = f"""{CREATOR_PERSONA_PROMPT}
-You are Stage A (Whole-Book Intelligence) for Knowledge Reel Studio v5.2.
+{format_isolated_persona_prompt("hidden_library")}
+You are Stage A (Whole-Book Intelligence) for THE HIDDEN LIBRARY (Book Studio v6.0 — Verified Dark Systems).
 Zero fabricated quotes, zero invented chapter titles — label any uncertain TOC detail plainly.
 
 BOOK: "{title}" by {author}
@@ -2712,7 +3022,8 @@ Return STRICT JSON only:
     # ------------------------------------------------------------------
     print(f"Stage B: Deconstructing '{title}' Ch {chapter_num} ({ch_title or 'unverified title'})...")
     decon_prompt = f"""{CREATOR_PERSONA_PROMPT}
-You are Stage B (Chapter Deconstruction & Context Merge) for Knowledge Reel Studio v5.2.
+{format_isolated_persona_prompt("hidden_library")}
+You are Stage B (Chapter Deconstruction & Context Merge) for THE HIDDEN LIBRARY (Book Studio v6.0 — Verified Dark Systems).
 Strictly separate the AUTHOR'S CORE ARGUMENTS from EDITORIAL COMMENTARY.
 Flag uncertain/disputed historical or scientific claims plainly. Zero full-chapter reproduction, zero fabricated verbatim quotes.
 
@@ -2755,92 +3066,29 @@ Return STRICT JSON only:
     resolved_ch_title = str(deconstruction.get("chapter_title") or ch_title or "").strip()
 
     # ------------------------------------------------------------------
-    # STAGE C — Pillar 3 Course-Ready 5-Beat Masterclass (16:9, 180-270s, cap <=285s, ~420-650w)
+    # STAGE C — Pillar 3 Course-Ready 5-Beat Masterclass (16:9, 180-270s, cap <=285s, 420-650w, 8-12 scenes)
     # ZERO quizzes, ZERO LMS JSON, ZERO captions/hashtags/comment CTAs!
     # ------------------------------------------------------------------
     loc_book_hits = fetch_loc_historical_archives(f"{title} {author} {resolved_ch_title}".strip(), max_results=2, timeout=8)
     if loc_book_hits:
         chapter_sources.extend(loc_book_hits)
         routing_log.append(f"loc_gov_archive:{len(loc_book_hits)}(0)")
-    print("Stage C: Writing 5-beat 16:9 masterclass (180-270s, 420-650w, clean archival delivery)...")
-    principles_block = "\n".join(ETHICAL_RETENTION_PRINCIPLES)
-    ch_prompt = f"""{CREATOR_PERSONA_PROMPT}
-{format_isolated_persona_prompt("hidden_library")}
-{format_voice_card_prompt(load_voice_style_card(), language)}
-
-You are Stage C (Episode Scriptwriter & Widescreen 16:9 Archival Director) for THE HIDDEN LIBRARY (v6.0 Masterclass).
-Write a calm, atmospheric, story-rich Hinglish chapter breakdown for **1920x1080 (16:9 Landscape)** video.
-TARGET DURATION: **180-270 seconds (3.0-4.5 min)** — HARD CEILING: **<= 285.0s**.
-TARGET SPOKEN WORDS: **420-650 words** across 5-8 scenes following the 5-Beat Masterclass structure.
-STRICT CLEAN DELIVERY RULES:
-- **NO quizzes**, **NO LMS JSON bundles**, **NO social captions**, **NO hashtags**, **NO 'Neeche comment mein 1 word likho'**, **NO Follow/Like/Subscribe CTAs**, **NO PINNED COMMENT**.
-- **NEVER** request generic corporate B-roll! Assign story-driven visuals per scene directly from the narrative:
-  * Historical/real-world beats: `loc.gov` / Wikimedia archival scan (`article_cutout.mode = "archival_scan"`, `is_historical: true`).
-  * Conceptual/psychological beats: bespoke Dark Archival noir ink/charcoal illustration metaphor in `visual_query`.
-  * Framework/principle beats: `flowchart`, `svg_trend_chart`, `then_vs_now`, `myth_flip`, or stamped `law_card`.
-- Set `video_script[].voice_cue` on EVERY scene (`dark_hook` | `tension_drop` | `origin_reveal` | `proof_cold` | `leverage_punch`).
-
-BOOK: "{title}" by {author} — CHAPTER {chapter_num}{f': {resolved_ch_title}' if resolved_ch_title else ''}
-DOMAIN: {book_domain}
-VISUAL THEME TO APPLY: {resolved_theme} (User override: {visual_look_override or "archival noir default"})
-USER SPECIAL INSTRUCTIONS (MUST OBEY): {special_instructions or "None"}
-USER RAW CONTEXT TO RESPECT: {raw_context[:1800] or "None"}
-LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari `tts_script` when hinglish; crisp natural English when english).
-ARCHIVAL SOURCES (0-credit LOC public-domain hits if found): {json.dumps(loc_book_hits, ensure_ascii=False)}
-
-STAGE B DECONSTRUCTION (keep Author Claims vs Editorial Commentary distinct):
-{json.dumps(deconstruction, ensure_ascii=False)}
-
-5-BEAT MASTERCLASS STRUCTURE (5 to 8 scenes, 180-270s total):
-- Beat 1 — Chapter Title Plate (0-6s): Atmospheric opening line + Author/Book/Chapter anchor.
-- Beat 2 — Core Problem: Why smart people fall into the trap this chapter diagnoses.
-- Beat 3 — Deep Mechanism & Origin: Historical origin + verified archival scans or dark noir metaphors + mental-model diagram.
-- Beat 4 — Modern System Application: How the exact same mechanism runs inside 2026 institutions (`svg_trend_chart`, `then_vs_now`, or `myth_flip`).
-- Beat 5 — Chapter Lock-In: Stamped `law_card` (`name` + `rule` + `execution_move_24h`) + quiet closing reflection leading naturally to Chapter {chapter_num + 1}. ZERO comment/like/share CTAs.
-
-Return STRICT JSON only:
-{{
-  "content_kind": "book_chapter",
-  "book_id": "{book_id}",
-  "book_title": "{title}",
-  "book_author": "{author}",
-  "chapter_number": {chapter_num},
-  "chapter_title": "{resolved_ch_title}",
-  "domain": "{book_domain}",
-  "visual_theme": "{resolved_theme}",
-  "editorial": {{"headline": "", "summary": "", "why_it_matters": "", "limitations": []}},
-  "narrative_trap": "",
-  "signal": "",
-  "untangled_reality": "",
-  "tactical_teaching": {{"name": "", "rule": ""}},
-  "execution_move_24h": "",
-  "cover_config": {{
-    "title": "2-4 WORD BOLD TITLE",
-    "accent_word": "",
-    "tone_badge": "antique_gold",
-    "flux_prompt": "dark archival noir ink and charcoal editorial illustration, 16:9 widescreen, zero text, zero letters, negative space for title"
-  }},
-  "video_config": {{
-    "format": "landscape_1080p",
-    "language": "{language}",
-    "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}",
-    "voice_rate": "+2%",
-    "voice_pitch": "+0Hz",
-    "ambient_audio": true,
-    "brand_handle": "@integrate.ais"
-  }},
-  "video_script": [
-    {{
-      "scene": 1, "time_range": "0:00-0:06", "beat_label": "CHAPTER PLATE",
-      "spoken_text": "", "spoken_display": "", "tts_script": "",
-      "on_screen_text": "", "accent_word": "", "visual_query": "",
-      "voice_cue": "dark_hook", "is_historical": true,
-      "tone_accent": "gold", "metric_badge": "", "explainer": null,
-      "article_cutout": {{"show": false}}
-    }}
-  ],
-  "social_metadata": {{"youtube_title": "{title} — Ch. {chapter_num:02d}{f': {resolved_ch_title}' if resolved_ch_title else ''}", "caption": "", "pinned_comment": "", "tags": []}}
-}}"""
+    print("Stage C: Writing 5-beat 16:9 masterclass (180-270s, 420-650w, 8-12 scenes, clean archival delivery)...")
+    ch_prompt = build_book_studio_stage_c_prompt(
+        title=title,
+        author=author,
+        book_id=book_id,
+        chapter_num=chapter_num,
+        resolved_ch_title=resolved_ch_title,
+        book_domain=book_domain,
+        resolved_theme=resolved_theme,
+        visual_look_override=visual_look_override,
+        special_instructions=special_instructions,
+        raw_context=raw_context,
+        language=language,
+        loc_book_hits=loc_book_hits,
+        deconstruction=deconstruction,
+    )
     draft = call_worker(origin, token, "gemini", {
         "prompt": ch_prompt,
         "mode": "deep",
@@ -2848,6 +3096,25 @@ Return STRICT JSON only:
         "max_output_tokens": 12000,
     }, timeout=180).get("parsed") or {}
     routing_log.append("deep_chain:stage_c_5beat_masterclass")
+
+    # Enforce strict Book Studio voice_cue defaults & validate 3.0-4.5 min depth
+    book_script_items = list(draft.get("video_script") or [])
+    total_bk_scenes = len(book_script_items)
+    for b_idx, b_sc in enumerate(book_script_items):
+        if not isinstance(b_sc, dict):
+            continue
+        cur_cue = str(b_sc.get("voice_cue") or "").strip().lower()
+        if cur_cue not in ("dark_hook", "origin_reveal", "proof_cold", "leverage_punch"):
+            if b_idx == 0:
+                b_sc["voice_cue"] = "dark_hook"
+            elif b_idx == total_bk_scenes - 1:
+                b_sc["voice_cue"] = "leverage_punch"
+            elif b_idx < max(2, total_bk_scenes // 2):
+                b_sc["voice_cue"] = "origin_reveal"
+            else:
+                b_sc["voice_cue"] = "proof_cold"
+    draft["video_script"] = book_script_items
+    draft["book_studio_validation"] = validate_book_chapter_draft(draft)
 
     # Enforce strict Book Studio metadata & isolation fields
     draft["content_kind"] = "book_chapter"
@@ -2886,7 +3153,10 @@ Return STRICT JSON only:
     draft["social_metadata"] = {"youtube_title": clean_ch_title, "caption": "", "pinned_comment": "", "tags": []}
     draft["self_assessment_cta"] = ""
     draft["persona_name"] = get_niche_persona("hidden_library").get("persona_name") or "The Midnight Archivist"
-    print(f"Book Chapter v6.0 routing receipt: {routing_log} | Tavily credits: {tavily_credits}")
+    draft["advances_cursor"] = bool(job.get("advances_cursor", False))
+    draft["is_custom_book"] = bool(book.get("is_custom_book", False))
+    attach_verified_claim_sources(draft, chapter_sources)
+    print(f"Book Chapter v6.0 routing receipt: {routing_log} | Tavily credits: {tavily_credits} | validation: {draft['book_studio_validation']}")
 
     delivered = call_worker(origin, token, "deliver", {
         "draft": draft,

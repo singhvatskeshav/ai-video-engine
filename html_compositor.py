@@ -1125,7 +1125,16 @@ def _prepare_book_landscape_composition_dir(
     ch_num_hdr = int(book_meta.get("chapter_number") or 1)
     top_right_book_badge = f"{book_title_clean} · CH. {ch_num_hdr:02d}"
     beat_names = {1: "CHAPTER PLATE", 2: "CORE PROBLEM", 3: "MECHANISM & ORIGIN", 4: "MODERN APPLICATION", 5: "CHAPTER LOCK-IN"}
-    beat_label = str(scene.get("beat_label") or beat_names.get(scene_index, "ANALYSIS")).upper()[:22]
+    if total_scenes <= 5:
+        mapped_beat = scene_index
+    elif scene_index == 1:
+        mapped_beat = 1
+    elif scene_index == total_scenes:
+        mapped_beat = 5
+    else:
+        ratio = (scene_index - 2) / max(1, total_scenes - 2)
+        mapped_beat = 2 if ratio < 0.30 else (3 if ratio < 0.67 else 4)
+    beat_label = str(scene.get("beat_label") or beat_names.get(mapped_beat, "ANALYSIS")).upper()[:22]
 
     segs_html = []
     for i in range(1, total_scenes + 1):

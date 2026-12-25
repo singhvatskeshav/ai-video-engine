@@ -759,6 +759,8 @@ export default {
         persona_memory_enabled: true,
         niche_personas_version: NICHE_PERSONAS_CFG?.version || "1.0",
         on_demand_niche_commands: ["/automation", "/capital", "/library"],
+        book_commands: ["/library", "/skip_chapter", "/skip_book", "/set_book", "/books"],
+        book_cursor_kv_key: "book_studio_cursor",
         voice_cues: [...VALID_VOICE_CUES],
         niches: 3,
         niche_registry: NICHE_IDS.map((id) => ({
@@ -810,7 +812,7 @@ export default {
           slots_ist: [
             "9:00 AM IST -> THE AUTOMATION EDGE (automation_edge · 9:16 · infra_tech)",
             "3:00 PM IST -> THE CAPITAL CODE (capital_code · 9:16 · markets_capital)",
-            "9:00 PM IST -> THE HIDDEN LIBRARY (hidden_library · 16:9 Book Studio · 60.5-119.5s)",
+            "9:00 PM IST -> THE HIDDEN LIBRARY (hidden_library · 16:9 Book Studio · 180-270s masterclass)",
           ],
         },
         longform_clip_queue_count: queue.length,
@@ -1139,7 +1141,7 @@ export default {
 
     ctx.waitUntil((async () => {
       if (niche.id === "hidden_library") {
-        // 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Chapter Studio, 60.5-119.5s)
+        // 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio, 180-270s masterclass, cap <=285s)
         const dispatched = await startNextBookChapterJob(env, origin);
         if (!dispatched.ok) {
           await sendTelegramText(env, dispatched.message).catch(() => {});
@@ -2052,7 +2054,9 @@ const DEFAULT_BOOK_SYLLABUS = [
 ];
 
 const BOOK_TIME_RANGES = [
-  "0:00-0:06", "0:06-0:52", "0:52-2:18", "2:18-3:30", "3:30-4:20", "4:20-4:30",
+  "0:00-0:06", "0:06-0:30", "0:30-0:58", "0:58-1:26", "1:26-1:54",
+  "1:54-2:22", "2:22-2:50", "2:50-3:18", "3:18-3:46", "3:46-4:10",
+  "4:10-4:22", "4:22-4:30",
 ];
 
 const BOOK_STAGE_TRANSITIONS = {
@@ -2146,9 +2150,15 @@ async function updateBookInSyllabus(env, bookId, updaterFn) {
   return updated;
 }
 
+const BOOK_CURSOR_KV_KEY = "book_studio_cursor";
+
 async function loadBookCursor(env) {
   try {
-    const raw = await env.VIDEO_DRAFTS.get("book_cursor");
+    let raw = await env.VIDEO_DRAFTS.get(BOOK_CURSOR_KV_KEY);
+    if (!raw) {
+      // Seamless read fallback from legacy key name
+      raw = await env.VIDEO_DRAFTS.get("book_cursor");
+    }
     const parsed = raw ? JSON.parse(raw) : {};
     return {
       book_index: Math.max(0, Number.parseInt(parsed.book_index ?? 0, 10) || 0),
@@ -2161,34 +2171,189 @@ async function loadBookCursor(env) {
 }
 
 async function saveBookCursor(env, cursor) {
-  await env.VIDEO_DRAFTS.put("book_cursor", JSON.stringify(cursor));
-  return cursor;
+  const safeCursor = {
+    book_index: Math.max(0, Number.parseInt(cursor?.book_index ?? 0, 10) || 0),
+    chapter_index: Math.max(1, Number.parseInt(cursor?.chapter_index ?? 1, 10) || 1),
+    completed_books: Array.isArray(cursor?.completed_books) ? cursor.completed_books : [],
+  };
+  await env.VIDEO_DRAFTS.put(BOOK_CURSOR_KV_KEY, JSON.stringify(safeCursor));
+  return safeCursor;
+}
+
+function getSyllabusBookNumber(book, fallbackIndex = 0) {
+  const seq = Number(book?.reading_sequence);
+  return Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : (fallbackIndex + 1);
+}
+
+function findSyllabusBookByNumber(num, books = []) {
+  const n = Number.parseInt(String(num), 10);
+  if (!Number.isFinite(n) || n < 1 || !Array.isArray(books) || !books.length) return { book: null, index: -1 };
+  const seqIdx = books.findIndex((b) => Number(b?.reading_sequence) === n);
+  if (seqIdx >= 0) return { book: books[seqIdx], index: seqIdx };
+  if (n <= books.length) return { book: books[n - 1], index: n - 1 };
+  return { book: null, index: -1 };
+}
+
+function parseBookCommandTarget(rawText, books = []) {
+  let rem = String(rawText || "").trim();
+  if (!rem) return null;
+  let explicitChapter = null;
+  const chTail = rem.match(/\s+(?:chapter|ch\.?)\s*#?\s*(\d{1,3})\s*$/i);
+  if (chTail) {
+    explicitChapter = Math.max(1, Number.parseInt(chTail[1], 10) || 1);
+    rem = rem.slice(0, chTail.index).trim();
+  } else {
+    const chAny = rem.match(/\b(?:chapter|ch\.?)\s*#?\s*(\d{1,3})\b/i);
+    if (chAny) {
+      explicitChapter = Math.max(1, Number.parseInt(chAny[1], 10) || 1);
+      rem = `${rem.slice(0, chAny.index)} ${rem.slice(chAny.index + chAny[0].length)}`.replace(/\s{2,}/g, " ").trim();
+    }
+  }
+  rem = rem.replace(/^book\s+/i, "").replace(/^[#]+/, "").trim();
+  const numOnly = rem.match(/^(\d{1,4})$/);
+  if (numOnly) {
+    const num = Number.parseInt(numOnly[1], 10);
+    const hit = findSyllabusBookByNumber(num, books);
+    return {
+      is_number: true,
+      book_number: num,
+      book_index: hit.index,
+      matched_syllabus_id: hit.book?.id || null,
+      book_title: hit.book?.title || "",
+      author: hit.book?.author || "",
+      chapter_number: explicitChapter || 1,
+      out_of_range: !hit.book,
+      is_custom: false,
+      raw_query: String(rawText || "").trim(),
+    };
+  }
+  let parsedTitle = rem;
+  let parsedAuthor = "";
+  const byMatch = rem.match(/^(.+?)\s+by\s+(.+)$/i);
+  if (byMatch) {
+    parsedTitle = byMatch[1].trim();
+    parsedAuthor = byMatch[2].trim();
+  } else {
+    const dashMatch = rem.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+    if (dashMatch && dashMatch[2].trim().split(/\s+/).length <= 5) {
+      parsedTitle = dashMatch[1].trim();
+      parsedAuthor = dashMatch[2].trim();
+    }
+  }
+  const matchedBook = matchBookInSyllabus(parsedTitle, books) || matchBookInSyllabus(rem, books);
+  if (matchedBook) {
+    const mIdx = books.findIndex((b) => b?.id === matchedBook.id);
+    return {
+      is_number: false,
+      book_number: getSyllabusBookNumber(matchedBook, mIdx >= 0 ? mIdx : 0),
+      book_index: mIdx,
+      matched_syllabus_id: matchedBook.id,
+      book_title: matchedBook.title,
+      author: matchedBook.author || parsedAuthor || "",
+      chapter_number: explicitChapter || 1,
+      out_of_range: false,
+      is_custom: false,
+      raw_query: String(rawText || "").trim(),
+    };
+  }
+  return {
+    is_number: false,
+    book_number: null,
+    book_index: -1,
+    matched_syllabus_id: null,
+    book_title: parsedTitle.replace(/^["']+|["']+$/g, "").trim().slice(0, 140),
+    author: parsedAuthor.replace(/^["']+|["']+$/g, "").trim().slice(0, 100) || "Unverified Author",
+    chapter_number: explicitChapter || 1,
+    out_of_range: false,
+    is_custom: true,
+    raw_query: String(rawText || "").trim(),
+  };
+}
+
+function formatBooksStatusReply(books = [], cur = { book_index: 0, chapter_index: 1, completed_books: [] }) {
+  if (!Array.isArray(books) || !books.length) {
+    return "Book Studio syllabus is empty. Add a book naturally or via:\nAdd book: Title | Author | ChapterCount | Domain";
+  }
+  const idx = Math.max(0, Math.min(cur.book_index || 0, books.length - 1));
+  const active = books[idx];
+  const bookNum = getSyllabusBookNumber(active, idx);
+  const chLabel = active?.chapter_count ? `Ch ${cur.chapter_index}/${active.chapter_count}` : `Ch ${cur.chapter_index}`;
+  const upcoming = books.slice(idx + 1, idx + 4).map((b, off) => {
+    const n = getSyllabusBookNumber(b, idx + 1 + off);
+    return `• #${n} "${b.title}" — ${b.author}`;
+  });
+  return [
+    "THE HIDDEN LIBRARY — BOOK STUDIO (16:9 · 180-270s · 0 Tavily)",
+    `Syllabus: ${books.length} books · Completed: ${(cur.completed_books || []).length}`,
+    `Active: #${bookNum} "${active.title}" by ${active.author} — ${chLabel} [${active.lifecycle_stage || "selected"}]`,
+    ...(upcoming.length ? ["", "Next 3 upcoming:", ...upcoming] : ["", "End of syllabus reached."]),
+    "",
+    "Controls: /library · /library <book # or name> [ch N] · /skip_chapter · /skip_book · /set_book <book> [ch N] · /books",
+  ].join("\n");
+}
+
+async function setBookCursorToTarget(env, rawQuery) {
+  const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
+  if (!books.length) return { ok: false, message: "Book Studio syllabus is empty." };
+  const parsed = parseBookCommandTarget(rawQuery, books);
+  if (!parsed) {
+    return { ok: false, message: "Usage: /set_book <book # or title> [ch <N>]" };
+  }
+  if (parsed.out_of_range) {
+    return { ok: false, message: `Book #${parsed.book_number} is out of range (1-${books.length}). Use /books to check the syllabus.` };
+  }
+  if (parsed.book_index < 0 || !parsed.matched_syllabus_id) {
+    return {
+      ok: false,
+      message: `"${parsed.book_title}" is not in the ${books.length}-book syllabus. Use /library ${parsed.raw_query} to run it on-demand without moving the queue.`,
+    };
+  }
+  const targetBook = books[parsed.book_index];
+  const chCount = Number(targetBook?.chapter_count) > 0 ? Number(targetBook.chapter_count) : null;
+  const requestedCh = Math.max(1, Number.parseInt(String(parsed.chapter_number || 1), 10) || 1);
+  const clampedCh = chCount !== null ? Math.min(requestedCh, chCount) : requestedCh;
+  const nextCur = await saveBookCursor(env, {
+    book_index: parsed.book_index,
+    chapter_index: clampedCh,
+    completed_books: cur.completed_books || [],
+  });
+  return {
+    ok: true,
+    cursor: nextCur,
+    book: targetBook,
+    book_number: getSyllabusBookNumber(targetBook, parsed.book_index),
+    chapter_clamped: chCount !== null && requestedCh > chCount,
+  };
 }
 
 async function advanceBookCursor(env, { skipBook = false } = {}) {
   const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
-  if (!books.length) return { cursor: cur, activeBook: null, rolled: false };
-  const idx = Math.min(cur.book_index, books.length - 1);
+  if (!books.length) return { cursor: cur, activeBook: null, book_index: 0, book_number: 0, rolled: false, at_end: true };
+  const idx = Math.max(0, Math.min(cur.book_index, books.length - 1));
   const book = books[idx];
   const chCount = Number(book?.chapter_count) > 0 ? Number(book.chapter_count) : null;
   const shouldRoll = skipBook || (chCount !== null && cur.chapter_index >= chCount);
   if (shouldRoll) {
-    const completed = [...new Set([...cur.completed_books, book?.id].filter(Boolean))];
-    const nextIdx = idx + 1;
+    const completed = [...new Set([...(cur.completed_books || []), book?.id].filter(Boolean))];
+    const atEnd = idx + 1 >= books.length;
+    const nextIdx = atEnd ? books.length - 1 : idx + 1;
     const nextBooks = books.map((b, i) => {
       if (i === idx) return transitionBookLifecycle(b, "completed");
-      if (i === nextIdx && b?.lifecycle_stage === "candidate") return transitionBookLifecycle(b, "selected");
+      if (!atEnd && i === nextIdx && b?.lifecycle_stage === "candidate") return transitionBookLifecycle(b, "selected");
       return b;
     });
     if (env?.VIDEO_DRAFTS) {
       await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(nextBooks));
     }
-    const nextCur = { book_index: nextIdx, chapter_index: 1, completed_books: completed };
-    await saveBookCursor(env, nextCur);
+    const nextCur = await saveBookCursor(env, { book_index: nextIdx, chapter_index: 1, completed_books: completed });
+    const nextBook = nextBooks[nextIdx] || null;
     return {
       cursor: nextCur,
-      activeBook: nextIdx < nextBooks.length ? nextBooks[nextIdx] : null,
+      activeBook: nextBook,
+      book_index: nextIdx,
+      book_number: nextBook ? getSyllabusBookNumber(nextBook, nextIdx) : 0,
       rolled: true,
+      at_end: atEnd,
     };
   }
   const nextBooks = books.map((b, i) => (i === idx && ["candidate", "selected", "mapped"].includes(b?.lifecycle_stage)
@@ -2197,9 +2362,15 @@ async function advanceBookCursor(env, { skipBook = false } = {}) {
   if (env?.VIDEO_DRAFTS) {
     await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(nextBooks));
   }
-  const nextCur = { ...cur, chapter_index: cur.chapter_index + 1 };
-  await saveBookCursor(env, nextCur);
-  return { cursor: nextCur, activeBook: nextBooks[idx], rolled: false };
+  const nextCur = await saveBookCursor(env, { ...cur, book_index: idx, chapter_index: cur.chapter_index + 1 });
+  return {
+    cursor: nextCur,
+    activeBook: nextBooks[idx],
+    book_index: idx,
+    book_number: getSyllabusBookNumber(nextBooks[idx], idx),
+    rolled: false,
+    at_end: false,
+  };
 }
 
 function normalizeMatchToken(s) {
@@ -2441,12 +2612,17 @@ async function dispatchBookChapterJob(env, origin, {
   combineWithActiveDraft = false,
   activeDraftContext = null,
   isScheduled = false,
+  advancesCursor = false,
+  forceWebLookup = false,
+  tavilyCreditsBudget = 0,
 } = {}) {
   let masterMap = null;
-  try {
-    const rawMap = await env.VIDEO_DRAFTS.get(`book_master_map:${book.id}`);
-    masterMap = rawMap ? JSON.parse(rawMap) : null;
-  } catch { masterMap = null; }
+  if (!book?.is_custom_book && env?.VIDEO_DRAFTS) {
+    try {
+      const rawMap = await env.VIDEO_DRAFTS.get(`book_master_map:${book.id}`);
+      masterMap = rawMap ? JSON.parse(rawMap) : null;
+    } catch { masterMap = null; }
+  }
 
   const pat = trimEnv(env.GITHUB_PAT);
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
@@ -2462,14 +2638,24 @@ async function dispatchBookChapterJob(env, origin, {
   const personaMem = await loadPersonaMemory(env, "hidden_library");
 
   const jobObj = {
+    mode: "book_chapter",
     creation_mode: "book_chapter",
     content_kind: "book_chapter",
     niche: "hidden_library",
+    aspect: "16:9",
+    resolution: "1920x1080",
     pillar_id: null,
     persona_profile: getNichePersona("hidden_library"),
     persona_memory: personaMem,
     format_archetype: selectFormatArchetype("hidden_library", personaMem),
     book,
+    is_custom_book: Boolean(book?.is_custom_book),
+    advances_cursor: Boolean(advancesCursor),
+    force_web_lookup: Boolean(forceWebLookup),
+    tavily_credits_budget: Math.max(0, Number(tavilyCreditsBudget) || 0),
+    target_duration_sec: { min: 180, max: 270, hard_cap: 285 },
+    target_words: { min: 420, max: 650 },
+    target_scenes: { min: 8, max: 12 },
     chapter_number: Math.max(1, Number(chapterNumber) || 1),
     chapter_title: chapterTitle || null,
     book_master_map: masterMap,
@@ -2506,7 +2692,13 @@ async function dispatchBookChapterJob(env, origin, {
   }
   return {
     ok: true,
+    mode: "book_chapter",
+    aspect: "16:9",
+    tavily_credits_budget: jobObj.tavily_credits_budget,
+    advances_cursor: jobObj.advances_cursor,
+    is_custom_book: jobObj.is_custom_book,
     book_id: book.id,
+    book_number: book.is_custom_book ? null : (book.reading_sequence || null),
     title: book.title,
     author: book.author,
     domain: book.domain,
@@ -2514,13 +2706,14 @@ async function dispatchBookChapterJob(env, origin, {
     chapter_title: jobObj.chapter_title,
     resolved_theme: resolvedTheme,
     language: resolvedLang,
+    target_duration_sec: jobObj.target_duration_sec,
     status: resp.status,
   };
 }
 
-async function startNextBookChapterJob(env, origin, { overrideChapter = null } = {}) {
+async function startNextBookChapterJob(env, origin, { overrideChapter = null, isScheduled = true } = {}) {
   const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
-  if (!books.length || cur.book_index >= books.length) {
+  if (!books.length) {
     return {
       ok: false,
       message:
@@ -2528,55 +2721,79 @@ async function startNextBookChapterJob(env, origin, { overrideChapter = null } =
         "Send any book prompt naturally or use:\nAdd book: Title | Author | ChapterCount | Domain",
     };
   }
-  const book = books[cur.book_index];
+  const safeIdx = Math.max(0, Math.min(cur.book_index, books.length - 1));
+  const book = books[safeIdx];
   const chapterNumber = overrideChapter || cur.chapter_index || 1;
   return dispatchBookChapterJob(env, origin, {
     book,
     chapterNumber,
-    isScheduled: true,
+    isScheduled,
+    advancesCursor: true,
+    forceWebLookup: false,
+    tavilyCreditsBudget: 0,
   });
 }
 
-async function startOnDemandBookChapterJob(env, origin, parsed, currentDraft = null) {
+async function startOnDemandBookChapterJob(env, origin, parsed, currentDraft = null, { mutateSyllabus = false, advancesCursor = false } = {}) {
   const books = await loadBookSyllabus(env);
-  let targetBook = parsed.matched_syllabus_id
-    ? books.find((b) => b.id === parsed.matched_syllabus_id)
-    : null;
-  if (!targetBook && parsed.book_title) {
+  if (parsed?.out_of_range) {
+    return {
+      ok: false,
+      message: `Book #${parsed.book_number} is out of range (1-${books.length}). Use /books to view the syllabus.`,
+    };
+  }
+  let targetBook = null;
+  if (parsed?.book_number) {
+    const numHit = findSyllabusBookByNumber(parsed.book_number, books);
+    if (!numHit.book) {
+      return {
+        ok: false,
+        message: `Book #${parsed.book_number} is out of range (1-${books.length}). Use /books to view the syllabus.`,
+      };
+    }
+    targetBook = numHit.book;
+  }
+  if (!targetBook && parsed?.matched_syllabus_id) {
+    targetBook = books.find((b) => b.id === parsed.matched_syllabus_id) || null;
+  }
+  if (!targetBook && parsed?.book_title) {
     targetBook = matchBookInSyllabus(parsed.book_title, books);
   }
   if (!targetBook) {
-    const cleanTitle = String(parsed.book_title || "Untitled Book").trim().slice(0, 140);
-    const cleanAuthor = String(parsed.author || "Unverified Author").trim().slice(0, 100);
-    const slug = `${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "book"}_${crypto.randomUUID().slice(0, 4)}`;
+    const cleanTitle = String(parsed?.book_title || "Untitled Book").trim().slice(0, 140);
+    const cleanAuthor = String(parsed?.author || "Unverified Author").trim().slice(0, 100);
+    const slug = `custom_${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "book"}_${crypto.randomUUID().slice(0, 4)}`;
     targetBook = {
       id: slug,
-      reading_sequence: books.length + 1,
+      reading_sequence: mutateSyllabus ? (books.length + 1) : null,
       title: cleanTitle,
       author: cleanAuthor,
       edition: null,
-      domain: BOOK_DOMAINS[0],
-      default_theme: extractVisualLookHint(parsed.visual_look_override) || "mindset_agency",
+      domain: BOOK_DOMAINS[5] || BOOK_DOMAINS[0],
+      default_theme: extractVisualLookHint(parsed?.visual_look_override) || "mindset_agency",
       priority: 1,
       difficulty: "intermediate",
       prerequisites: [],
       learning_objectives: [],
       chapter_count: null,
-      chapters: parsed.chapter_number && parsed.chapter_title
+      chapters: parsed?.chapter_number && parsed?.chapter_title
         ? [{ number: parsed.chapter_number, title: parsed.chapter_title, key_concepts: [] }]
         : [],
       lifecycle_stage: "selected",
       selection_status: "selected",
+      is_custom_book: !mutateSyllabus,
     };
-    books.push(targetBook);
-    if (env?.VIDEO_DRAFTS) {
-      await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(books));
+    if (mutateSyllabus) {
+      books.push(targetBook);
+      if (env?.VIDEO_DRAFTS) {
+        await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(books));
+      }
     }
-  } else if (targetBook.lifecycle_stage === "candidate") {
+  } else if (mutateSyllabus && targetBook.lifecycle_stage === "candidate") {
     targetBook = await updateBookInSyllabus(env, targetBook.id, (b) => transitionBookLifecycle(b, "selected")) || targetBook;
   }
 
-  const activeNewsCtx = parsed.combine_with_active_draft && currentDraft
+  const activeNewsCtx = parsed?.combine_with_active_draft && currentDraft
     ? {
       news_id: currentDraft.news_id,
       headline: currentDraft.editorial?.headline || "",
@@ -2586,15 +2803,18 @@ async function startOnDemandBookChapterJob(env, origin, parsed, currentDraft = n
 
   return dispatchBookChapterJob(env, origin, {
     book: targetBook,
-    chapterNumber: parsed.chapter_number || 1,
-    chapterTitle: parsed.chapter_title || null,
-    rawContext: parsed.raw_context || "",
-    visualLookOverride: parsed.visual_look_override || "",
-    specialInstructions: parsed.special_instructions || "",
-    languageOverride: parsed.language_override || null,
-    combineWithActiveDraft: Boolean(parsed.combine_with_active_draft),
+    chapterNumber: Math.max(1, Number(parsed?.chapter_number) || 1),
+    chapterTitle: parsed?.chapter_title || null,
+    rawContext: parsed?.raw_context || "",
+    visualLookOverride: parsed?.visual_look_override || "",
+    specialInstructions: parsed?.special_instructions || "",
+    languageOverride: parsed?.language_override || null,
+    combineWithActiveDraft: Boolean(parsed?.combine_with_active_draft),
     activeDraftContext: activeNewsCtx,
     isScheduled: false,
+    advancesCursor: Boolean(advancesCursor),
+    forceWebLookup: false,
+    tavilyCreditsBudget: 0,
   });
 }
 
@@ -2943,19 +3163,43 @@ function maybeGithubPatExpiryWarning(nowDate = new Date()) {
 function detectOnDemandNicheCommand(userText) {
   const t = String(userText || "").trim();
   if (!t) return null;
-  // Direct slash commands: /automation <topic>, /capital <topic>, /library <topic>
+  // Direct slash commands: /automation <topic>, /capital <topic>, /library [book/ch | reel <topic>]
   const slash = t.match(/^\/(automation|capital|library)(?:@\w+)?(?:\s+([\s\S]+))?$/i);
   if (slash) {
     const key = slash[1].toLowerCase();
     const topic = (slash[2] || "").trim();
-    const nicheId = key === "automation" ? "automation_edge" : (key === "capital" ? "capital_code" : "hidden_library");
-    const wantReel = nicheId === "hidden_library" && /\b(?:9\s*:\s*16|reel|short|vertical)\b/i.test(topic);
+    if (key === "library") {
+      if (/^skip\s+chapter$/i.test(topic)) return { type: "SKIP_CHAPTER" };
+      if (/^skip\s+book$/i.test(topic)) return { type: "SKIP_BOOK" };
+      if (/^(?:status|progress|list)$/i.test(topic)) return { type: "BOOKS_STATUS" };
+      const libSet = topic.match(/^set\s+([\s\S]+)$/i);
+      if (libSet) return { type: "SET_BOOK", query: libSet[1].trim() };
+      // Only route /library to MODE: topic (9:16) when user explicitly includes `reel` or `9:16`
+      const wantReel = /\b(?:9\s*:\s*16|reel)\b/i.test(topic);
+      const cleanTopic = wantReel
+        ? topic.replace(/\b(?:9\s*:\s*16|reel)\b/gi, "").replace(/\s{2,}/g, " ").trim()
+        : topic;
+      return {
+        type: "ON_DEMAND_NICHE",
+        niche: "hidden_library",
+        topic: cleanTopic,
+        force_reel: wantReel,
+        content_kind: wantReel ? "reel" : "book_chapter",
+        mode: wantReel ? "topic" : "book_chapter",
+        aspect: wantReel ? "9:16" : "16:9",
+        tavily_credits_budget: wantReel ? 3 : 0,
+        source: "slash",
+      };
+    }
+    const nicheId = key === "automation" ? "automation_edge" : "capital_code";
     return {
       type: "ON_DEMAND_NICHE",
       niche: nicheId,
-      topic: topic.replace(/\b(?:9\s*:\s*16|reel|short|vertical)\b/gi, "").replace(/\s{2,}/g, " ").trim(),
-      force_reel: wantReel,
-      content_kind: wantReel ? "reel" : NICHES[nicheId].content_kind,
+      topic,
+      force_reel: false,
+      content_kind: NICHES[nicheId].content_kind,
+      mode: "topic",
+      aspect: NICHES[nicheId].aspect,
       source: "slash",
     };
   }
@@ -2967,13 +3211,16 @@ function detectOnDemandNicheCommand(userText) {
     if (nicheId) {
       const rawTopic = String(nl[2] || "").trim();
       if (rawTopic.length >= 2) {
-        const wantReel = nicheId === "hidden_library" && /\b(?:9\s*:\s*16|reel|short|vertical)\b/i.test(t);
+        const wantReel = nicheId === "hidden_library" && /\b(?:9\s*:\s*16|reel)\b/i.test(t);
         return {
           type: "ON_DEMAND_NICHE",
           niche: nicheId,
           topic: rawTopic,
           force_reel: wantReel,
           content_kind: wantReel ? "reel" : NICHES[nicheId].content_kind,
+          mode: wantReel ? "topic" : (nicheId === "hidden_library" ? "book_chapter" : "topic"),
+          aspect: wantReel ? "9:16" : NICHES[nicheId].aspect,
+          tavily_credits_budget: nicheId === "hidden_library" && !wantReel ? 0 : 3,
           source: "natural",
         };
       }
@@ -2992,10 +3239,13 @@ function quickCommandMatch(userText) {
   if (/^\/?undo$/i.test(t)) return { type: "UNDO" };
   if (/^\/?(?:research|research\s+now)$/i.test(t)) return { type: "RESEARCH_NOW" };
   if (/^\/?generate$/i.test(t)) return { type: "APPROVE_VIDEO" };
-  if (/^\/?book[_\s]+progress$/i.test(t)) return { type: "BOOK_PROGRESS" };
+  if (/^(?:\/books(?:@\w+)?|\/?book[_\s]+progress|\/?book[_\s]+status|\/?library[_\s]+status|show\s+books|which\s+book(?:\s+is\s+(?:next|active))?|what\s+book\s+am\s+i\s+on)\??$/i.test(t)) return { type: "BOOKS_STATUS" };
+  if (/^(?:\/skip_chapter(?:@\w+)?|skip\s+(?:this\s+|current\s+)?chapter)$/i.test(t)) return { type: "SKIP_CHAPTER" };
+  if (/^(?:\/skip_book(?:@\w+)?|skip\s+(?:this\s+|current\s+)?book|move\s+to\s+next\s+book)$/i.test(t)) return { type: "SKIP_BOOK" };
+  const setBookMatch = t.match(/^(?:\/set_book(?:@\w+)?|(?:set|switch|jump|move)\s+book(?:\s+to)?)\s+([\s\S]+)$/i);
+  if (setBookMatch) return { type: "SET_BOOK", query: setBookMatch[1].trim() };
   if (/^\/?next[_\s]+chapter$/i.test(t)) return { type: "NEXT_CHAPTER" };
   if (/^\/?repeat[_\s]+chapter$/i.test(t)) return { type: "REPEAT_CHAPTER" };
-  if (/^\/?skip[_\s]+book$/i.test(t)) return { type: "SKIP_BOOK" };
   if (/^\/?next[_\s]+book$/i.test(t)) return { type: "NEXT_BOOK" };
   const addBook = parseAddBookCommand(t);
   if (addBook) return { type: "ADD_BOOK", book: addBook };
@@ -3044,13 +3294,17 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
       );
       return;
     }
-    // Approval-gated cursor progression for Book Studio episodes
+    // Approval-gated cursor progression for active-syllabus Book Studio episodes ONLY
     let bookNote = "";
-    if (currentDraft.content_kind === "book_chapter") {
+    if (currentDraft.content_kind === "book_chapter" && currentDraft.advances_cursor !== false && !currentDraft.is_custom_book) {
       const adv = await advanceBookCursor(env);
       bookNote = adv.rolled
-        ? (adv.activeBook ? `\nBook complete! Next queued: ${adv.activeBook.title} Ch 1.` : "\nBook complete! Syllabus queue finished.")
-        : `\nBook Studio advanced to Chapter ${adv.cursor.chapter_index}.`;
+        ? (adv.at_end
+          ? `\nReached end of syllabus (stays at #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1).`
+          : `\nBook complete! Next queued: #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1.`)
+        : `\nBook Studio advanced to #${adv.book_number} "${adv.activeBook?.title || ""}" Chapter ${adv.cursor.chapter_index}.`;
+    } else if (currentDraft.content_kind === "book_chapter") {
+      bookNote = "\n(On-demand chapter — daily syllabus cursor unchanged.)";
     }
     await answer("Approval confirmed.");
     await sendTelegramText(env, `Marked approved (${currentDraft.news_id} v${curVer}).${bookNote} Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.`);
@@ -3092,6 +3346,16 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
     }
     const nObj = NICHES[nicheId];
     await answer(`Starting ${nObj.name}`);
+    if (nicheId === "hidden_library") {
+      const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
+      await sendTelegramText(
+        env,
+        res.ok
+          ? `Book Studio (16:9 · 180-270s · 0 Tavily): drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number}...`
+          : res.message,
+      );
+      return;
+    }
     const personaMem = await loadPersonaMemory(env, nicheId);
     await startResearchJob(env, {
       creation_mode: nObj.content_kind === "book_chapter" ? "book_chapter" : "pillar",
@@ -3165,10 +3429,11 @@ async function handleTelegramUpdate(update, env, origin) {
         "• 3:00 PM IST -> THE CAPITAL CODE (9:16 · markets_capital)\n" +
         "• 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio · 180-270s masterclass)\n\n" +
         `Default language: ${DEFAULT_LANGUAGE} (/hinglish or /english · Chai-Tapri Plain Hinglish)\n` +
-        "On-demand niches: /automation <topic> · /capital <topic> · /library <topic>\n" +
+        "On-demand niches: /automation <topic> · /capital <topic> · /library [book # or name] [ch N] · /library reel <topic>\n" +
+        "Book controls: /books · /skip_chapter · /skip_book · /set_book <book> [ch N]\n" +
         "Themes: /theme (editorial_news · infra_tech · markets_capital · policy_power · mindset_agency)\n\n" +
         "Just type any natural prompt — auto-routes to the exact niche with strict isolation!\n" +
-        "Controls: /research · /generate · /undo · /stats · /stats latest 1200 45 18 · /book_progress · /status", {
+        "Controls: /research · /generate · /undo · /stats · /stats latest 1200 45 18 · /status", {
           reply_markup: {
             inline_keyboard: [[
               { text: "Automation Edge", callback_data: "niche_run:automation_edge" },
@@ -3183,9 +3448,31 @@ async function handleTelegramUpdate(update, env, origin) {
     if (direct?.type === "ON_DEMAND_NICHE") {
       const nObj = NICHES[direct.niche] || NICHES.automation_edge;
       const personaMem = await loadPersonaMemory(env, nObj.id);
-      if (nObj.id === "hidden_library" && !direct.force_reel && !direct.topic) {
-        const res = await startNextBookChapterJob(env, origin);
-        await sendTelegramText(env, res.ok ? `Hidden Library (16:9 · 180-270s): drafting "${res.title}" Ch ${res.chapter_number}...` : res.message);
+      if (nObj.id === "hidden_library" && !direct.force_reel) {
+        if (!direct.topic) {
+          const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
+          await sendTelegramText(
+            env,
+            res.ok
+              ? `Hidden Library Book Studio (16:9 · 180-270s · 0 Tavily): drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number}...`
+              : res.message,
+          );
+          return;
+        }
+        const syllabusList = await loadBookSyllabus(env);
+        const parsedRef = parseBookCommandTarget(direct.topic, syllabusList);
+        const rawCurDraft = await env.VIDEO_DRAFTS.get("current_draft");
+        const curDraftObj = rawCurDraft ? (() => { try { return JSON.parse(rawCurDraft); } catch { return null; } })() : null;
+        const res = await startOnDemandBookChapterJob(env, origin, parsedRef, curDraftObj, {
+          mutateSyllabus: false,
+          advancesCursor: false,
+        });
+        await sendTelegramText(
+          env,
+          res.ok
+            ? `Book Studio on-demand (16:9 · 180-270s · 0 Tavily · cursor untouched):\n"${res.title}" by ${res.author} — Ch ${res.chapter_number}${res.is_custom_book ? " (custom book outside syllabus)" : ""}`
+            : res.message,
+        );
         return;
       }
       await sendTelegramText(
@@ -3194,7 +3481,7 @@ async function handleTelegramUpdate(update, env, origin) {
       );
       await startResearchJob(env, {
         creation_mode: direct.topic ? "topic" : "pillar",
-        content_kind: direct.content_kind || (direct.force_reel ? "reel" : nObj.content_kind),
+        content_kind: direct.force_reel ? "reel" : (direct.content_kind || nObj.content_kind),
         niche: nObj.id,
         pillar_id: nObj.pillar_id,
         visual_theme: nObj.default_theme,
@@ -3245,39 +3532,62 @@ async function handleTelegramUpdate(update, env, origin) {
       return;
     }
 
-    if (direct?.type === "BOOK_PROGRESS") {
+    if (direct?.type === "BOOKS_STATUS" || direct?.type === "BOOK_PROGRESS") {
       const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
-      if (!books.length) {
-        await sendTelegramText(env, "Book Studio syllabus is empty. Add a book naturally or via:\nAdd book: Title | Author | ChapterCount | Domain");
+      await sendTelegramText(env, formatBooksStatusReply(books, cur));
+      return;
+    }
+
+    if (direct?.type === "SKIP_CHAPTER") {
+      const adv = await advanceBookCursor(env, { skipBook: false });
+      if (!adv.activeBook) {
+        await sendTelegramText(env, "Book Studio syllabus is empty.");
         return;
       }
-      const active = books[cur.book_index];
-      const chLabel = active?.chapter_count ? `Ch ${cur.chapter_index}/${active.chapter_count}` : `Ch ${cur.chapter_index}`;
-      await sendTelegramText(env,
-        "KNOWLEDGE BOOK STUDIO PROGRESS (16:9 · 60-120s)\n" +
-        `Syllabus: ${books.length} books · Completed: ${cur.completed_books.length}\n` +
-        (active ? `Current: "${active.title}" by ${active.author} — ${chLabel} [${active.lifecycle_stage || "selected"}] (${active.domain})` : "All queued books finished! Add a new book."));
+      const chLbl = adv.activeBook.chapter_count ? `Ch ${adv.cursor.chapter_index}/${adv.activeBook.chapter_count}` : `Ch ${adv.cursor.chapter_index}`;
+      const prefix = adv.at_end
+        ? "Already at end of syllabus — active:"
+        : (adv.rolled ? "Chapter complete — rolled to next book:" : "Skipped chapter — now active:");
+      await sendTelegramText(env, `${prefix}\n#${adv.book_number} "${adv.activeBook.title}" by ${adv.activeBook.author} — ${chLbl}. Send /library to draft.`);
+      return;
+    }
+
+    if (direct?.type === "SET_BOOK") {
+      const setRes = await setBookCursorToTarget(env, direct.query || "");
+      if (!setRes.ok) {
+        await sendTelegramText(env, setRes.message);
+        return;
+      }
+      const chLbl = setRes.book.chapter_count ? `Ch ${setRes.cursor.chapter_index}/${setRes.book.chapter_count}` : `Ch ${setRes.cursor.chapter_index}`;
+      const clampNote = setRes.chapter_clamped ? " (clamped to book chapter count)" : "";
+      await sendTelegramText(
+        env,
+        `Syllabus cursor updated:\n#${setRes.book_number} "${setRes.book.title}" by ${setRes.book.author} — ${chLbl}${clampNote}.\nSend /library to draft now.`,
+      );
       return;
     }
 
     if (direct?.type === "NEXT_CHAPTER") {
-      const res = await startNextBookChapterJob(env, origin);
-      await sendTelegramText(env, res.ok ? `Drafting "${res.title}" Chapter ${res.chapter_number} (16:9 · 75-110s arc)...` : res.message);
+      const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
+      await sendTelegramText(env, res.ok ? `Drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number} (16:9 · 180-270s masterclass · 0 Tavily)...` : res.message);
       return;
     }
 
     if (direct?.type === "REPEAT_CHAPTER") {
-      const res = await startNextBookChapterJob(env, origin);
-      await sendTelegramText(env, res.ok ? `Re-drafting "${res.title}" Chapter ${res.chapter_number} (16:9)...` : res.message);
+      const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
+      await sendTelegramText(env, res.ok ? `Re-drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number} (16:9 · 180-270s · 0 Tavily)...` : res.message);
       return;
     }
 
     if (direct?.type === "SKIP_BOOK" || direct?.type === "NEXT_BOOK") {
       const adv = await advanceBookCursor(env, { skipBook: true });
-      const chLbl = adv.activeBook?.chapter_count ? `Ch 1/${adv.activeBook.chapter_count}` : "Ch 1";
-      await sendTelegramText(env, adv.activeBook
-        ? `Moved to next book: "${adv.activeBook.title}" by ${adv.activeBook.author} (${chLbl}). Send /next_chapter to draft now.`
-        : "No more books in syllabus queue. Send any book prompt naturally or use Add book: Title | Author | Chapters | Domain");
+      if (!adv.activeBook) {
+        await sendTelegramText(env, "No books in syllabus queue.");
+        return;
+      }
+      const chLbl = adv.activeBook.chapter_count ? `Ch 1/${adv.activeBook.chapter_count}` : "Ch 1";
+      const prefix = adv.at_end ? "Already at final syllabus book:" : "Moved to next book:";
+      await sendTelegramText(env, `${prefix}\n#${adv.book_number} "${adv.activeBook.title}" by ${adv.activeBook.author} — ${chLbl}. Send /library to draft now.`);
       return;
     }
 
@@ -3433,7 +3743,9 @@ async function handleTelegramUpdate(update, env, origin) {
         await sendTelegramText(env, "No active draft found to patch. Send a topic first.");
         return;
       }
-      const expectedSc = currentDraft.content_kind === "book_chapter" ? 6 : 5;
+      const expectedSc = Array.isArray(currentDraft.video_script) && currentDraft.video_script.length
+        ? currentDraft.video_script.length
+        : (currentDraft.content_kind === "book_chapter" ? 10 : 8);
       await sendTelegramText(env, `Applying 2-second patch (${direct.patch_scenes ? `scene ${direct.patch_scenes}` : direct.patch_range})...`);
       const editPrompt = `Apply ONLY this targeted tweak to the draft JSON and return the COMPLETE updated draft JSON (EXACTLY ${expectedSc} scenes, keep untouched scenes verbatim):
 Tweak target: ${direct.patch_scenes ? `Scene ${direct.patch_scenes}` : `Time range ${direct.patch_range}`}
@@ -3480,7 +3792,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
         return;
       }
       if (parsedBook.intent === "draft_book_now" && parsedBook.book_title) {
-        const res = await startOnDemandBookChapterJob(env, origin, parsedBook, currentDraft);
+        const res = await startOnDemandBookChapterJob(env, origin, parsedBook, currentDraft, { mutateSyllabus: false, advancesCursor: false });
         if (res.ok) {
           const overrideBits = [
             parsedBook.visual_look_override ? `Look: ${res.resolved_theme}` : "",
@@ -3490,7 +3802,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
           ].filter(Boolean).join(" · ");
           await sendTelegramText(
             env,
-            `Knowledge Book Studio started (isolated 16:9 · 75-110s arc):\n` +
+            `Hidden Library Book Studio started (isolated 16:9 · 180-270s · 0 Tavily):\n` +
             `"${res.title}" — ${res.author} · Chapter ${res.chapter_number}${res.chapter_title ? ` (${res.chapter_title})` : ""}\n` +
             `Domain: ${res.domain}` +
             (overrideBits ? `\n${overrideBits}` : "") +
@@ -4450,7 +4762,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     await env.VIDEO_DRAFTS.put(`book_master_map:${payload.book_id}`, JSON.stringify(payload.book_master_map));
     draft.book_master_map = payload.book_master_map;
   }
-  if (isBookPayload && (payload.book_id || draft.book_id) && env.VIDEO_DRAFTS) {
+  if (isBookPayload && !draft.is_custom_book && (payload.book_id || draft.book_id) && env.VIDEO_DRAFTS) {
     const targetBookId = payload.book_id || draft.book_id;
     const updatedBook = await updateBookInSyllabus(env, targetBookId, (b) => {
       const mapped = b.lifecycle_stage === "candidate"
@@ -4683,7 +4995,9 @@ function normalizeDraft(input, sources, options = {}) {
       visual_query: String(scene?.visual_query || "editorial documentary architecture").slice(0, 200),
       voice_cue: VALID_VOICE_CUES.has(String(scene?.voice_cue || "").trim().toLowerCase())
         ? String(scene.voice_cue).trim().toLowerCase()
-        : (index === 0 ? "dark_hook" : (index === incomingScenes.length - 1 ? "debate_cta" : "proof_cold")),
+        : (isBook
+          ? (index === 0 ? "dark_hook" : (index === incomingScenes.length - 1 ? "leverage_punch" : (index < Math.max(2, Math.floor(incomingScenes.length / 2)) ? "origin_reveal" : "proof_cold")))
+          : (index === 0 ? "dark_hook" : (index === incomingScenes.length - 1 ? "debate_cta" : "proof_cold"))),
       tone_accent: scene?.tone_accent === "crimson" ? "crimson" : "gold",
       metric_badge: String(scene?.metric_badge || "").slice(0, 32),
       explainer: scene?.explainer && typeof scene.explainer === "object" ? scene.explainer : null,
@@ -4769,8 +5083,13 @@ function normalizeDraft(input, sources, options = {}) {
   const wordCount = countWords(spokenAll);
   let pacingNote = "";
   if (isBook) {
-    if (wordCount < 380) pacingNote = `Pacing note: ${wordCount} spoken words may land under 180s (target 420-650 words for 180-270s masterclass).`;
-    else if (wordCount > 680) pacingNote = `Pacing note: ${wordCount} spoken words may approach/exceed 285s hard cap (target 420-650 words).`;
+    const notes = [];
+    if (incomingScenes.length < 8 || incomingScenes.length > 12) {
+      notes.push(`${incomingScenes.length} scenes (target 8-12 scenes)`);
+    }
+    if (wordCount < 420) notes.push(`${wordCount} words may land under 180s (target 420-650 words for 180-270s masterclass)`);
+    else if (wordCount > 650) notes.push(`${wordCount} words may approach/exceed 285s hard cap (target 420-650 words)`);
+    if (notes.length) pacingNote = `Pacing note: ${notes.join(" · ")}.`;
   } else if (wordCount > 410) {
     pacingNote = `Pacing note: ${wordCount} spoken words may approach the 148.0s Reel ceiling (target 140-360 words).`;
   }
@@ -4851,7 +5170,10 @@ function normalizeDraft(input, sources, options = {}) {
     untangled_reality: trimCleanBoundary(input.untangled_reality || previousDraft?.untangled_reality || "", 420),
     tactical_teaching: resolvedTactical,
     execution_move_24h: resolvedMove24h,
-    self_assessment_cta: String(input.self_assessment_cta || previousDraft?.self_assessment_cta || "").slice(0, 140),
+    self_assessment_cta: isBook ? "" : String(input.self_assessment_cta || previousDraft?.self_assessment_cta || "").slice(0, 140),
+    advances_cursor: isBook ? (typeof input.advances_cursor === "boolean" ? input.advances_cursor : (typeof previousDraft?.advances_cursor === "boolean" ? previousDraft.advances_cursor : false)) : false,
+    is_custom_book: isBook ? Boolean(input.is_custom_book ?? previousDraft?.is_custom_book ?? false) : false,
+    book_studio_validation: isBook ? (input.book_studio_validation || previousDraft?.book_studio_validation || null) : undefined,
     book_id: String(input.book_id || previousDraft?.book_id || "").slice(0, 80),
     book_title: resolvedBookTitle,
     book_author: resolvedBookAuthor,
@@ -4914,7 +5236,38 @@ function normalizeDraft(input, sources, options = {}) {
           date_pill: isBogusOrEpochDate(s.date_pill || pub, s.url) ? pub : String(s.date_pill || pub),
         };
       }),
-      verified_claims: normalizeStringArray(rawVer.verified_claims ?? previousDraft?.verification?.verified_claims, 15, 320),
+      verified_claims: (() => {
+        const rawClaims = rawVer.verified_claims ?? previousDraft?.verification?.verified_claims;
+        if (!Array.isArray(rawClaims)) return [];
+        return rawClaims
+          .map((item) => (item && typeof item === "object" ? (item.claim || item.fact || item.text || "") : item))
+          .map((x) => trimCleanBoundary(String(x || ""), 320))
+          .filter(Boolean)
+          .slice(0, 15);
+      })(),
+      verified_claim_sources: (() => {
+        const explicitMaps = Array.isArray(rawVer.verified_claim_sources)
+          ? rawVer.verified_claim_sources
+          : (Array.isArray(previousDraft?.verification?.verified_claim_sources) ? previousDraft.verification.verified_claim_sources : []);
+        const objMaps = Array.isArray(rawVer.verified_claims)
+          ? rawVer.verified_claims
+            .filter((item) => item && typeof item === "object" && (item.claim || item.fact || item.text))
+            .map((item) => ({
+              claim: trimCleanBoundary(String(item.claim || item.fact || item.text || ""), 320),
+              source_id: String(item.source_id || "").trim(),
+              publisher: String(item.publisher || "").trim(),
+              url: String(item.url || item.source_url || "").trim(),
+              published_date: String(item.published_date || item.date || "").trim(),
+            }))
+          : [];
+        return (explicitMaps.length ? explicitMaps : objMaps).slice(0, 15).map((m) => ({
+          claim: trimCleanBoundary(String(m?.claim || ""), 320),
+          source_id: String(m?.source_id || "").trim(),
+          publisher: String(m?.publisher || "").trim(),
+          url: String(m?.url || m?.source_url || "").trim(),
+          published_date: String(m?.published_date || m?.date || "").trim(),
+        })).filter((m) => m.claim);
+      })(),
       unverified_claims: normalizeStringArray(rawVer.unverified_claims ?? previousDraft?.verification?.unverified_claims, 10, 260),
       contradictions: deduplicateCaveats(normalizeStringArray(rawVer.contradictions ?? previousDraft?.verification?.contradictions, 8, 280)),
       limitations_and_uncertainty: limitations,
@@ -5007,7 +5360,7 @@ function buildExecutiveCard(draft, { isUpdate = false, note = "" } = {}) {
       "",
       `HOOK (0–5s):\n${hook}`,
       "",
-      `6-BEAT EPISODE FLOW (${draft.metadata?.spoken_words || 0} words · 16:9 · 75-110s target):${pacingLine}\n${sceneLines.join("\n")}`,
+      `5-BEAT MASTERCLASS FLOW (${draft.metadata?.spoken_words || 0} words · 16:9 · 180-270s target):${pacingLine}\n${sceneLines.join("\n")}`,
       ...(draft.tactical_teaching?.name ? ["", `LAW CARD: ${draft.tactical_teaching.name} — ${draft.tactical_teaching.rule || ""}`] : []),
       ...(draft.execution_move_24h ? [`24H MOVE: ${draft.execution_move_24h}`] : []),
       "",
@@ -5132,9 +5485,9 @@ async function triggerGithubRender(env, draft, patchOptions = {}) {
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
   const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
   const compact = compactDraftForGithubRender(draft);
-  const validLen = compact?.content_kind === "book_chapter" ? 6 : 5;
-  if (!Array.isArray(compact?.video_script) || compact.video_script.length !== validLen) {
-    throw new Error(`Current draft does not have ${validLen} valid video scenes.`);
+  const scLen = Array.isArray(compact?.video_script) ? compact.video_script.length : 0;
+  if (scLen < 5 || scLen > 12) {
+    throw new Error(`Current draft must have 5-12 valid video scenes (got ${scLen}).`);
   }
   const clientPayload = { draft: compact };
   if (patchOptions?.patch) {
@@ -5848,14 +6201,75 @@ function buildBriefPdf(draft) {
     });
     y -= 8;
 
-    // SECTION 3: VERIFIED DATA LEDGER (claim + domain + publish date + clickable URL + verbatim excerpt)
+    // SECTION 3: VERIFIED DATA LEDGER (claim + exact matched source ref/publisher/date/URL — never defaults to sources[0])
     section("3. VERIFIED DATA LEDGER");
+    const canonClaimUrl = (u) => {
+      const raw = String(u || "").trim();
+      if (!/^https?:\/\//i.test(raw)) return "";
+      try {
+        const p = new URL(raw);
+        return `${p.hostname.toLowerCase().replace(/^www\./, "")}${p.pathname.replace(/\/+$/, "")}`;
+      } catch {
+        return raw.toLowerCase().replace(/\/+$/, "");
+      }
+    };
+    const claimMappings = Array.isArray(draft.verification?.verified_claim_sources)
+      ? draft.verification.verified_claim_sources
+      : [];
+    const resolveClaimSourceIndex = (claimEntry) => {
+      const cText = String(claimEntry && typeof claimEntry === "object" ? (claimEntry.claim || claimEntry.fact || claimEntry.text || "") : claimEntry || "").trim();
+      const normC = cText.toLowerCase().replace(/\s+/g, " ");
+      const explicitMap = claimMappings.find((m) => String(m?.claim || "").trim().toLowerCase().replace(/\s+/g, " ") === normC) || null;
+      const reqUrl = String((claimEntry && typeof claimEntry === "object" ? (claimEntry.url || claimEntry.source_url) : "") || explicitMap?.url || "").trim();
+      const reqId = String((claimEntry && typeof claimEntry === "object" ? claimEntry.source_id : "") || explicitMap?.source_id || "").trim();
+      if (reqUrl) {
+        const target = canonClaimUrl(reqUrl);
+        const uIdx = sources.findIndex((s) => canonClaimUrl(s?.url || "") === target);
+        if (uIdx >= 0) return uIdx;
+      }
+      if (reqId) {
+        const idIdx = sources.findIndex((s) => String(s?.source_id || "").trim() === reqId);
+        if (idIdx >= 0) return idIdx;
+      }
+      // Explicit URL inside claim text
+      const lowC = cText.toLowerCase();
+      const urlMatches = lowC.match(/https?:\/\/[^\s)\]>]+/g) || [];
+      for (const um of urlMatches) {
+        const target = canonClaimUrl(um.replace(/[.,;:]+$/, ""));
+        const uIdx = sources.findIndex((s) => canonClaimUrl(s?.url || "") === target);
+        if (uIdx >= 0) return uIdx;
+      }
+      // Unambiguous publisher/hostname match inside claim text (longest match wins; never defaults to sources[0])
+      const hostHits = [];
+      sources.forEach((s, sIdx) => {
+        const pub = String(s?.publisher || "").trim().toLowerCase().replace(/^www\./, "");
+        const host = publisherFromUrl(s?.url || "").toLowerCase().replace(/^www\./, "");
+        const toks = [...new Set([pub, host].filter((t) => t.length >= 4))];
+        for (const tok of toks) {
+          if (lowC.includes(tok)) {
+            hostHits.push({ len: tok.length, idx: sIdx });
+            break;
+          }
+        }
+      });
+      if (hostHits.length) {
+        hostHits.sort((a, b) => b.len - a.len);
+        const topLen = hostHits[0].len;
+        const winners = hostHits.filter((h) => h.len === topLen);
+        if (winners.length === 1) return winners[0].idx;
+      }
+      return -1;
+    };
     const vClaims = draft.verification?.verified_claims || [];
     if (vClaims.length) {
       vClaims.slice(0, 10).forEach((c, i) => {
-        const sMatch = sources[Math.min(i, Math.max(0, sources.length - 1))];
-        const pub = sMatch ? `${sMatch.publisher || "Source"} (${safeDisplaySourceDate(sMatch)})` : "Source pending";
-        para(`[${i + 1}] ${c} — [${pub}]`, { indent: 4, size: 7.9 });
+        const cLabel = typeof c === "object" ? (c.claim || c.fact || c.text || "") : String(c || "");
+        const matchedIdx = resolveClaimSourceIndex(c);
+        const sMatch = matchedIdx >= 0 ? sources[matchedIdx] : null;
+        const pubTag = sMatch
+          ? `Ref #${matchedIdx + 1}: ${sMatch.publisher || "Source"} (${safeDisplaySourceDate(sMatch)})`
+          : "Source unlinked";
+        para(`[${i + 1}] ${cLabel} — [${pubTag}]`, { indent: 4, size: 7.9, linkUrl: sMatch?.url || "" });
       });
     } else {
       para("No isolated claim list supplied — review full source entries below.", { size: 7.9, color: [0.36, 0.36, 0.36] });
@@ -5918,22 +6332,36 @@ function buildBriefPdf(draft) {
     }
     y -= 4;
 
-    // SECTION 7: DATA QUALITY INSPECTOR AUDIT STAMP
-    const stampH = 74;
-    ensureSpace(stampH + 40);
+    // SECTION 7: DATA QUALITY INSPECTOR AUDIT STAMP (wrapped cleanly — never clips mid-sentence!)
+    const scoreTxt = typeof insp.score === "number" ? `${insp.score.toFixed(1)} / 10` : "Pending (Deterministic)";
+    const verdictTxt = insp.verdict || "PASS_DETERMINISTIC";
+    const modelLines = wrapText(sanitizePdfText(`Step A: ${insp.step_a_model || "unset"} | Step B: ${insp.step_b_model || "deterministic"}`), 96);
+    const statsLines = wrapText(sanitizePdfText(`Tavily Credits: ${tavUsed}/3  |  Claims Checked: ${insp.verified_claims_count ?? vClaims.length}  |  Auto-Patches: ${insp.patches_count ?? 0}  |  Weak Blogs Stripped: ${insp.weak_blogs_stripped ?? 0}`), 94);
+    const rawVerdict = insp.summary_verdict || "Independent verification stamp attached before human approval.";
+    const noteLines = wrapText(sanitizePdfText(rawVerdict), 96);
+    const stampH = 26 + modelLines.length * 10.0 + 4 + statsLines.length * 10.0 + 4 + noteLines.length * 10.0 + 12;
+    ensureSpace(stampH + 50);
     section("7. DATA QUALITY INSPECTOR AUDIT STAMP");
     const stampBg = (typeof insp.score === "number" && insp.score >= 7.5) ? "0.935 0.968 0.945" : "0.985 0.960 0.910";
     const stampBorder = (typeof insp.score === "number" && insp.score >= 7.5) ? "0.18 0.46 0.28" : "0.72 0.48 0.10";
     stream += `${stampBg} rg\n${MX} ${y - stampH + 6} ${CW} ${stampH} re f\n${stampBorder} RG\n1.0 w\n${MX} ${y - stampH + 6} ${CW} ${stampH} re S\n`;
-    const scoreTxt = typeof insp.score === "number" ? `${insp.score.toFixed(1)} / 10` : "Pending (Deterministic)";
-    const verdictTxt = insp.verdict || "PASS_DETERMINISTIC";
-    const modelTxt = `Step A: ${insp.step_a_model || "unset"} | Step B: ${insp.step_b_model || "deterministic"}`;
-    const statsTxt = `Tavily Credits: ${tavUsed}/3  |  Claims Checked: ${insp.verified_claims_count ?? vClaims.length}  |  Auto-Patches: ${insp.patches_count ?? 0}  |  Weak Blogs Stripped: ${insp.weak_blogs_stripped ?? 0}`;
-    const noteTxt = sanitizePdfText(insp.summary_verdict || "Independent verification stamp attached before human approval.").slice(0, 96);
-    stream += pdfText("/F2", 8.6, MX + 12, y - 8, sanitizePdfText(`AUDIT STAMP: ${verdictTxt}  |  CONFIDENCE SCORE: ${scoreTxt}`), [0.08, 0.22, 0.12]);
-    stream += pdfText("/F1", 7.3, MX + 12, y - 24, sanitizePdfText(modelTxt).slice(0, 96), [0.20, 0.24, 0.22]);
-    stream += pdfText("/F2", 7.3, MX + 12, y - 38, sanitizePdfText(statsTxt).slice(0, 98), [0.16, 0.18, 0.17]);
-    stream += pdfText("/F1", 7.2, MX + 12, y - 52, noteTxt, [0.26, 0.28, 0.27]);
+    let sy = y - 10;
+    stream += pdfText("/F2", 8.6, MX + 12, sy, sanitizePdfText(`AUDIT STAMP: ${verdictTxt}  |  CONFIDENCE SCORE: ${scoreTxt}`), [0.08, 0.22, 0.12]);
+    sy -= 15;
+    for (const ln of modelLines) {
+      stream += pdfText("/F1", 7.3, MX + 12, sy, ln, [0.20, 0.24, 0.22]);
+      sy -= 10.0;
+    }
+    sy -= 4;
+    for (const ln of statsLines) {
+      stream += pdfText("/F2", 7.3, MX + 12, sy, ln, [0.16, 0.18, 0.17]);
+      sy -= 10.0;
+    }
+    sy -= 4;
+    for (const ln of noteLines) {
+      stream += pdfText("/F1", 7.2, MX + 12, sy, ln, [0.26, 0.28, 0.27]);
+      sy -= 10.0;
+    }
     y -= stampH + 8;
   }
 
