@@ -334,27 +334,168 @@ BANNED_CLICHES = [
     "paradigm shift",
 ]
 
-DOMAIN_TIER1_PRIMARY = {
-    "citigroup.com", "citi.com", "jpmorgan.com", "jpmorganchase.com", "rbi.org.in",
-    "sebi.gov.in", "pib.gov.in", "imf.org", "oecd.org", "worldbank.org", "bis.org",
-    "sec.gov", "federalreserve.gov", "nber.org", "cea.nic.in", "powermin.gov.in",
-    "finmin.nic.in", "mospi.gov.in", "nature.com", "science.org", "arxiv.org",
-    "iea.org", "ecb.europa.eu", "bankofengland.co.uk", "imf.org", "ssrn.com",
+DOMAIN_TIER0_REGULATORY_EXCHANGE = {
+    "bseindia.com", "nseindia.com", "rbi.org.in", "sebi.gov.in", "pib.gov.in",
+    "meity.gov.in", "mospi.gov.in", "niti.gov.in", "sec.gov", "imf.org",
+    "worldbank.org", "weforum.org", "bis.org", "oecd.org", "who.int",
+    "federalreserve.gov", "ecb.europa.eu", "bankofengland.co.uk", "cea.nic.in",
+    "powermin.gov.in", "finmin.nic.in",
+}
+DOMAIN_TIER1_PRIMARY = DOMAIN_TIER0_REGULATORY_EXCHANGE | {
+    "citigroup.com", "citi.com", "jpmorgan.com", "jpmorganchase.com",
+    "nber.org", "nature.com", "science.org", "arxiv.org", "iea.org", "ssrn.com",
+    "stanford.edu", "hai.stanford.edu", "mit.edu", "nasscom.in", "icrier.org",
 }
 DOMAIN_TIER2_INSTITUTIONAL = {
-    "reuters.com", "bloomberg.com", "ft.com", "economist.com", "livemint.com",
-    "business-standard.com", "thehindu.com", "economictimes.indiatimes.com",
-    "cnbc.com", "apnews.com", "wsj.com", "bbc.com", "mckinsey.com", "bcg.com",
-    "goldmansachs.com", "morganstanley.com", "pwc.com", "deloitte.com", "brookings.edu",
-    "carnegieendowment.org", "indianexpress.com", "moneycontrol.com", "hbr.org",
+    "reuters.com", "bloomberg.com", "ft.com", "wsj.com", "economist.com",
+    "cnbc.com", "apnews.com", "bbc.com", "theguardian.com", "techcrunch.com",
+    "theverge.com", "wired.com", "arstechnica.com", "technologyreview.com",
+    "economictimes.indiatimes.com", "livemint.com", "moneycontrol.com",
+    "business-standard.com", "thehindubusinessline.com", "thehindu.com",
+    "indianexpress.com", "financialexpress.com", "the-ken.com", "inc42.com",
+    "entrackr.com", "gartner.com", "mckinsey.com", "bcg.com", "bain.com",
+    "deloitte.com", "pwc.com", "ey.com", "kpmg.com", "goldmansachs.com",
+    "morganstanley.com", "brookings.edu", "carnegieendowment.org", "hbr.org",
 }
 DOMAIN_TIER3_DEMOTED = {
-    "quintedge.com", "note.com", "linkedin.com", "medium.com", "ensureias.com",
-    "legacyias.com", "drishtiias.com", "scribd.com", "quora.com", "slideshare.net",
-    "geeksforgeeks.org", "brainly.in", "toppr.com", "substack.com",
+    "youtube.com", "youtu.be", "dev.to", "linkedin.com", "reddit.com",
+    "quora.com", "medium.com", "github.io", "plainenglish.io", "facebook.com",
+    "instagram.com", "x.com", "twitter.com", "tiktok.com", "threads.net",
+    "pinterest.com", "businessplusai.com", "dailyaiibite.com", "substack.com",
+    "quintedge.com", "note.com", "ensureias.com", "legacyias.com",
+    "drishtiias.com", "scribd.com", "slideshare.net", "blogspot.com",
+    "wordpress.com", "geeksforgeeks.org", "brainly.in", "toppr.com",
+    "maliktimes.in", "heynatively.com", "satpudametro.com", "murtimall.com",
+    "papersadda.com", "tech.getinfotoyou.com",
 }
 
+OFFICIAL_TECH_AI_DOMAINS = (
+    "openai.com", "anthropic.com", "blog.google", "deepmind.google", "ai.google",
+    "abc.xyz", "microsoft.com", "blogs.microsoft.com", "about.fb.com", "ai.meta.com",
+    "apple.com", "aboutamazon.com", "nvidia.com", "nvidianews.nvidia.com",
+    "tesla.com", "x.ai", "mistral.ai", "huggingface.co", "cloudflare.com",
+    "github.blog", "stripe.com", "ibm.com", "oracle.com", "salesforce.com",
+    "amd.com", "intel.com", "qualcomm.com", "aws.amazon.com", "perplexity.ai",
+)
+OFFICIAL_INDIAN_ENTERPRISE_DOMAINS = (
+    "tcs.com", "infosys.com", "wipro.com", "hcltech.com", "techmahindra.com",
+    "mahindra.com", "tatamotors.com", "tata.com", "ril.com", "jio.com",
+    "adani.com", "bajajfinserv.in", "hdfcbank.com", "icicibank.com", "sbi.co.in",
+    "larsentoubro.com", "marutisuzuki.com", "zomato.com", "swiggy.com",
+    "zerodha.com", "razorpay.com", "olaelectric.com", "bharti.in", "airtel.in",
+)
+OFFICIAL_ENTITY_DOMAIN_MAP: list[tuple[str, tuple[str, ...]]] = [
+    (r"\b(?:tech\s+mahindra|techmahindra)\b", ("techmahindra.com", "mahindra.com")),
+    (r"\bmahindra\b", ("mahindra.com",)),
+    (r"\b(?:google|gemini|alphabet|deepmind)\b", ("blog.google", "deepmind.google", "abc.xyz", "ai.google")),
+    (r"\b(?:chatgpt|openai|gpt-?\d)\b", ("openai.com",)),
+    (r"\b(?:claude|anthropic)\b", ("anthropic.com",)),
+    (r"\b(?:microsoft|azure|copilot)\b", ("microsoft.com", "blogs.microsoft.com")),
+    (r"\b(?:meta|llama|zuckerberg)\b", ("about.fb.com", "ai.meta.com")),
+    (r"\bapple\b", ("apple.com",)),
+    (r"\b(?:aws|amazon\s+web\s+services)\b", ("aws.amazon.com", "aboutamazon.com")),
+    (r"\bamazon\b", ("aboutamazon.com", "aws.amazon.com")),
+    (r"\bnvidia\b", ("nvidia.com", "nvidianews.nvidia.com")),
+    (r"\btesla\b", ("tesla.com",)),
+    (r"\b(?:x\.ai|xai|grok)\b", ("x.ai",)),
+    (r"\bmistral\b", ("mistral.ai",)),
+    (r"\bhugging\s*face\b", ("huggingface.co",)),
+    (r"\bcloudflare\b", ("cloudflare.com",)),
+    (r"\bgithub\b", ("github.blog",)),
+    (r"\bstripe\b", ("stripe.com",)),
+    (r"\bibm\b", ("ibm.com",)),
+    (r"\boracle\b", ("oracle.com",)),
+    (r"\bsalesforce\b", ("salesforce.com",)),
+    (r"\bamd\b", ("amd.com",)),
+    (r"\bintel\b", ("intel.com",)),
+    (r"\bqualcomm\b", ("qualcomm.com",)),
+    (r"\bperplexity\b", ("perplexity.ai",)),
+    (r"\b(?:tcs|tata\s+consultancy)\b", ("tcs.com",)),
+    (r"\binfosys\b", ("infosys.com",)),
+    (r"\bwipro\b", ("wipro.com",)),
+    (r"\bhcl(?:\s*tech)?\b", ("hcltech.com",)),
+    (r"\btata\s+motors\b", ("tatamotors.com", "tata.com")),
+    (r"\btata\b", ("tata.com",)),
+    (r"\b(?:reliance|ril)\b", ("ril.com", "jio.com")),
+    (r"\bjio\b", ("jio.com", "ril.com")),
+    (r"\badani\b", ("adani.com",)),
+    (r"\bbajaj(?:\s+finserv)?\b", ("bajajfinserv.in",)),
+    (r"\bhdfc(?:\s+bank)?\b", ("hdfcbank.com",)),
+    (r"\bicici(?:\s+bank)?\b", ("icicibank.com",)),
+    (r"\b(?:sbi|state\s+bank)\b", ("sbi.co.in",)),
+    (r"\b(?:l&t|larsen)\b", ("larsentoubro.com",)),
+    (r"\bmaruti(?:\s+suzuki)?\b", ("marutisuzuki.com",)),
+    (r"\bzomato\b", ("zomato.com",)),
+    (r"\bswiggy\b", ("swiggy.com",)),
+    (r"\bzerodha\b", ("zerodha.com",)),
+    (r"\brazorpay\b", ("razorpay.com",)),
+    (r"\bola\s*electric\b", ("olaelectric.com",)),
+    (r"\b(?:airtel|bharti)\b", ("airtel.in", "bharti.in")),
+    (r"\brbi\b", ("rbi.org.in",)),
+    (r"\bsebi\b", ("sebi.gov.in",)),
+    (r"\bbse\b", ("bseindia.com",)),
+    (r"\bnse\b", ("nseindia.com",)),
+    (r"\bsec\b", ("sec.gov",)),
+    (r"\bpib\b", ("pib.gov.in",)),
+    (r"\bmeity\b", ("meity.gov.in",)),
+    (r"\bmospi\b", ("mospi.gov.in",)),
+    (r"\bniti\s*aayog\b", ("niti.gov.in",)),
+    (r"\bimf\b", ("imf.org",)),
+    (r"\bworld\s+bank\b", ("worldbank.org",)),
+    (r"\b(?:wef|world\s+economic\s+forum)\b", ("weforum.org",)),
+    (r"\bbis\b", ("bis.org",)),
+    (r"\boecd\b", ("oecd.org",)),
+    (r"\bwho\b", ("who.int",)),
+    (r"\bnasscom\b", ("nasscom.in",)),
+    (r"\bicrier\b", ("icrier.org",)),
+]
+
 DEFAULT_WORKER_ORIGIN_ALLOWLIST = ("video.peacefulife0.workers.dev",)
+
+
+def _normalize_domain(value: str) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        host = urlparse(raw).hostname or ""
+    else:
+        host = raw.split("/")[0].split("?")[0].split("#")[0].split(":")[0]
+    host = host.strip(".").removeprefix("www.")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,24}", host):
+        return ""
+    return host
+
+
+def _is_blacklisted_domain(url_or_host: str) -> bool:
+    host = _normalize_domain(url_or_host)
+    if not host:
+        return False
+    return any(host == d or host.endswith("." + d) for d in DOMAIN_TIER3_DEMOTED)
+
+
+def resolve_official_domains(text: str, extra_domains: list[str] | None = None, *, limit: int = 24) -> list[str]:
+    """Deterministically resolve official company/AI-lab/regulator domains + sanitize LLM-proposed domains."""
+    resolved: list[str] = []
+    seen: set[str] = set()
+
+    def _add(dom: str) -> None:
+        nd = _normalize_domain(dom)
+        if not nd or nd in seen or _is_blacklisted_domain(nd):
+            return
+        seen.add(nd)
+        resolved.append(nd)
+
+    low = str(text or "").lower()
+    for pat, domains in OFFICIAL_ENTITY_DOMAIN_MAP:
+        if re.search(pat, low):
+            for d in domains:
+                _add(d)
+
+    for d in (extra_domains or []):
+        _add(str(d))
+
+    return resolved[:limit]
 
 
 def validate_worker_origin(origin: str) -> str:
@@ -371,13 +512,18 @@ def validate_worker_origin(origin: str) -> str:
     raise ValueError(f"worker_origin host '{host}' not in allowlist")
 
 
-def score_domain_authority(url: str) -> int:
-    """P1-01: Rank primary institutions above coaching/SEO blogs (e.g. quintedge.com)."""
+def score_domain_authority(url: str, official_domains: list[str] | set[str] | None = None) -> int:
+    """v5.4.1: Tier-0 Primary (>=10) for matched official company/regulator domains, -8 for blacklisted/weak blogs."""
     host = (urlparse(str(url or "")).hostname or "").lower().removeprefix("www.")
     if not host:
         return 0
     if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER3_DEMOTED):
         return -8
+    norm_official = {_normalize_domain(d) for d in (official_domains or ()) if _normalize_domain(d)}
+    if norm_official and any(host == d or host.endswith("." + d) for d in norm_official):
+        return 12
+    if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER0_REGULATORY_EXCHANGE):
+        return 11
     if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER1_PRIMARY):
         return 10
     if host.endswith((".gov", ".gov.in", ".nic.in", ".edu", ".ac.in", ".int")):
@@ -561,14 +707,23 @@ def save_research_dossier(
     date_prefix = NOW_UTC.strftime("%Y-%m-%d")
     out_path = archive_dir / f"{date_prefix}_{safe_nid}.json"
 
+    official_domains = list(draft.get("target_official_domains") or [])
+    surviving_urls = {_canonical_url(str(s.get("url") or "")) for s in sources if _canonical_url(str(s.get("url") or ""))}
     cutout_quotes = []
     for s in draft.get("video_script") or []:
         cut = s.get("article_cutout") or {}
         if cut.get("show") and cut.get("highlight_quote"):
+            cut_url = str(cut.get("url") or "")
+            cut_pub = str(cut.get("publisher") or "")
+            cut_canon = _canonical_url(cut_url)
+            if _is_blacklisted_domain(cut_url) or _is_blacklisted_domain(cut_pub):
+                continue
+            if surviving_urls and cut_canon and cut_canon not in surviving_urls:
+                continue
             cutout_quotes.append({
-                "publisher": cut.get("publisher", ""),
+                "publisher": cut_pub,
                 "published_date": cut.get("published_date") or cut.get("date") or "Date unverified",
-                "url": cut.get("url", ""),
+                "url": cut_url,
                 "highlight_quote": cut.get("highlight_quote", ""),
                 "highlight_phrase": cut.get("highlight_phrase", ""),
             })
@@ -586,6 +741,7 @@ def save_research_dossier(
         "language": (draft.get("metadata") or {}).get("language", "hinglish"),
         "recency_mode": draft.get("recency_mode", ""),
         "recency_label": draft.get("recency_label", ""),
+        "target_official_domains": official_domains,
         "headline": (draft.get("editorial") or {}).get("headline", ""),
         "summary": (draft.get("editorial") or {}).get("summary", ""),
         "why_it_matters": (draft.get("editorial") or {}).get("why_it_matters", ""),
@@ -613,7 +769,7 @@ def save_research_dossier(
             {
                 "source_id": s.get("source_id", ""),
                 "source_kind": s.get("source_kind", "WEB"),
-                "authority_score": s.get("authority_score", score_domain_authority(str(s.get("url") or ""))),
+                "authority_score": s.get("authority_score", score_domain_authority(str(s.get("url") or ""), official_domains=official_domains)),
                 "publisher": s.get("publisher", ""),
                 "title": s.get("title", ""),
                 "url": s.get("url", ""),
@@ -1323,55 +1479,128 @@ def dedupe_sources(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 TAVILY_MAX_CREDITS_PER_RUN = 3
+TAVILY_MAX_INCLUDE_DOMAINS = 100
 TAVILY_EXCLUDE_DOMAINS = [
+    "youtube.com",
+    "youtu.be",
+    "dev.to",
+    "linkedin.com",
+    "reddit.com",
+    "quora.com",
+    "medium.com",
     "github.io",
     "plainenglish.io",
-    "medium.com",
+    "facebook.com",
+    "instagram.com",
+    "x.com",
+    "twitter.com",
+    "tiktok.com",
+    "threads.net",
+    "pinterest.com",
     "businessplusai.com",
     "dailyaiibite.com",
     "substack.com",
-    "quora.com",
-    "reddit.com",
     "scribd.com",
     "slideshare.net",
+    "blogspot.com",
+    "wordpress.com",
+    "maliktimes.in",
+    "heynatively.com",
+    "satpudametro.com",
+    "murtimall.com",
+    "papersadda.com",
+    "tech.getinfotoyou.com",
 ]
 TAVILY_TIER1_PRIORITY_DOMAINS = [
-    "reuters.com", "bloomberg.com", "ft.com", "economictimes.indiatimes.com",
-    "livemint.com", "moneycontrol.com", "gartner.com", "mckinsey.com",
-    "rbi.org.in", "sebi.gov.in", "sec.gov", "imf.org", "worldbank.org",
-    "business-standard.com", "thehindu.com",
+    # Tier-1 Global & Indian Business, Tech & Policy Press
+    "reuters.com", "bloomberg.com", "ft.com", "wsj.com", "economist.com", "cnbc.com",
+    "apnews.com", "bbc.com", "theguardian.com",
+    "economictimes.indiatimes.com", "livemint.com", "moneycontrol.com",
+    "business-standard.com", "thehindubusinessline.com", "thehindu.com",
+    "indianexpress.com", "financialexpress.com", "the-ken.com", "inc42.com", "entrackr.com",
+    "techcrunch.com", "theverge.com", "wired.com", "arstechnica.com", "technologyreview.com",
+    # Tier-1 Research, Consulting & Academic
+    "gartner.com", "mckinsey.com", "bcg.com", "bain.com", "deloitte.com",
+    "pwc.com", "ey.com", "kpmg.com", "nasscom.in", "icrier.org",
+    "arxiv.org", "nature.com", "science.org", "stanford.edu", "hai.stanford.edu", "mit.edu",
+    # Exchanges, Regulators & Official Filings
+    "bseindia.com", "nseindia.com", "rbi.org.in", "sebi.gov.in", "pib.gov.in",
+    "meity.gov.in", "mospi.gov.in", "niti.gov.in", "sec.gov",
+    "imf.org", "worldbank.org", "weforum.org", "bis.org", "oecd.org", "who.int",
 ]
 
 
 def _build_exclude_domains(user_urls: list[str]) -> list[str]:
-    user_hosts = {urlparse(u).netloc.lower().replace("www.", "") for u in (user_urls or []) if u.startswith("http")}
+    user_hosts = {_normalize_domain(u) for u in (user_urls or []) if str(u).startswith("http")}
+    user_hosts.discard("")
     return [d for d in TAVILY_EXCLUDE_DOMAINS if not any(h == d or h.endswith("." + d) for h in user_hosts)]
 
 
-def plan_tavily_queries(origin: str, token: str, topic: str, pillar: dict[str, Any], recency: dict[str, Any]) -> tuple[str, str]:
-    """Stage 1 Research Director: plan 2 surgical basic Tavily queries (2 credits total)."""
+def _build_query1_include_domains(official_domains: list[str] | None = None, *, limit: int = TAVILY_MAX_INCLUDE_DOMAINS) -> list[str]:
+    """Prepend resolved Tier-0 official domains ahead of Tier-1 whitelist, strictly <= 100 domains."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for d in list(official_domains or ()) + TAVILY_TIER1_PRIORITY_DOMAINS:
+        nd = _normalize_domain(d)
+        if not nd or nd in seen or _is_blacklisted_domain(nd):
+            continue
+        seen.add(nd)
+        out.append(nd)
+        if len(out) >= min(limit, TAVILY_MAX_INCLUDE_DOMAINS):
+            break
+    return out
+
+
+def plan_tavily_research(
+    origin: str,
+    token: str,
+    topic: str,
+    pillar: dict[str, Any],
+    recency: dict[str, Any],
+) -> tuple[str, str, list[str]]:
+    """Stage 1 Research Director: plan 2 surgical basic Tavily queries + target_official_domains."""
     yr = NOW_UTC.year
     fallback_q1 = f"{topic} {yr} primary data statistics India global comparison"
     fallback_q2 = f"{topic} {yr - 3} {yr - 1} baseline layoffs risks criticism counter evidence"
+    llm_domains: list[str] = []
+    q1, q2 = fallback_q1, fallback_q2
     try:
         prompt = (
             f"Plan EXACTLY 2 surgical web-search queries for Tavily basic search (current year: {yr}).\n"
             f"TOPIC: {topic}\n"
             f"NICHE: {pillar['name']} — {pillar['focus']}\n"
             f"RECENCY: {recency['label']}\n\n"
+            "If the topic mentions any specific company, AI lab, product, or institution "
+            "(e.g., Google/Gemini, OpenAI/ChatGPT, Anthropic/Claude, Mahindra, TCS, Infosys, Zoho, SpaceX), "
+            "output its exact official corporate/newsroom/blog/docs/investor-relations domains in `target_official_domains`.\n"
+            "NEVER include social/video/blog sites (youtube.com, dev.to, linkedin.com, medium.com, reddit.com, substack.com).\n"
             "Return STRICT JSON ONLY:\n"
-            '{"query_1_current": "<=16 words: 2026 primary numbers + India vs Global or A vs B comparison",'
-            ' "query_2_counter": "<=16 words: 2023-2025 baseline + counter-evidence, layoffs, failure modes, or criticism"}'
+            '{"query_1_current": "<=16 words: 2026 primary numbers + official announcement/filing if entity-specific",'
+            ' "query_2_counter": "<=16 words: 2023-2025 baseline + counter-evidence, layoffs, failure modes, or criticism",'
+            ' "target_official_domains": ["example.com"]}'
         )
         res = call_worker(origin, token, "gemini", {"prompt": prompt, "mode": "fast", "response_json": True, "max_output_tokens": 512}, timeout=40)
         parsed = res.get("parsed") or {}
-        q1 = str(parsed.get("query_1_current") or "").strip()[:220]
-        q2 = str(parsed.get("query_2_counter") or "").strip()[:220]
-        if q1 and q2:
-            return q1, q2
+        cand_q1 = str(parsed.get("query_1_current") or "").strip()[:220]
+        cand_q2 = str(parsed.get("query_2_counter") or "").strip()[:220]
+        if cand_q1 and cand_q2:
+            q1, q2 = cand_q1, cand_q2
+        raw_doms = parsed.get("target_official_domains")
+        if isinstance(raw_doms, list):
+            llm_domains = [str(d) for d in raw_doms if d]
     except Exception as exc:
         print(f"Research Director fallback ({exc.__class__.__name__}) — using deterministic 2-query plan.")
-    return fallback_q1[:220], fallback_q2[:220]
+
+    official_domains = resolve_official_domains(topic, extra_domains=llm_domains)
+    if official_domains and not re.search(r"\b(official|announcement|filing|earnings|press\s+release|report)\b", q1, flags=re.IGNORECASE):
+        q1 = f"{q1} official announcement earnings filing press release"[:240]
+    return q1[:240], q2[:220], official_domains
+
+
+def plan_tavily_queries(origin: str, token: str, topic: str, pillar: dict[str, Any], recency: dict[str, Any]) -> tuple[str, str]:
+    """Backwards-compatible 2-tuple wrapper around `plan_tavily_research`."""
+    q1, q2, _ = plan_tavily_research(origin, token, topic, pillar, recency)
+    return q1, q2
 
 
 def gather_multiplatform_sources(
@@ -1380,12 +1609,14 @@ def gather_multiplatform_sources(
     job: dict[str, Any],
     pillar: dict[str, Any],
     recency: dict[str, Any],
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[list[dict[str, Any]], int, list[str]]:
     _SUPADATA_STATE["used"] = 0
     creation_mode = str(job.get("creation_mode") or "topic")
     topic = str(job.get("topic") or "").strip()
     custom_script = str(job.get("custom_script") or "").strip()
     user_urls = [str(u) for u in (job.get("source_urls") or []) if str(u).startswith("http")]
+    user_hosts = {_normalize_domain(u) for u in user_urls}
+    user_hosts.discard("")
 
     # Optional zero-credit official RSS topic radar on scheduled auto runs
     if not topic and job.get("is_scheduled"):
@@ -1403,20 +1634,34 @@ def gather_multiplatform_sources(
     if not topic:
         topic = pillar["search_seed"]
 
-    # v5.4 Zero-Waste Tavily Hard Cap: MAX 3 credits per run (2 basic searches + 1 conditional basic extract <=5 URLs!)
+    # v5.4.1 Zero-Waste Tavily Hard Cap: MAX 3 credits per run
     tavily_credits = 0
     exclude_domains = _build_exclude_domains(user_urls)
     search_topic = custom_script[:180] if creation_mode == "script_verbatim" and custom_script else topic
     primary_list: list[dict[str, Any]] = []
     counter_list: list[dict[str, Any]] = []
-    video_list: list[dict[str, Any]] = []
     user_list: list[dict[str, Any]] = []
 
-    q1, q2 = plan_tavily_queries(origin, token, search_topic, pillar, recency)
+    q1, q2, official_domains = plan_tavily_research(origin, token, search_topic, pillar, recency)
+    q1_include_domains = _build_query1_include_domains(official_domains, limit=TAVILY_MAX_INCLUDE_DOMAINS)
     q1_time_range = "month" if recency.get("mode") == "news" else "year"
 
-    # Query 1 (1 credit — basic, current 2026 data & India vs Global / A vs B comparisons)
-    print(f"Tavily Query 1/2 (basic, 1 cr cap {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q1[:78]}'")
+    def _is_acceptable(item: dict[str, Any]) -> bool:
+        u = str(item.get("url") or "")
+        host = _normalize_domain(u)
+        if not u:
+            return False
+        if host and any(host == uh or host.endswith("." + uh) for uh in user_hosts):
+            return True
+        if _is_blacklisted_domain(u):
+            return False
+        return score_domain_authority(u, official_domains=official_domains) >= 0
+
+    # Query 1 (1 credit — basic, forced Tier-0 official + Tier-1 press/regulator include_domains <= 100)
+    print(
+        f"Tavily Query 1/2 (basic, include_domains={len(q1_include_domains)}, "
+        f"official={official_domains[:6]}, cap {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q1[:78]}'"
+    )
     p1 = call_worker(origin, token, "tavily-search", {
         "query": q1,
         "max_results": 8,
@@ -1426,17 +1671,19 @@ def gather_multiplatform_sources(
         "include_raw_content": "markdown",
         "include_published_date": True,
         "include_usage": True,
+        "include_domains": q1_include_domains,
         "exclude_domains": exclude_domains,
         "filter_by_published_date": recency["filter_by_published_date"],
     })
     tavily_credits += int(p1.get("usage_credits") or 1)
     for r in (p1.get("results") or []):
         r["pass_origin"] = "primary"
-        primary_list.append(r)
+        if _is_acceptable(r):
+            primary_list.append(r)
 
-    # Query 2 (1 credit — basic, 2023-2025 baseline + counter-evidence/layoffs/failure modes)
+    # Query 2 (1 credit — basic, independent counter-evidence + 2023-2025 baseline; exclude_domains ONLY)
     if creation_mode != "script_verbatim" and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
-        print(f"Tavily Query 2/2 (basic, baseline+counter, {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q2[:78]}'")
+        print(f"Tavily Query 2/2 (basic, baseline+counter, exclude_only={len(exclude_domains)}, {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q2[:78]}'")
         p2 = call_worker(origin, token, "tavily-search", {
             "query": q2,
             "max_results": 6,
@@ -1450,12 +1697,47 @@ def gather_multiplatform_sources(
         tavily_credits += int(p2.get("usage_credits") or 1)
         for r in (p2.get("results") or []):
             r["pass_origin"] = "counter_evidence"
-            counter_list.append(r)
+            if _is_acceptable(r):
+                counter_list.append(r)
+
+    def _is_tier0_to_2(item: dict[str, Any]) -> bool:
+        u = str(item.get("url") or "")
+        return (not _is_blacklisted_domain(u)) and score_domain_authority(u, official_domains=official_domains) >= 4
+
+    # Conditional Credit 3A: If Q1+Q2 yielded < 2 non-blacklisted Tier-0/1/2 sources, use Credit 3 as a Tier-1 fallback search!
+    tier_hits = sum(1 for it in (primary_list + counter_list) if _is_tier0_to_2(it))
+    used_fallback_search = False
+    if tier_hits < 2 and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
+        used_fallback_search = True
+        yr_cur = str(NOW_UTC.year)
+        yr_prev = str(NOW_UTC.year - 1)
+        yr_tokens = " ".join(y for y in (yr_cur, yr_prev) if y not in search_topic)
+        fb_query = re.sub(r"\s+", " ", f"{search_topic} {yr_tokens} data report analysis").strip()[:220]
+        print(f"Tavily Credit 3/3 (Tier-1 fallback search — only {tier_hits} Tier-1/2 hits from Q1+Q2): '{fb_query[:78]}'")
+        try:
+            p3 = call_worker(origin, token, "tavily-search", {
+                "query": fb_query,
+                "max_results": 8,
+                "search_depth": "basic",
+                "topic": "general",
+                "include_raw_content": "markdown",
+                "include_published_date": True,
+                "include_usage": True,
+                "include_domains": q1_include_domains,
+                "exclude_domains": exclude_domains,
+            })
+            tavily_credits += int(p3.get("usage_credits") or 1)
+            for r in (p3.get("results") or []):
+                r["pass_origin"] = "tier1_fallback"
+                if _is_acceptable(r):
+                    primary_list.append(r)
+        except Exception as exc:
+            print(f"Tavily Tier-1 fallback search skipped ({exc.__class__.__name__})")
 
     def _rank_key(item: dict[str, Any]) -> tuple[int, int, int]:
         url_str = str(item.get("url") or "").lower()
-        tier1_bonus = 1 if any(d in url_str for d in TAVILY_TIER1_PRIORITY_DOMAINS) else 0
-        auth = score_domain_authority(url_str)
+        auth = score_domain_authority(url_str, official_domains=official_domains)
+        tier1_bonus = 1 if auth >= 5 else 0
         has_date = 1 if normalize_date_str(str(item.get("published_date") or ""))[0] else 0
         return (tier1_bonus, auth, has_date)
 
@@ -1471,20 +1753,20 @@ def gather_multiplatform_sources(
             break
         collected.append(extra)
 
-    # Optional Credit 3 (Conditional ONLY!): Tavily /extract basic (up to 5 curated Tier-1 URLs = 1 credit)
+    # Conditional Credit 3B (ONLY if fallback search wasn't needed!): Tavily /extract basic (<=5 curated Tier-1 URLs)
     rich_body_hits = sum(
         1 for it in collected[:5]
         if len(str(it.get("deep_excerpt") or it.get("raw_content") or it.get("excerpt") or "")) >= 600
     )
     need_extract = (rich_body_hits < 2) or bool(user_urls)
-    if need_extract and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
+    if (not used_fallback_search) and need_extract and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
         extract_candidates: list[str] = []
         for u in user_urls:
-            if not extract_youtube_video_id(u) and u not in extract_candidates:
+            if not extract_youtube_video_id(u) and not _is_blacklisted_domain(u) and u not in extract_candidates:
                 extract_candidates.append(u)
         for item in collected:
             u = str(item.get("url") or "")
-            if u and not extract_youtube_video_id(u) and u not in extract_candidates:
+            if u and not extract_youtube_video_id(u) and not _is_blacklisted_domain(u) and u not in extract_candidates:
                 extract_candidates.append(u)
             if len(extract_candidates) >= 5:
                 break
@@ -1518,7 +1800,7 @@ def gather_multiplatform_sources(
                         })
             except Exception as exc:
                 print(f"Tavily extract skipped ({exc.__class__.__name__})")
-    else:
+    elif not used_fallback_search:
         print(f"Tavily Credit 3 saved! ({rich_body_hits} hits already have rich markdown body; credits={tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN})")
 
     # Carry any inline markdown raw_content returned by basic search into deep_excerpt
@@ -1546,18 +1828,22 @@ def gather_multiplatform_sources(
         })
 
     deduped = dedupe_sources(collected)[:12]
-    print(f"Tavily credits used: {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN} | excluded={len(exclude_domains)} weak domains | supadata={_SUPADATA_STATE['used']}/{SUPADATA_CALLS_CAP}")
+    print(
+        f"Tavily credits used: {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN} | "
+        f"include_domains={len(q1_include_domains)} | official={official_domains} | "
+        f"excluded={len(exclude_domains)} weak domains | supadata={_SUPADATA_STATE['used']}/{SUPADATA_CALLS_CAP}"
+    )
     print("Pass 5: Running 5-layer real publication date extraction chain...")
     verified: list[dict[str, Any]] = []
     for item in deduped:
         enriched = extract_verified_source_date(item, recency_mode=recency["mode"], allow_network=True)
-        enriched["authority_score"] = score_domain_authority(str(enriched.get("url") or ""))
+        enriched["authority_score"] = score_domain_authority(str(enriched.get("url") or ""), official_domains=official_domains)
         print(
             f"  [{enriched['source_id']}] ({enriched.get('pass_origin', 'primary')}, auth={enriched['authority_score']}) {enriched['source_kind']} | {enriched['published_date']} "
             f"(layer={enriched['date_layer']}{', updated=' + enriched['date_updated'] if enriched['date_updated'] else ''}) | {enriched['publisher']}"
         )
         verified.append(enriched)
-    return verified, tavily_credits
+    return verified, tavily_credits, official_domains
 
 
 # ---------------------------------------------------------------------------
@@ -1792,6 +2078,16 @@ Return STRICT JSON only:
   "event": {{ ... }},
   "editorial": {{ ... }},
   "cross_domain_chain": [],
+  "narrative_trap": "Common surface misreading challenged by verified evidence",
+  "signal": "Single crisp verified core signal",
+  "untangled_reality": "Reconciled reality underneath the headline",
+  "tactical_teaching": {{"name": "Memorable rule name", "rule": "1 crisp actionable sentence"}},
+  "execution_move_24h": "One concrete move a viewer can execute within 24 hours",
+  "self_assessment_cta": "Short 1-word debate prompt",
+  "comparison_rows": [
+    {{"metric": "Metric / Aspect", "baseline_or_old": "2023-2025 baseline", "current_2026": "2026 live reading", "delta_or_takeaway": "Key delta / India takeaway", "dimension": "Metric / Aspect", "baseline_2023_2025": "2023-2025 baseline", "india_angle": "India parallel", "global_angle": "Global benchmark"}}
+  ],
+  "viewer_takeaway_6_12m": "Concrete 6-12 month practical implication for Indian professionals/builders/investors",
   "verification": {{
     "verified_claims": [],
     "unverified_claims": [],
@@ -1898,6 +2194,9 @@ Return STRICT JSON only:
         if isinstance(cut, dict) and cut.get("show"):
             src = src_by_id.get(str(cut.get("source_id") or "").strip())
             if src:
+                if _is_blacklisted_domain(str(src.get("url") or "")) or str(src.get("source_kind") or "").upper() == "VIDEO":
+                    s["article_cutout"] = {"show": False}
+                    continue
                 cut["source_kind"] = src.get("source_kind", "WEB")
                 cut["source_type"] = src.get("source_type", "article")
                 cut["publisher"] = src.get("publisher")
@@ -1918,6 +2217,9 @@ Return STRICT JSON only:
         ver["confidence"] = audit["confidence"]
     if not ver.get("contradictions") and audit.get("contradictions"):
         ver["contradictions"] = audit["contradictions"]
+
+    from data_inspector import ensure_amplified_dossier_fields
+    ensure_amplified_dossier_fields(final_draft, sources, audit=audit, flow=flow)
 
     pron_notes = detect_pronunciation_notes(final_draft)
     if pron_notes:
@@ -2327,10 +2629,10 @@ def main() -> None:
         history_resp = call_worker(origin, token, "story-history", {})
         history = history_resp.get("history") or []
 
-        sources, tavily_credits = gather_multiplatform_sources(origin, token, job, pillar, recency)
+        sources, tavily_credits, official_domains = gather_multiplatform_sources(origin, token, job, pillar, recency)
         dur_tier = select_duration_tier(str(job.get("topic") or ""), str(job.get("user_instructions") or ""), len(sources))
         print(
-            f"Gathered {len(sources)} unique sources | tier={dur_tier['tier']} ({dur_tier['min_words']}-{dur_tier['max_words']}w) | "
+            f"Gathered {len(sources)} unique sources | official_domains={official_domains} | tier={dur_tier['tier']} ({dur_tier['min_words']}-{dur_tier['max_words']}w) | "
             f"counter_evidence: {sum(1 for s in sources if s.get('pass_origin') == 'counter_evidence')} | "
             f"verified dates: {sum(1 for s in sources if s.get('date_status') == 'verified')} | "
             f"videos with captions: {sum(1 for s in sources if s.get('transcript_excerpt'))}"
@@ -2342,6 +2644,7 @@ def main() -> None:
         # 80/20 routing arbitrage receipt: lightweight theme pre-tag on fast_chain
         routing_log = ["deterministic:recency_and_tier(0)", "deterministic:domain_tiering(0)"]
         draft = run_three_pass_gemini(origin, token, {**job, "duration_tier": dur_tier}, pillar, recency, sources, history)
+        draft["target_official_domains"] = official_domains
         routing_log.extend(["deep_chain:evidence_audit", "deep_chain:flow_and_matrix", "deep_chain:art_director", "fast_chain:audit_rewrite"])
         draft["duration_tier"] = dur_tier["tier"]
         draft["routing_receipt"] = routing_log
@@ -2349,7 +2652,7 @@ def main() -> None:
         draft["tavily_credits_used"] = tavily_credits
         print(f"ROUTING RECEIPT: {routing_log} | Tavily credits: {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}")
 
-        # v5.4 Independent GitHub Actions Data Quality Inspector (Groq 2-step live verification + CF env.AI fallback!)
+        # v5.4.1 Independent GitHub Actions Data Quality Inspector (resilient Step A + zero-hallucination Step B)
         from data_inspector import run_inspection
         draft, sources, inspector_report = run_inspection(
             draft,
@@ -2358,9 +2661,11 @@ def main() -> None:
             worker_origin=origin,
             worker_token=token,
             user_urls=list(job.get("source_urls") or []),
+            official_domains=official_domains,
             report_path=Path("inspection_report.json"),
         )
-        print(f"Data Inspector stamped: score={inspector_report['score']}/10 verdict={inspector_report['verdict']}")
+        tavily_credits = int(inspector_report.get("tavily_credits_used", tavily_credits) or tavily_credits)
+        print(f"Data Inspector stamped: score={inspector_report['score']}/10 verdict={inspector_report['verdict']} tavily={tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}")
 
         dup = compute_duplicate_overlap(
             str((draft.get("editorial") or {}).get("headline") or ""),

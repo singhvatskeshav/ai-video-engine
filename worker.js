@@ -920,6 +920,7 @@ export default {
               mode: body.mode === "fast" ? "fast" : "deep",
               responseJson: false,
               maxOutputTokens: maxTokens,
+              googleSearchGrounding: Boolean(body.google_search_grounding),
             });
           return json({
             ok: true,
@@ -4356,10 +4357,17 @@ function normalizeDraft(input, sources, options = {}) {
     const cutout = scene?.article_cutout || {};
     const reqId = String(cutout.source_id || "").trim();
     const src = reqId ? sourceById.get(reqId) : null;
-    const showCutout = Boolean(src && cutout.show !== false);
+    const srcKind = src ? classifySourceKind(src, resolvedRecencyMode) : "WEB";
+    const srcHost = src ? publisherFromUrl(src.url || "").toLowerCase() : "";
+    const isNonArticleCutout = Boolean(
+      src && (
+        srcKind === "VIDEO"
+        || /(youtube\.com|youtu\.be|dev\.to|linkedin\.com|reddit\.com|quora\.com|medium\.com|github\.io|plainenglish\.io|facebook\.com|instagram\.com|x\.com|twitter\.com|tiktok\.com|threads\.net|substack\.com|maliktimes\.in|heynatively\.com|satpudametro\.com|murtimall\.com|papersadda\.com)/i.test(srcHost)
+      ),
+    );
+    const showCutout = Boolean(src && cutout.show !== false && !isNonArticleCutout);
     const quote = normalizeExcerptText(String(cutout.highlight_quote || src?.excerpt || "")).slice(0, 280);
     const phrase = normalizeExcerptText(String(cutout.highlight_phrase || "")).slice(0, 100);
-    const srcKind = src ? classifySourceKind(src, resolvedRecencyMode) : "WEB";
     const pubDate = src ? (
       src.published_date && !/^date not provided$/i.test(String(src.published_date)) && !isBogusOrEpochDate(src.published_date, src.url)
         ? String(src.published_date)
@@ -4406,31 +4414,39 @@ function normalizeDraft(input, sources, options = {}) {
   });
 
   if (sourceList.length && !normalizedScenes.some((s) => s.article_cutout.show)) {
-    const src = sourceList[0];
-    const srcKind = classifySourceKind(src, resolvedRecencyMode);
-    const pubDate = src.published_date && !/^date not provided$/i.test(String(src.published_date)) && !isBogusOrEpochDate(src.published_date, src.url)
-      ? String(src.published_date)
-      : normalizeSourceDate(src.published_date, src.url, src.excerpt, resolvedRecencyMode);
-    const attachIdx = isBook ? 3 : 1;
-    normalizedScenes[attachIdx].article_cutout = {
-      show: true,
-      source_id: src.source_id,
-      source_type: srcKind === "VIDEO" ? "video" : "article",
-      source_kind: srcKind,
-      cutout_type: "proof_crop",
-      publisher: src.publisher,
-      headline: src.title,
-      date: pubDate,
-      published_date: pubDate,
-      date_updated: String(src.date_updated || ""),
-      date_pill: isBogusOrEpochDate(src.date_pill || pubDate, src.url) ? pubDate : String(src.date_pill || pubDate),
-      date_layer: String(src.date_layer || ""),
-      url: src.url,
-      highlight_quote: normalizeExcerptText(String(src.excerpt || "")).slice(0, 260),
-      highlight_phrase: "",
-      callout_value: "",
-      callout_label: "",
-    };
+    const src = sourceList.find((cand) => {
+      const k = classifySourceKind(cand, resolvedRecencyMode);
+      const h = publisherFromUrl(cand?.url || "").toLowerCase();
+      return k !== "VIDEO"
+        && authorityTierRank(cand?.url || "") < 3
+        && !/(youtube\.com|youtu\.be|dev\.to|linkedin\.com|reddit\.com|quora\.com|medium\.com|github\.io|plainenglish\.io|facebook\.com|instagram\.com|x\.com|twitter\.com|tiktok\.com|threads\.net|substack\.com|maliktimes\.in|heynatively\.com|satpudametro\.com|murtimall\.com|papersadda\.com)/i.test(h);
+    });
+    if (src) {
+      const srcKind = classifySourceKind(src, resolvedRecencyMode);
+      const pubDate = src.published_date && !/^date not provided$/i.test(String(src.published_date)) && !isBogusOrEpochDate(src.published_date, src.url)
+        ? String(src.published_date)
+        : normalizeSourceDate(src.published_date, src.url, src.excerpt, resolvedRecencyMode);
+      const attachIdx = isBook ? 3 : 1;
+      normalizedScenes[attachIdx].article_cutout = {
+        show: true,
+        source_id: src.source_id,
+        source_type: srcKind === "VIDEO" ? "video" : "article",
+        source_kind: srcKind,
+        cutout_type: "proof_crop",
+        publisher: src.publisher,
+        headline: src.title,
+        date: pubDate,
+        published_date: pubDate,
+        date_updated: String(src.date_updated || ""),
+        date_pill: isBogusOrEpochDate(src.date_pill || pubDate, src.url) ? pubDate : String(src.date_pill || pubDate),
+        date_layer: String(src.date_layer || ""),
+        url: src.url,
+        highlight_quote: normalizeExcerptText(String(src.excerpt || "")).slice(0, 260),
+        highlight_phrase: "",
+        callout_value: "",
+        callout_label: "",
+      };
+    }
   }
   // v5.4: Enforce 1-2 cutout scenes per Reel (never >2)
   if (!isBook) {
@@ -4522,6 +4538,9 @@ function normalizeDraft(input, sources, options = {}) {
     music_mood: musicPick.music_mood,
     tavily_credits_used: Number(input.tavily_credits_used ?? input.tavily_credits_est ?? previousDraft?.tavily_credits_used ?? 0) || 0,
     inspector_audit: (input.inspector_audit && typeof input.inspector_audit === "object") ? input.inspector_audit : (previousDraft?.inspector_audit || null),
+    target_official_domains: Array.isArray(input.target_official_domains)
+      ? input.target_official_domains.slice(0, 24).map(String)
+      : (Array.isArray(previousDraft?.target_official_domains) ? previousDraft.target_official_domains : []),
     comparison_rows: Array.isArray(input.comparison_rows) ? input.comparison_rows.slice(0, 6) : (Array.isArray(previousDraft?.comparison_rows) ? previousDraft.comparison_rows : []),
     viewer_takeaway_6_12m: trimCleanBoundary(input.viewer_takeaway_6_12m || previousDraft?.viewer_takeaway_6_12m || "", 420),
     pillar_id: isBook ? null : resolvedPillarId,
@@ -5056,8 +5075,9 @@ function delayMs(ms) {
 async function callGeminiWithFallback(env, prompt, options = {}) {
   requireBindings(env, ["GEMINI_API_KEY"]);
   const apiKey = trimEnv(env.GEMINI_API_KEY);
-  const { mode = "deep", responseJson = true, maxOutputTokens = 8192 } = options;
+  const { mode = "deep", responseJson = true, maxOutputTokens = 8192, googleSearchGrounding = false } = options;
   const effectiveMaxTokens = responseJson ? Math.max(8192, maxOutputTokens) : maxOutputTokens;
+  const useSearchTool = Boolean(googleSearchGrounding && !responseJson);
   const attempts = [];
   let discoveredModels = [];
 
@@ -5083,6 +5103,7 @@ async function callGeminiWithFallback(env, prompt, options = {}) {
           signal: AbortSignal.timeout(15000),
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
+            ...(useSearchTool ? { tools: [{ google_search: {} }] } : {}),
             generationConfig: {
               temperature: mode === "fast" ? 0.2 : 0.35,
               maxOutputTokens: effectiveMaxTokens,
@@ -5207,13 +5228,13 @@ function buildDossierFilename(draft) {
 
 function authorityTierLabel(url) {
   const host = publisherFromUrl(url).toLowerCase();
-  if (/(citigroup|citi|jpmorgan|rbi\.org\.in|sebi\.gov\.in|pib\.gov\.in|imf\.org|oecd\.org|worldbank\.org|sec\.gov|federalreserve|nber\.org|cea\.nic\.in|iea\.org|arxiv\.org|\.gov$|\.gov\.in$|\.nic\.in$|\.edu$)/i.test(host)) {
+  if (/(citigroup|citi|jpmorgan|bseindia\.com|nseindia\.com|rbi\.org\.in|sebi\.gov\.in|pib\.gov\.in|meity\.gov\.in|mospi\.gov\.in|niti\.gov\.in|imf\.org|oecd\.org|worldbank\.org|weforum\.org|bis\.org|who\.int|sec\.gov|federalreserve|nber\.org|cea\.nic\.in|iea\.org|arxiv\.org|\.gov$|\.gov\.in$|\.nic\.in$|\.edu$)/i.test(host)) {
     return "Tier 1 Primary";
   }
-  if (/(reuters|bloomberg|ft\.com|economist|livemint|business-standard|thehindu|economictimes|cnbc|apnews|wsj|bbc|mckinsey|bcg|goldmansachs|morganstanley|hbr\.org|stanford\.edu|mitpress|\.org$)/i.test(host)) {
+  if (/(reuters|bloomberg|ft\.com|economist|livemint|business-standard|thehindu|economictimes|cnbc|apnews|wsj|bbc|theguardian|techcrunch|theverge|wired|arstechnica|technologyreview|financialexpress|indianexpress|the-ken|inc42|entrackr|mckinsey|bcg|bain|deloitte|pwc|ey\.com|kpmg|gartner|nasscom|icrier|goldmansachs|morganstanley|hbr\.org|stanford\.edu|mitpress|\.org$)/i.test(host)) {
     return "Tier 2 Institutional";
   }
-  if (/(x\.com|twitter\.com|instagram\.com|facebook\.com|tiktok\.com|threads\.net|reddit\.com|quintedge|note\.com|linkedin|medium|scribd|quora|ensureias|legacyias)/i.test(host)) {
+  if (/(youtube\.com|youtu\.be|dev\.to|x\.com|twitter\.com|instagram\.com|facebook\.com|tiktok\.com|threads\.net|reddit\.com|quintedge|note\.com|linkedin|medium|github\.io|plainenglish\.io|substack\.com|scribd|quora|ensureias|legacyias|maliktimes\.in|heynatively\.com|satpudametro\.com|murtimall\.com|papersadda\.com|tech\.getinfotoyou\.com)/i.test(host)) {
     return "Tier 3 Demoted";
   }
   return "General Web";
@@ -5500,10 +5521,10 @@ function buildBriefPdf(draft) {
     y -= 18;
     compRows.forEach((row, ri) => {
       const cells = [
-        sanitizePdfText(row.dimension || "Factor"),
-        sanitizePdfText(row.baseline_2023_2025 || row.baseline || "Baseline N/A"),
+        sanitizePdfText(row.dimension || row.metric || "Factor"),
+        sanitizePdfText(row.baseline_2023_2025 || row.baseline_or_old || row.baseline || "Baseline N/A"),
         sanitizePdfText(row.current_2026 || row.current || "2026 N/A"),
-        sanitizePdfText(row.india_angle || row.india || "India N/A"),
+        sanitizePdfText(row.india_angle || row.delta_or_takeaway || row.india || "India N/A"),
         sanitizePdfText(row.global_angle || row.global || "Global N/A"),
       ];
       const wrapped = cells.map((c, ci) => wrapText(c, Math.max(12, Math.floor(colW[ci] / 4.2))).slice(0, 3));

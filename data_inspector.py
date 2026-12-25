@@ -1,33 +1,42 @@
 #!/usr/bin/env python3
-"""Independent Data Quality Inspector for Engine 1 v5.4 (GitHub Actions).
+"""Independent Data Quality Inspector for Engine 1 v5.4.1 (GitHub Actions).
 
 Runs AFTER Gemini synthesizes the Master Research JSON + draft script and BEFORE
 delivering the Amplified A4 Dossier PDF or Telegram preview.
 
-Active Dec 2026 Free-Tier Live Verification Protocol (0 Extra Tavily Credits):
+Resilient Live Verification Protocol (v5.4.1):
 - Step A — Independent Real-Time Web Re-Verification (NO `response_format`, compact <4,500 tokens):
-  Groq `openai/gpt-oss-120b` (fallback `openai/gpt-oss-20b` on HTTP 429) with
-  `tools=[{"type": "browser_search"}]`.
+  1. Groq `openai/gpt-oss-120b` (`tools=[{"type": "browser_search"}]`, `tool_choice="required"`) with 1 retry on 5xx/429.
+  2. Groq `openai/gpt-oss-20b` (`tools=[{"type": "browser_search"}]`, `tool_choice="required"`).
+  3. Fallback 2 (zero extra keys): Gemini API with Google Search Grounding (`tools=[{"google_search": {}}]`, plain text)
+     OR 1 Tier-1 Tavily verification query if `tavily_credits_used < 3`.
 - Step B — Structured Modification & Patcher (JSON mode, NO `browser_search`):
   Groq `qwen/qwen3.8-27b` -> fallback `openai/gpt-oss-120b` -> fallback Cloudflare Worker
   signed `/api/research-step/ai-patch` (`@cf/openai/gpt-oss-120b`).
+  HARD GROUNDING GUARD: If Step A returned NO live verification results, Step B is barred
+  both by prompt AND deterministically from introducing any new numbers/statistics absent
+  from verified `sources` / `verified_claims`.
 
-Auto-applies structured patches if confidence score < 7.5/10 and re-validates once.
 Always enforces:
-- Weak-blog stripping (github.io, plainenglish.io, medium.com, businessplusai.com, dailyaiibite.com, substack.com)
+- Tier-0 protection for matched `target_official_domains` and official regulators/exchanges.
+- Weak/social/video domain stripping + sync-pruning of BOTH `sources` AND `verified_excerpts` / `article_cutout`.
+- Non-empty amplified Reel dossier fields (`comparison_rows`, `viewer_takeaway_6_12m`,
+  `narrative_trap`, `signal`, `untangled_reality`, `execution_move_24h`).
 - Explicit spoken 1-word comment CTA in final scene ("Neeche comment mein 1 word likho.")
-- Full 1-sentence debate PINNED COMMENT ending with the two 1-word choices
+- Full 1-sentence debate PINNED COMMENT ending with the two 1-word choices.
 - GitHub Actions `::group::` logs, `inspection_report.json`, and `$GITHUB_STEP_SUMMARY` Markdown table.
 """
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import hmac
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -35,35 +44,197 @@ from urllib.parse import urlparse
 import requests
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_REST_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 STEP_A_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
+GEMINI_GROUNDING_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
 STEP_B_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b")
 MIN_PASS_SCORE = 7.5
-MAX_STEP_A_CHARS = 14000  # Strictly < ~4,500 tokens for Groq 8K TPM free tier!
+MAX_STEP_A_CHARS = 12000  # Strictly < ~4,000 tokens for Groq 8K TPM free tier (leaves room for 2,048 completion tokens).
+TAVILY_MAX_CREDITS_PER_RUN = 3
 
-WEAK_BLOG_DOMAINS = (
+NON_ARTICLE_OR_SOCIAL_DOMAINS = (
+    "youtube.com",
+    "youtu.be",
+    "dev.to",
+    "linkedin.com",
+    "reddit.com",
+    "quora.com",
+    "medium.com",
     "github.io",
     "plainenglish.io",
-    "medium.com",
+    "facebook.com",
+    "instagram.com",
+    "x.com",
+    "twitter.com",
+    "tiktok.com",
+    "threads.net",
+    "pinterest.com",
+)
+
+WEAK_BLOG_DOMAINS = NON_ARTICLE_OR_SOCIAL_DOMAINS + (
     "businessplusai.com",
     "dailyaiibite.com",
     "substack.com",
-    "quora.com",
-    "reddit.com",
     "scribd.com",
     "slideshare.net",
+    "blogspot.com",
+    "wordpress.com",
+    "geeksforgeeks.org",
+    "brainly.in",
+    "toppr.com",
+    "quintedge.com",
+    "note.com",
+    "ensureias.com",
+    "legacyias.com",
+    "drishtiias.com",
+    "maliktimes.in",
+    "heynatively.com",
+    "satpudametro.com",
+    "murtimall.com",
+    "papersadda.com",
+    "tech.getinfotoyou.com",
 )
 
+TIER0_PROTECTED_DOMAINS = (
+    "bseindia.com",
+    "nseindia.com",
+    "rbi.org.in",
+    "sebi.gov.in",
+    "pib.gov.in",
+    "meity.gov.in",
+    "mospi.gov.in",
+    "niti.gov.in",
+    "sec.gov",
+    "imf.org",
+    "worldbank.org",
+    "weforum.org",
+    "bis.org",
+    "oecd.org",
+    "who.int",
+    "federalreserve.gov",
+    "ecb.europa.eu",
+    "bankofengland.co.uk",
+    "cea.nic.in",
+    "powermin.gov.in",
+    "finmin.nic.in",
+)
 
-def _is_weak_domain(url: str, allowed_user_domains: set[str] | None = None) -> bool:
+TIER1_FALLBACK_DOMAINS = (
+    "reuters.com",
+    "bloomberg.com",
+    "ft.com",
+    "cnbc.com",
+    "economictimes.indiatimes.com",
+    "livemint.com",
+    "moneycontrol.com",
+    "business-standard.com",
+    "thehindubusinessline.com",
+    "thehindu.com",
+    "gartner.com",
+    "mckinsey.com",
+    "nasscom.in",
+    "icrier.org",
+    "rbi.org.in",
+    "sebi.gov.in",
+    "bseindia.com",
+    "nseindia.com",
+    "sec.gov",
+    "pib.gov.in",
+    "techcrunch.com",
+    "theverge.com",
+    "wired.com",
+)
+
+_SAFE_SMALL_NUMS = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "24"}
+_SAFE_CONTEXT_YEARS = {"2020", "2021", "2022", "2023", "2024", "2025", "2026", "2027"}
+
+
+def _normalize_domain(value: str) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        host = urlparse(raw).hostname or ""
+    else:
+        host = raw.split("/")[0].split("?")[0].split("#")[0].split(":")[0]
+    host = host.strip(".").removeprefix("www.")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,24}", host):
+        return ""
+    return host
+
+
+def _host_from_url(url_or_host: str) -> str:
+    raw = str(url_or_host or "").strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        try:
+            return (urlparse(raw).hostname or "").lower().removeprefix("www.")
+        except Exception:
+            return ""
+    return _normalize_domain(raw)
+
+
+def _canonical_url(url: str) -> str:
     try:
-        host = urlparse(str(url or "")).netloc.lower().replace("www.", "")
+        parsed = urlparse(str(url or "").strip().lower())
     except Exception:
+        return ""
+    host = (parsed.hostname or "").removeprefix("www.")
+    path = parsed.path.rstrip("/")
+    return f"{host}{path}" if host else ""
+
+
+def _host_matches_any(host: str, domains: tuple[str, ...] | set[str]) -> bool:
+    if not host or not domains:
         return False
+    return any(host == d or host.endswith("." + d) for d in domains if d)
+
+
+def _is_non_article_domain(url_or_host: str) -> bool:
+    host = _host_from_url(url_or_host)
+    return _host_matches_any(host, NON_ARTICLE_OR_SOCIAL_DOMAINS)
+
+
+def _is_protected_official_domain(url_or_host: str, official_domains: set[str] | None = None) -> bool:
+    host = _host_from_url(url_or_host)
     if not host:
         return False
-    if allowed_user_domains and any(host == d or host.endswith("." + d) for d in allowed_user_domains):
+    # Blacklisted social/video/blog platforms can NEVER be protected as official sources.
+    if _host_matches_any(host, WEAK_BLOG_DOMAINS):
         return False
-    return any(host == bad or host.endswith("." + bad) for bad in WEAK_BLOG_DOMAINS)
+    if _host_matches_any(host, TIER0_PROTECTED_DOMAINS):
+        return True
+    if host.endswith((".gov", ".gov.in", ".nic.in")):
+        return True
+    norm_official = {_normalize_domain(d) for d in (official_domains or set()) if _normalize_domain(d)}
+    return _host_matches_any(host, norm_official)
+
+
+def _is_weak_domain(
+    url: str,
+    allowed_user_domains: set[str] | None = None,
+    official_domains: set[str] | None = None,
+) -> bool:
+    host = _host_from_url(url)
+    if not host:
+        return False
+    if _is_protected_official_domain(host, official_domains):
+        return False
+    if allowed_user_domains and _host_matches_any(host, allowed_user_domains):
+        return False
+    return _host_matches_any(host, WEAK_BLOG_DOMAINS)
+
+
+def _sanitize_error_body(text: str, limit: int = 240) -> str:
+    clean = str(text or "")
+    clean = re.sub(r"gsk_[A-Za-z0-9_-]+", "[REDACTED_GROQ_KEY]", clean)
+    clean = re.sub(r"AIza[A-Za-z0-9_-]+", "[REDACTED_GOOGLE_KEY]", clean)
+    clean = re.sub(r"tvly-[A-Za-z0-9_-]+", "[REDACTED_TAVILY_KEY]", clean)
+    clean = re.sub(r"Bearer\s+\S+", "Bearer [REDACTED]", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"(api[_-]?key|token|secret)=([^&\s\"']+)", r"\1=[REDACTED]", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    return clean[:limit]
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -87,11 +258,11 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
 
 
 def _compact_draft_summary_for_inspector(draft: dict[str, Any], sources: list[dict[str, Any]]) -> str:
-    """Keep Step A payload tightly under ~4,500 tokens (<=14,000 chars)."""
+    """Keep Step A payload tightly under ~4,000 tokens (<=12,000 chars)."""
     scenes_compact = [
         {
             "scene": s.get("scene"),
-            "spoken_display": str(s.get("spoken_display") or s.get("spoken_text") or "")[:360],
+            "spoken_display": str(s.get("spoken_display") or s.get("spoken_text") or "")[:320],
             "on_screen_text": str(s.get("on_screen_text") or "")[:80],
         }
         for s in (draft.get("video_script") or [])[:6]
@@ -108,7 +279,7 @@ def _compact_draft_summary_for_inspector(draft: dict[str, Any], sources: list[di
     payload = {
         "niche": draft.get("niche") or "",
         "headline": str((draft.get("editorial") or {}).get("headline") or "")[:180],
-        "summary": str((draft.get("editorial") or {}).get("summary") or "")[:450],
+        "summary": str((draft.get("editorial") or {}).get("summary") or "")[:420],
         "verified_claims": [str(c)[:180] for c in ((draft.get("verification") or {}).get("verified_claims") or [])[:8]],
         "contradictions": [str(c)[:160] for c in ((draft.get("verification") or {}).get("contradictions") or [])[:4]],
         "scenes": scenes_compact,
@@ -119,60 +290,297 @@ def _compact_draft_summary_for_inspector(draft: dict[str, Any], sources: list[di
     return raw[:MAX_STEP_A_CHARS]
 
 
+def _build_step_a_prompt(draft_compact_json: str) -> str:
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    return (
+        f"You are an independent fact-checker verifying a short documentary draft on {today}.\n"
+        "Use live web search to independently verify facts. Do NOT output JSON schema blocks; reply in concise bullet findings.\n"
+        "Verify ALL 4 checks:\n"
+        "1. Every headline statistic, figure, and publish date (flag outdated or inaccurate numbers + give verified live number & source).\n"
+        "2. Real-world counter-evidence (e.g., active 2026 layoffs vs 'no job loss', cost/regulatory failures) missing from the draft.\n"
+        "3. Any weak/unverified/social/video domains that should be stripped (youtube.com, dev.to, linkedin.com, github.io, medium.com, plainenglish.io, substack.com).\n"
+        "4. Historical (2023-2025) data mislabeled as current 2026 news.\n\n"
+        f"DRAFT:\n{draft_compact_json}"
+    )[:MAX_STEP_A_CHARS]
+
+
 def _call_groq_step_a(
     draft_compact_json: str,
     groq_api_key: str,
     *,
     http_post: Callable[..., Any] | None = None,
     timeout: int = 45,
+    retry_delay: float = 0.8,
 ) -> tuple[str, str]:
-    """Step A: Groq `openai/gpt-oss-120b` (fallback `openai/gpt-oss-20b` on 429) with browser_search, NO response_format."""
+    """Step A (Groq): gpt-oss-120b (1 retry on 5xx/429) -> gpt-oss-20b, browser_search, tool_choice='required', NO response_format."""
     post_fn = http_post or requests.post
-    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
-    prompt = (
-        f"You are an independent fact-checker verifying a short documentary draft on {today}.\n"
-        "Use browser_search to independently verify live web facts. Do NOT output JSON schema blocks; reply in concise bullet findings.\n"
-        "Verify ALL 4 checks:\n"
-        "1. Every headline statistic, figure, and publish date (flag outdated or inaccurate numbers + give verified live number & source).\n"
-        "2. Real-world counter-evidence (e.g., active 2026 layoffs vs 'no job loss', cost/regulatory failures) missing from the draft.\n"
-        "3. Any weak/unverified blog domains that should be stripped (github.io, medium.com, plainenglish.io, businessplusai.com, dailyaiibite.com, substack.com).\n"
-        "4. Historical (2023-2025) data mislabeled as current 2026 news.\n\n"
-        f"DRAFT:\n{draft_compact_json}"
-    )[:MAX_STEP_A_CHARS]
-
+    prompt = _build_step_a_prompt(draft_compact_json)
     headers = {"Authorization": f"Bearer {groq_api_key}", "Content-Type": "application/json"}
-    last_err = ""
+    errors: list[str] = []
+
     for model in STEP_A_MODELS:
+        max_attempts = 2 if model == "openai/gpt-oss-120b" else 1
         body = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "tools": [{"type": "browser_search"}],
+            "tool_choice": "required",
             "temperature": 0.2,
-            "max_completion_tokens": 1200,
+            "max_completion_tokens": 2048,
         }
-        try:
-            resp = post_fn(GROQ_CHAT_URL, headers=headers, json=body, timeout=timeout)
-            if resp.status_code == 429:
-                last_err = f"{model}: HTTP 429 rate-limited"
-                continue
-            if not getattr(resp, "ok", False):
-                last_err = f"{model}: HTTP {resp.status_code}"
-                continue
-            data = resp.json()
-            text = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "").strip()
-            if text:
-                return text, model
-        except Exception as exc:
-            last_err = f"{model}: {exc.__class__.__name__}"
-    raise RuntimeError(f"Groq Step A live search unavailable ({last_err or 'no response'})")
+        for attempt in range(max_attempts):
+            try:
+                resp = post_fn(GROQ_CHAT_URL, headers=headers, json=body, timeout=timeout)
+                status = int(getattr(resp, "status_code", 0) or 0)
+                if getattr(resp, "ok", False):
+                    data = resp.json()
+                    text = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "").strip()
+                    if text:
+                        return text, model
+                    err_msg = f"{model}: empty content (HTTP {status})"
+                    errors.append(err_msg)
+                    print(f"Groq Step A empty response: {err_msg}")
+                    break
+
+                safe_body = _sanitize_error_body(getattr(resp, "text", ""))
+                err_msg = f"{model}: HTTP {status}" + (f" ({safe_body})" if safe_body else "")
+                errors.append(err_msg)
+                print(f"Groq Step A error [attempt {attempt + 1}/{max_attempts}]: {err_msg}")
+                if status in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
+                    if retry_delay > 0:
+                        time.sleep(retry_delay)
+                    continue
+                break
+            except Exception as exc:
+                err_msg = f"{model}: {exc.__class__.__name__}"
+                errors.append(err_msg)
+                print(f"Groq Step A exception [attempt {attempt + 1}/{max_attempts}]: {err_msg}")
+                if attempt + 1 < max_attempts:
+                    if retry_delay > 0:
+                        time.sleep(retry_delay)
+                    continue
+                break
+    raise RuntimeError(f"Groq Step A live search unavailable ({' | '.join(errors[-3:]) or 'no response'})")
 
 
 def _sign_worker_body(token: str, raw_body: str) -> str:
-    return hmac.new(
-        token.encode("utf-8"),
+    """Match worker.js `deriveSecret` & deep_research.py `sign_payload` (base64url HMAC-SHA256 without padding)."""
+    digest = hmac.new(
+        token.strip().encode("utf-8"),
         f"video-engine:research-step:{raw_body}".encode("utf-8"),
         hashlib.sha256,
-    ).hexdigest()
+    ).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _call_gemini_grounding_step_a(
+    draft_compact_json: str,
+    *,
+    gemini_api_key: str = "",
+    worker_origin: str = "",
+    worker_token: str = "",
+    http_post: Callable[..., Any] | None = None,
+    timeout: int = 45,
+) -> tuple[str, str]:
+    """Fallback 2A: Gemini Google Search Grounding (`tools=[{"google_search": {}}]`, plain text, zero extra keys)."""
+    post_fn = http_post or requests.post
+    prompt = _build_step_a_prompt(draft_compact_json)
+    gkey = (gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+    errors: list[str] = []
+
+    if gkey:
+        for model in GEMINI_GROUNDING_MODELS:
+            endpoint = f"{GEMINI_REST_BASE}/{model}:generateContent"
+            body = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "tools": [{"google_search": {}}],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "maxOutputTokens": 1200,
+                },
+            }
+            try:
+                resp = post_fn(
+                    endpoint,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": gkey},
+                    json=body,
+                    timeout=timeout,
+                )
+                if not getattr(resp, "ok", False):
+                    safe_body = _sanitize_error_body(getattr(resp, "text", ""))
+                    errors.append(f"{model}: HTTP {getattr(resp, 'status_code', 0)} ({safe_body})")
+                    continue
+                data = resp.json()
+                parts = ((((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or [])
+                text = "\n".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+                if text:
+                    return text, f"{model}+google_search"
+            except Exception as exc:
+                errors.append(f"{model}: {exc.__class__.__name__}")
+
+    if worker_origin and worker_token:
+        raw_body = json.dumps(
+            {
+                "prompt": prompt,
+                "mode": "fast",
+                "response_json": False,
+                "google_search_grounding": True,
+                "max_output_tokens": 1200,
+            },
+            ensure_ascii=False,
+        )
+        sig = _sign_worker_body(worker_token, raw_body)
+        resp = post_fn(
+            f"{worker_origin.rstrip('/')}/api/research-step/gemini",
+            data=raw_body.encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-engine-signature": sig},
+            timeout=timeout,
+        )
+        if not getattr(resp, "ok", False):
+            safe_body = _sanitize_error_body(getattr(resp, "text", ""))
+            errors.append(f"worker_gemini_grounding: HTTP {getattr(resp, 'status_code', 0)} ({safe_body})")
+        else:
+            data = resp.json()
+            text = str(data.get("text") or "").strip()
+            if text:
+                return text, f"{data.get('model') or 'gemini'}+google_search"
+            errors.append("worker_gemini_grounding: empty text")
+
+    raise RuntimeError(f"Gemini grounding unavailable ({' | '.join(errors[-2:]) or 'unconfigured'})")
+
+
+def _call_tavily_verify_step_a(
+    draft: dict[str, Any],
+    *,
+    official_domains: set[str] | None = None,
+    worker_origin: str = "",
+    worker_token: str = "",
+    http_post: Callable[..., Any] | None = None,
+    timeout: int = 40,
+) -> tuple[str, str, int]:
+    """Fallback 2B: 1 Tier-1 Tavily verification query ONLY when `tavily_credits_used < 3`."""
+    if not (worker_origin and worker_token):
+        raise RuntimeError("Tavily fallback unconfigured (missing worker credentials)")
+    post_fn = http_post or requests.post
+    headline = str((draft.get("editorial") or {}).get("headline") or "").strip()
+    entities = " ".join(str(e) for e in ((draft.get("event") or {}).get("entities") or [])[:4])
+    yr = dt.datetime.now(dt.timezone.utc).year
+    query = re.sub(r"\s+", " ", f"{headline} {entities} {yr} official data report").strip()[:220]
+    if not query:
+        raise RuntimeError("Tavily fallback skipped (empty query)")
+
+    include_domains: list[str] = []
+    seen: set[str] = set()
+    for d in list(official_domains or ()) + list(TIER1_FALLBACK_DOMAINS):
+        nd = _normalize_domain(d)
+        if nd and nd not in seen and not _host_matches_any(nd, WEAK_BLOG_DOMAINS):
+            seen.add(nd)
+            include_domains.append(nd)
+        if len(include_domains) >= 100:
+            break
+
+    raw_body = json.dumps(
+        {
+            "query": query,
+            "max_results": 5,
+            "search_depth": "basic",
+            "topic": "general",
+            "include_domains": include_domains,
+            "exclude_domains": list(WEAK_BLOG_DOMAINS),
+            "include_published_date": True,
+            "include_usage": True,
+        },
+        ensure_ascii=False,
+    )
+    sig = _sign_worker_body(worker_token, raw_body)
+    resp = post_fn(
+        f"{worker_origin.rstrip('/')}/api/research-step/tavily-search",
+        data=raw_body.encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-engine-signature": sig},
+        timeout=timeout,
+    )
+    if not getattr(resp, "ok", False):
+        safe_body = _sanitize_error_body(getattr(resp, "text", ""))
+        raise RuntimeError(f"Tavily verify HTTP {getattr(resp, 'status_code', 0)} ({safe_body})")
+    data = resp.json()
+    credits_delta = int(data.get("usage_credits") or 1)
+    results = [r for r in (data.get("results") or []) if isinstance(r, dict) and r.get("url")]
+    if not results:
+        raise RuntimeError("Tavily verify returned 0 Tier-1 results")
+    lines = ["LIVE TIER-1 TAVILY VERIFICATION RESULTS:"]
+    for r in results[:5]:
+        lines.append(
+            f"- [{r.get('publisher') or _host_from_url(str(r.get('url')))}] "
+            f"({r.get('published_date') or 'Date unverified'}): "
+            f"{str(r.get('title') or '')[:120]} — {str(r.get('excerpt') or '')[:260]} ({str(r.get('url'))[:140]})"
+        )
+    return "\n".join(lines), "tavily_tier1_verify", credits_delta
+
+
+def _run_step_a_live_verification(
+    draft: dict[str, Any],
+    compact: str,
+    *,
+    groq_api_key: str,
+    gemini_api_key: str = "",
+    worker_origin: str = "",
+    worker_token: str = "",
+    official_domains: set[str] | None = None,
+    tavily_credits_used: int = 0,
+    http_post: Callable[..., Any] | None = None,
+    retry_delay: float = 0.8,
+) -> tuple[str, str, bool, int]:
+    """Run resilient Step A chain: Groq 120b (retry) -> Groq 20b -> Gemini Grounding -> Tavily (<3 cr)."""
+    errors: list[str] = []
+    if groq_api_key:
+        try:
+            text, model = _call_groq_step_a(
+                compact, groq_api_key, http_post=http_post, retry_delay=retry_delay,
+            )
+            return text, model, True, tavily_credits_used
+        except Exception as exc:
+            errors.append(str(exc))
+            print(f"Step A Groq chain exhausted: {exc}")
+    else:
+        errors.append("GROQ_API_KEY unset")
+
+    # Fallback 2A: Gemini Google Search Grounding (0 extra keys)
+    if gemini_api_key or os.getenv("GEMINI_API_KEY", "").strip() or (worker_origin and worker_token):
+        try:
+            text, model = _call_gemini_grounding_step_a(
+                compact,
+                gemini_api_key=gemini_api_key,
+                worker_origin=worker_origin,
+                worker_token=worker_token,
+                http_post=http_post,
+            )
+            return text, model, True, tavily_credits_used
+        except Exception as exc:
+            errors.append(str(exc))
+            print(f"Step A Gemini grounding fallback skipped: {exc}")
+
+    # Fallback 2B: 1 Tier-1 Tavily verification query ONLY if tavily_credits_used < 3
+    if tavily_credits_used < TAVILY_MAX_CREDITS_PER_RUN and worker_origin and worker_token:
+        try:
+            text, model, credits_delta = _call_tavily_verify_step_a(
+                draft,
+                official_domains=official_domains,
+                worker_origin=worker_origin,
+                worker_token=worker_token,
+                http_post=http_post,
+            )
+            new_credits = min(TAVILY_MAX_CREDITS_PER_RUN, tavily_credits_used + credits_delta)
+            return text, model, True, new_credits
+        except Exception as exc:
+            errors.append(str(exc))
+            print(f"Step A Tavily Tier-1 fallback skipped: {exc}")
+
+    no_live_note = (
+        "NO_LIVE_VERIFICATION_AVAILABLE: All live web verification attempts failed "
+        f"({'; '.join(errors[-2:])}). Do NOT introduce any new statistics, figures, or claims "
+        "absent from the provided DRAFT verified_claims and sources."
+    )
+    return no_live_note, f"unavailable ({errors[0][:60] if errors else 'none'})", False, tavily_credits_used
 
 
 def _call_worker_cf_ai_fallback(
@@ -207,6 +615,7 @@ def _call_step_b_patcher(
     live_findings: str,
     groq_api_key: str,
     *,
+    live_verified: bool = True,
     worker_origin: str = "",
     worker_token: str = "",
     http_post: Callable[..., Any] | None = None,
@@ -214,10 +623,19 @@ def _call_step_b_patcher(
 ) -> tuple[dict[str, Any], str]:
     """Step B: JSON mode, NO browser_search. Groq qwen/qwen3.8-27b -> openai/gpt-oss-120b -> CF env.AI."""
     post_fn = http_post or requests.post
+    grounding_lock = ""
+    if not live_verified:
+        grounding_lock = (
+            "\nCRITICAL ZERO-HALLUCINATION HARD LOCK (MANDATORY):\n"
+            "- Live web verification returned NO results.\n"
+            "- You MUST NOT invent, estimate, or introduce ANY new statistic, number, job count, percentage, currency amount, or headline figure (e.g., NEVER write '40k Jobs Vanish' or any figure absent from DRAFT verified_claims and sources).\n"
+            "- You may ONLY tighten wording, list weak/social/video domains in `weak_domains_to_strip`, flag unverified claims in `flagged_issues`, and leave `headline_patch` EMPTY unless tightening wording with zero new numbers.\n"
+            "- Score MUST be <= 6.9 and verdict MUST be 'NEEDS_REVIEW' because live verification did not succeed.\n"
+        )
     prompt = (
         "You are a senior fact-check patcher. Convert the LIVE VERIFICATION FINDINGS below into STRICT JSON ONLY.\n"
         "Return exact keys:\n"
-        '{\n'
+        "{\n"
         '  "score": 8.2,\n'
         '  "verdict": "PASS|PATCHED|NEEDS_REVIEW",\n'
         '  "verified_claims_count": 3,\n'
@@ -228,12 +646,13 @@ def _call_step_b_patcher(
         '  "scene_patches": [{"scene": 1, "spoken_display": "plain Hinglish replacement (<=14 words/sent)", "reason": ""}],\n'
         '  "pinned_comment_patch": "Full 1-sentence debate question ending with two 1-word choices?",\n'
         '  "summary_verdict": "1 line summary"\n'
-        '}\n'
+        "}\n"
         "RULES:\n"
         "- Score 0.0 to 10.0 honestly. Use < 7.5 if ANY inaccurate/outdated figure, weak blog, missing counter-evidence, or broken CTA exists.\n"
         "- Keep spoken_display patches in plain everyday Hinglish (8-14 words/sentence, zero unexplained jargon).\n"
         "- Never include banned phrases like 'Follow me', 'Like and subscribe', or 'Share karo'.\n"
-        "- `pinned_comment_patch` must be a FULL 1-sentence question ending with the two 1-word options (never 1 word!).\n\n"
+        "- `pinned_comment_patch` must be a FULL 1-sentence question ending with the two 1-word options (never 1 word!).\n"
+        f"{grounding_lock}\n"
         f"LIVE FINDINGS:\n{live_findings[:5500]}\n\n"
         f"DRAFT:\n{draft_compact_json[:7000]}"
     )
@@ -250,19 +669,341 @@ def _call_step_b_patcher(
             }
             try:
                 resp = post_fn(GROQ_CHAT_URL, headers=headers, json=body, timeout=timeout)
-                if resp.status_code == 429 or not getattr(resp, "ok", False):
+                status = int(getattr(resp, "status_code", 0) or 0)
+                if status == 429 or not getattr(resp, "ok", False):
+                    safe_body = _sanitize_error_body(getattr(resp, "text", ""))
+                    print(f"Groq Step B error [{model}]: HTTP {status} ({safe_body})")
                     continue
                 data = resp.json()
                 content = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "")
                 parsed = _extract_json_object(content)
                 if parsed:
                     return parsed, model
-            except Exception:
+            except Exception as exc:
+                print(f"Groq Step B exception [{model}]: {exc.__class__.__name__}")
                 continue
 
     if worker_origin and worker_token:
         return _call_worker_cf_ai_fallback(prompt, worker_origin, worker_token, http_post=post_fn, timeout=timeout)
     return {}, "deterministic_only"
+
+
+_NUM_TOKEN_RE = re.compile(
+    r"(?:₹|rs\.?|inr|\$|usd|€|eur|£)?\s*(\d+(?:,\d{2,3})*(?:\.\d+)?)\s*(crores?|cr|lakhs?|lks?|lk|bn|billion|mn|million|m|k|%|x|gw|mw|bps)?\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _extract_stat_tokens(text: str) -> set[tuple[str, str]]:
+    """Return canonical (numeric_value_str, unit_class) tokens for hallucination checks."""
+    out: set[tuple[str, str]] = set()
+    for m in _NUM_TOKEN_RE.finditer(str(text or "")):
+        raw_full = m.group(0).strip().lower()
+        num_s = m.group(1).replace(",", "")
+        suf = (m.group(2) or "").lower()
+        try:
+            val = float(num_s)
+        except ValueError:
+            continue
+        has_currency = any(sym in raw_full for sym in ("₹", "rs", "inr", "$", "usd", "€", "eur", "£"))
+        if not suf and not has_currency:
+            if num_s in _SAFE_SMALL_NUMS or num_s in _SAFE_CONTEXT_YEARS:
+                continue
+        if suf == "k":
+            out.add((str(int(round(val * 1000))) if (val * 1000).is_integer() else f"{val * 1000:.2f}", "count"))
+            continue
+        if suf in ("mn", "million", "m"):
+            out.add((str(int(round(val * 1_000_000))) if (val * 1_000_000).is_integer() else f"{val * 1_000_000:.2f}", "count"))
+            continue
+        if suf in ("bn", "billion"):
+            out.add((str(int(round(val * 1_000_000_000))) if (val * 1_000_000_000).is_integer() else f"{val * 1_000_000_000:.2f}", "count"))
+            continue
+        if suf in ("crore", "crores", "cr"):
+            out.add((f"{val:g}", "crore"))
+            continue
+        if suf in ("lakh", "lakhs", "lk", "lks"):
+            out.add((f"{val:g}", "lakh"))
+            continue
+        unit = suf if suf in ("%", "x", "gw", "mw", "bps") else ("currency" if has_currency else "count")
+        norm_val = str(int(val)) if val.is_integer() else f"{val:g}"
+        out.add((norm_val, unit))
+    return out
+
+
+def _find_ungrounded_numbers(candidate: str, allowed_corpus: str) -> list[str]:
+    cand_tokens = _extract_stat_tokens(candidate)
+    if not cand_tokens:
+        return []
+    allowed_tokens = _extract_stat_tokens(allowed_corpus)
+    allowed_raw_vals = {v for v, _ in allowed_tokens}
+    bad: list[str] = []
+    for val, unit in sorted(cand_tokens):
+        if (val, unit) in allowed_tokens:
+            continue
+        if unit == "count" and val in allowed_raw_vals:
+            continue
+        suffix = {"%": "%", "x": "x", "crore": " cr", "lakh": " lakh", "gw": " GW", "mw": " MW", "bps": " bps"}.get(unit, "")
+        bad.append(f"{val}{suffix}")
+    return bad
+
+
+def _build_verified_corpus_text(draft: dict[str, Any], sources: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for c in ((draft.get("verification") or {}).get("verified_claims") or []):
+        parts.append(str(c))
+    for s in (sources or []):
+        parts.append(str(s.get("title") or ""))
+        parts.append(str(s.get("excerpt") or ""))
+        parts.append(str(s.get("deep_excerpt") or ""))
+        parts.append(str(s.get("published_date") or ""))
+    return "\n".join(parts)
+
+
+def sync_prune_excerpts_and_cutouts(
+    draft: dict[str, Any],
+    orig_sources: list[dict[str, Any]],
+    clean_sources: list[dict[str, Any]],
+    *,
+    stripped_hosts: set[str] | None = None,
+    stripped_urls: set[str] | None = None,
+    official_domains: set[str] | None = None,
+) -> list[str]:
+    """Ensure NO stripped, weak, video, or social URL survives in `verified_excerpts` or `article_cutout`."""
+    notes: list[str] = []
+    bad_hosts = set(stripped_hosts or ())
+    bad_urls = set(stripped_urls or ())
+    orig_urls = {_canonical_url(str(s.get("url") or "")) for s in (orig_sources or []) if _canonical_url(str(s.get("url") or ""))}
+    clean_url_to_id: dict[str, str] = {}
+    for s in clean_sources:
+        cu = _canonical_url(str(s.get("url") or ""))
+        if cu and not _is_non_article_domain(cu) and not _is_weak_domain(str(s.get("url") or ""), official_domains=official_domains):
+            clean_url_to_id[cu] = str(s.get("source_id") or "")
+
+    def _is_disallowed(url: str, publisher: str = "") -> tuple[bool, str]:
+        host = _host_from_url(url) or _host_from_url(publisher)
+        canon = _canonical_url(url)
+        if not host:
+            return False, ""
+        if _is_non_article_domain(host):
+            return True, host
+        if _is_weak_domain(f"https://{host}", official_domains=official_domains):
+            return True, host
+        if _is_protected_official_domain(host, official_domains):
+            return False, ""
+        if canon and canon in bad_urls:
+            return True, host
+        if host in bad_hosts:
+            return True, host
+        if canon and canon in orig_urls and canon not in clean_url_to_id:
+            return True, host
+        return False, ""
+
+    # 1. Sync-prune `draft["verified_excerpts"]` if present
+    if isinstance(draft.get("verified_excerpts"), list):
+        kept_excerpts: list[dict[str, Any]] = []
+        for ex in draft["verified_excerpts"]:
+            if not isinstance(ex, dict):
+                continue
+            eu = str(ex.get("url") or "")
+            ep = str(ex.get("publisher") or "")
+            drop, why_host = _is_disallowed(eu, ep)
+            if drop:
+                notes.append(f"Pruned non-article/weak excerpt: {why_host}")
+                continue
+            kept_excerpts.append(ex)
+        draft["verified_excerpts"] = kept_excerpts
+
+    # 2. Sync-prune `video_script[*].article_cutout` and remap surviving `source_id`
+    for sc in (draft.get("video_script") or []):
+        cut = sc.get("article_cutout")
+        if not isinstance(cut, dict) or not cut.get("show"):
+            continue
+        cu_raw = str(cut.get("url") or "")
+        cp_raw = str(cut.get("publisher") or "")
+        drop, why_host = _is_disallowed(cu_raw, cp_raw)
+        if drop:
+            sc["article_cutout"] = {"show": False}
+            notes.append(f"Pruned Scene {sc.get('scene', '?')} cutout ({why_host})")
+            continue
+        cu_canon = _canonical_url(cu_raw)
+        if cu_canon and cu_canon in clean_url_to_id:
+            cut["source_id"] = clean_url_to_id[cu_canon]
+        elif not cu_raw and str(cut.get("source_id") or "") not in set(clean_url_to_id.values()):
+            sc["article_cutout"] = {"show": False}
+            notes.append(f"Pruned Scene {sc.get('scene', '?')} orphaned cutout")
+
+    return notes
+
+
+def ensure_amplified_dossier_fields(
+    draft: dict[str, Any],
+    sources: list[dict[str, Any]] | None = None,
+    *,
+    audit: dict[str, Any] | None = None,
+    flow: dict[str, Any] | None = None,
+) -> list[str]:
+    """Guarantee Reel dossiers NEVER ship empty amplified fields (zero fabricated stats)."""
+    if str(draft.get("content_kind") or "").lower() == "book_chapter":
+        return []
+    filled: list[str] = []
+    audit = audit if isinstance(audit, dict) else {}
+    flow = flow if isinstance(flow, dict) else {}
+    ed = draft.setdefault("editorial", {})
+    ver = draft.setdefault("verification", {})
+    srcs = list(sources or [])
+
+    headline = str(ed.get("headline") or "").strip()
+    summary = str(ed.get("summary") or "").strip()
+    why_it_matters = str(ed.get("why_it_matters") or "").strip()
+    future_outlook = str(ed.get("future_outlook") or "").strip()
+    claims = [str(c).strip() for c in (ver.get("verified_claims") or []) if str(c).strip()]
+    contras = [str(c).strip() for c in (ver.get("contradictions") or []) if str(c).strip()]
+    chain = [str(c).strip() for c in (draft.get("cross_domain_chain") or audit.get("chain_of_consequence") or flow.get("cross_domain_chain") or []) if str(c).strip()]
+    if chain and not draft.get("cross_domain_chain"):
+        draft["cross_domain_chain"] = chain
+
+    # Carry forward Pass 2 / Pass 1 fields if omitted by Pass 3
+    for key in ("narrative_trap", "signal", "untangled_reality", "execution_move_24h", "viewer_takeaway_6_12m"):
+        if not str(draft.get(key) or "").strip() and str(flow.get(key) or "").strip():
+            draft[key] = str(flow[key]).strip()
+            filled.append(f"Carried {key} from Pass 2")
+    if (not isinstance(draft.get("tactical_teaching"), dict) or not draft["tactical_teaching"].get("name")) and isinstance(flow.get("tactical_teaching"), dict) and flow["tactical_teaching"].get("name"):
+        draft["tactical_teaching"] = flow["tactical_teaching"]
+        filled.append("Carried tactical_teaching from Pass 2")
+    if not (draft.get("comparison_rows") or []) and isinstance(flow.get("comparison_rows"), list) and flow["comparison_rows"]:
+        draft["comparison_rows"] = flow["comparison_rows"]
+        filled.append("Carried comparison_rows from Pass 2")
+
+    # Backfill narrative_trap
+    if not str(draft.get("narrative_trap") or "").strip():
+        if contras:
+            draft["narrative_trap"] = f"Surface headline assumes a one-sided story, ignoring: {contras[0][:200]}"
+        elif headline:
+            draft["narrative_trap"] = f"Reading '{headline[:90]}' as a simple boom-or-bust headline instead of checking underlying constraints."
+        else:
+            draft["narrative_trap"] = "Treating surface commentary as structural change without checking primary source data."
+        filled.append("Backfilled narrative_trap")
+
+    # Backfill signal
+    if not str(draft.get("signal") or "").strip():
+        draft["signal"] = (claims[0][:260] if claims else (summary[:260] or headline[:180] or "Monitor verified primary filings for structural shifts."))
+        filled.append("Backfilled signal")
+
+    # Backfill untangled_reality
+    if not str(draft.get("untangled_reality") or "").strip():
+        if why_it_matters:
+            draft["untangled_reality"] = why_it_matters[:380]
+        elif len(chain) >= 2:
+            draft["untangled_reality"] = " -> ".join(c[:95] for c in chain[:4])[:380]
+        elif claims:
+            draft["untangled_reality"] = " ".join(claims[:2])[:380]
+        else:
+            draft["untangled_reality"] = summary[:380] or "Reconcile primary data against real-world execution constraints."
+        filled.append("Backfilled untangled_reality")
+
+    # Backfill execution_move_24h
+    if not str(draft.get("execution_move_24h") or "").strip():
+        tact = draft.get("tactical_teaching")
+        if isinstance(tact, dict) and str(tact.get("rule") or "").strip():
+            draft["execution_move_24h"] = f"Apply today: {str(tact['rule']).strip()[:220]}"
+        elif draft.get("viewer_takeaway_6_12m"):
+            draft["execution_move_24h"] = f"Audit your exposure against this shift: {str(draft['viewer_takeaway_6_12m'])[:200]}"
+        else:
+            src_hint = f" ({srcs[0].get('publisher')})" if srcs and srcs[0].get("publisher") else ""
+            draft["execution_move_24h"] = f"Review one primary source{src_hint} and write a 1-line check on how this shift affects your next 90-day decision."
+        filled.append("Backfilled execution_move_24h")
+
+    # Backfill viewer_takeaway_6_12m
+    if not str(draft.get("viewer_takeaway_6_12m") or "").strip():
+        if why_it_matters and future_outlook:
+            draft["viewer_takeaway_6_12m"] = f"{why_it_matters[:200].rstrip('.')}. Next 6-12m: {future_outlook[:180]}"
+        elif why_it_matters:
+            draft["viewer_takeaway_6_12m"] = why_it_matters[:360]
+        elif future_outlook:
+            draft["viewer_takeaway_6_12m"] = future_outlook[:360]
+        else:
+            draft["viewer_takeaway_6_12m"] = (
+                f"Over the next 6-12 months, track verified updates around '{headline[:70] or 'this shift'}' "
+                "and prioritize skills or allocations resilient to the constraints noted above."
+            )
+        filled.append("Backfilled viewer_takeaway_6_12m")
+
+    # Normalize & backfill comparison_rows (minimum 2 structured rows, target 2-3)
+    norm_rows: list[dict[str, str]] = []
+    for row in (draft.get("comparison_rows") or [])[:6]:
+        if not isinstance(row, dict):
+            continue
+        metric = str(row.get("metric") or row.get("dimension") or "").strip()
+        base = str(row.get("baseline_or_old") or row.get("baseline_2023_2025") or row.get("baseline") or "").strip()
+        curr = str(row.get("current_2026") or row.get("current") or "").strip()
+        delta = str(row.get("delta_or_takeaway") or row.get("india_angle") or row.get("india") or "").strip()
+        glob = str(row.get("global_angle") or row.get("global") or "Global benchmark").strip()
+        if not (metric or base or curr):
+            continue
+        norm_rows.append({
+            "metric": metric or "Key Indicator",
+            "baseline_or_old": base or "Prior baseline (see verified ledger)",
+            "current_2026": curr or "Latest verified reading",
+            "delta_or_takeaway": delta or "See reconciled reality",
+            "dimension": metric or "Key Indicator",
+            "baseline_2023_2025": base or "Prior baseline (see verified ledger)",
+            "india_angle": delta or "India lens",
+            "global_angle": glob,
+        })
+
+    def _add_row(metric: str, base: str, curr: str, delta: str, glob: str = "Global benchmark") -> None:
+        if any(r["metric"].lower() == metric.lower() for r in norm_rows):
+            return
+        norm_rows.append({
+            "metric": metric[:80],
+            "baseline_or_old": base[:140],
+            "current_2026": curr[:140],
+            "delta_or_takeaway": delta[:160],
+            "dimension": metric[:80],
+            "baseline_2023_2025": base[:140],
+            "india_angle": delta[:160],
+            "global_angle": glob[:120],
+        })
+
+    if len(norm_rows) < 2:
+        for i, claim in enumerate(claims[:3], start=1):
+            label = f"Verified Signal {i}"
+            base = "2023-2025 baseline / pre-shift norm"
+            takeaway = (contras[0][:140] if (i == 1 and contras) else str(draft["viewer_takeaway_6_12m"])[:140])
+            _add_row(label, base, claim[:140], takeaway)
+            if len(norm_rows) >= 3:
+                break
+
+    if len(norm_rows) < 2 and srcs:
+        top_src = srcs[0]
+        src_date = str(top_src.get("published_date") or "Date unverified")
+        _add_row(
+            "Primary Source Check",
+            "Pre-announcement baseline",
+            f"{top_src.get('publisher') or 'Source'} ({src_date}): {str(top_src.get('title') or '')[:90]}",
+            "Verify against independent counter-evidence",
+        )
+
+    if len(norm_rows) < 2:
+        _add_row(
+            "Core Mechanism Shift",
+            chain[0][:120] if chain else "Conventional prior baseline",
+            chain[-1][:120] if len(chain) >= 2 else (str(draft["signal"])[:120] or "Current structural shift"),
+            str(draft["untangled_reality"])[:140],
+        )
+
+    if len(norm_rows) < 2:
+        _add_row(
+            "Risk & Counter-Evidence",
+            "Consensus narrative",
+            contras[0][:120] if contras else "Caveats noted in verification ledger",
+            str(draft["execution_move_24h"])[:140],
+        )
+
+    if norm_rows != (draft.get("comparison_rows") or []):
+        filled.append(f"Normalized/backfilled {len(norm_rows)} comparison_rows")
+    draft["comparison_rows"] = norm_rows[:6]
+    return filled
 
 
 def ensure_cta_and_pinned_comment(draft: dict[str, Any]) -> list[str]:
@@ -276,7 +1017,13 @@ def ensure_cta_and_pinned_comment(draft: dict[str, Any]) -> list[str]:
     last_scene = scenes[-1]
     last_spoken = str(last_scene.get("spoken_display") or last_scene.get("spoken_text") or "").strip()
     cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", last_spoken)
-    has_comment_instr = bool(re.search(r"\bcomment\b.*\b(1|ek|one)\s*word\b|\b(1|ek|one)\s*word\b.*\bcomment\b|\bcomment\s+mein\b|\bneeche\s+(?:comment|1\s+word|ek\s+word)", last_spoken, flags=re.IGNORECASE))
+    has_comment_instr = bool(
+        re.search(
+            r"\bcomment\b.*\b(1|ek|one)\s*word\b|\b(1|ek|one)\s*word\b.*\bcomment\b|\bcomment\s+mein\b|\bneeche\s+(?:comment|1\s+word|ek\s+word)",
+            last_spoken,
+            flags=re.IGNORECASE,
+        )
+    )
     if not has_comment_instr:
         if len(cta_pair) >= 2:
             addon = f" Neeche comment mein 1 word likho — '{cta_pair[0]}' ya '{cta_pair[1]}'."
@@ -309,46 +1056,92 @@ def _apply_inspector_patches(
     patch_obj: dict[str, Any],
     *,
     allowed_user_domains: set[str] | None = None,
+    official_domains: set[str] | None = None,
+    live_verified: bool = True,
 ) -> tuple[list[dict[str, Any]], list[str], int]:
     patches_applied: list[str] = []
+    verified_corpus = _build_verified_corpus_text(draft, sources)
 
-    # 1. Strip weak-blog domains deterministically + anything inspector flagged
-    extra_weak = {str(d).lower().replace("www.", "") for d in (patch_obj.get("weak_domains_to_strip") or []) if d}
+    # 1. Strip weak/video/social domains deterministically + anything inspector flagged (EXCEPT Tier-0 official domains)
+    extra_weak = {_normalize_domain(str(d)) for d in (patch_obj.get("weak_domains_to_strip") or []) if _normalize_domain(str(d))}
     clean_sources: list[dict[str, Any]] = []
     stripped_count = 0
+    stripped_hosts: set[str] = set()
+    stripped_urls: set[str] = set()
+
     for s in sources:
         url = str(s.get("url") or "")
-        host = urlparse(url).netloc.lower().replace("www.", "") if url else ""
-        if _is_weak_domain(url, allowed_user_domains) or (host and host in extra_weak and (not allowed_user_domains or host not in allowed_user_domains)):
+        host = _host_from_url(url)
+        canon = _canonical_url(url)
+        protected = _is_protected_official_domain(url, official_domains)
+        user_ok = bool(allowed_user_domains and _host_matches_any(host, allowed_user_domains))
+        try:
+            auth_score = int(s.get("authority_score")) if s.get("authority_score") is not None else 0
+        except Exception:
+            auth_score = 0
+
+        is_flagged_weak = bool(host and _host_matches_any(host, extra_weak) and not protected and not user_ok)
+        is_neg_auth = (auth_score < 0 and not protected and not user_ok)
+        if _is_weak_domain(url, allowed_user_domains, official_domains) or is_flagged_weak or is_neg_auth:
             stripped_count += 1
-            patches_applied.append(f"Stripped weak blog citation: {host}")
+            if host:
+                stripped_hosts.add(host)
+            if canon:
+                stripped_urls.add(canon)
+            patches_applied.append(f"Stripped weak/non-article citation: {host or url[:40]}")
             continue
         clean_sources.append(s)
+
     if not clean_sources and sources:
-        # Never wipe 100% of sources if only 1 weak source existed; just flag it!
-        clean_sources = sources
+        # Keep sole source row only with warning so PDF shows audit trail,
+        # while STILL sync-pruning weak/video/social URLs from verified_excerpts & cutouts below!
+        clean_sources = list(sources)
         patches_applied.append("Retained sole source with low-authority warning (no replacement URL).")
     elif stripped_count:
         for i, s in enumerate(clean_sources, start=1):
             s["source_id"] = str(i)
 
-    # 2. Apply headline patch
+    # 1b. Sync-prune BOTH `verified_excerpts` AND `video_script[*].article_cutout`
+    patches_applied.extend(
+        sync_prune_excerpts_and_cutouts(
+            draft,
+            sources,
+            clean_sources,
+            stripped_hosts=stripped_hosts,
+            stripped_urls=stripped_urls,
+            official_domains=official_domains,
+        )
+    )
+
+    # 2. Apply headline patch (with ZERO-HALLUCINATION GUARD when Step A failed!)
     hl_patch = str(patch_obj.get("headline_patch") or "").strip()
     if hl_patch and len(hl_patch) >= 12:
-        draft.setdefault("editorial", {})["headline"] = hl_patch[:160]
-        patches_applied.append("Updated headline per live verification.")
+        if not live_verified:
+            bad_nums = _find_ungrounded_numbers(hl_patch, verified_corpus)
+            if bad_nums:
+                patches_applied.append(f"Blocked ungrounded headline patch (no live verification; unverified figure(s): {', '.join(bad_nums[:4])})")
+                hl_patch = ""
+        if hl_patch:
+            draft.setdefault("editorial", {})["headline"] = hl_patch[:160]
+            patches_applied.append("Updated headline per live verification." if live_verified else "Tightened headline wording (zero new figures).")
 
-    # 3. Apply counter-evidence note
+    # 3. Apply counter-evidence note (with ZERO-HALLUCINATION GUARD when Step A failed!)
     counter_note = str(patch_obj.get("counter_evidence_note") or "").strip()
     if counter_note:
-        ver = draft.setdefault("verification", {})
-        contras = list(ver.get("contradictions") or [])
-        if counter_note not in contras:
-            contras.insert(0, counter_note[:280])
-            ver["contradictions"] = contras[:8]
-            patches_applied.append("Added live-verified counter-evidence note.")
+        if not live_verified:
+            bad_nums = _find_ungrounded_numbers(counter_note, verified_corpus)
+            if bad_nums:
+                patches_applied.append(f"Blocked ungrounded counter-evidence note (unverified figure(s): {', '.join(bad_nums[:4])})")
+                counter_note = ""
+        if counter_note:
+            ver = draft.setdefault("verification", {})
+            contras = list(ver.get("contradictions") or [])
+            if counter_note not in contras:
+                contras.insert(0, counter_note[:280])
+                ver["contradictions"] = contras[:8]
+                patches_applied.append("Added live-verified counter-evidence note." if live_verified else "Added grounded caution note (zero new figures).")
 
-    # 4. Apply scene rewrites
+    # 4. Apply scene rewrites (with ZERO-HALLUCINATION GUARD when Step A failed!)
     scenes = draft.get("video_script") or []
     for sp in (patch_obj.get("scene_patches") or [])[:4]:
         if not isinstance(sp, dict):
@@ -356,15 +1149,28 @@ def _apply_inspector_patches(
         sc_no = int(sp.get("scene") or 0)
         new_disp = str(sp.get("spoken_display") or "").strip()
         if 1 <= sc_no <= len(scenes) and len(new_disp.split()) >= 5:
+            if not live_verified:
+                scene_allowed = verified_corpus + "\n" + str(scenes[sc_no - 1].get("spoken_display") or scenes[sc_no - 1].get("spoken_text") or "")
+                bad_nums = _find_ungrounded_numbers(new_disp, scene_allowed)
+                if bad_nums:
+                    patches_applied.append(f"Blocked ungrounded Scene {sc_no} patch (unverified figure(s): {', '.join(bad_nums[:4])})")
+                    continue
             scenes[sc_no - 1]["spoken_display"] = new_disp[:420]
             scenes[sc_no - 1]["spoken_text"] = new_disp[:420]
             patches_applied.append(f"Patched Scene {sc_no}: {str(sp.get('reason') or 'fact/balance update')[:80]}")
 
-    # 5. Apply pinned comment patch if valid full question
+    # 5. Apply pinned comment patch if valid full question (and grounded when Step A failed!)
     pc_patch = str(patch_obj.get("pinned_comment_patch") or "").strip()
     if pc_patch and len(re.findall(r"[A-Za-z0-9']+", pc_patch)) >= 6 and "?" in pc_patch:
-        draft.setdefault("social_metadata", {})["pinned_comment"] = pc_patch[:280]
-        patches_applied.append("Updated PINNED COMMENT with full 1-sentence debate question.")
+        if not live_verified:
+            draft_nums_corpus = verified_corpus + "\n" + str((draft.get("editorial") or {}).get("headline") or "")
+            bad_nums = _find_ungrounded_numbers(pc_patch, draft_nums_corpus)
+            if bad_nums:
+                patches_applied.append(f"Blocked ungrounded pinned comment patch (unverified figure(s): {', '.join(bad_nums[:4])})")
+                pc_patch = ""
+        if pc_patch:
+            draft.setdefault("social_metadata", {})["pinned_comment"] = pc_patch[:280]
+            patches_applied.append("Updated PINNED COMMENT with full 1-sentence debate question.")
 
     # 6. Always enforce final spoken CTA + full-sentence PINNED COMMENT deterministically
     patches_applied.extend(ensure_cta_and_pinned_comment(draft))
@@ -377,13 +1183,14 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
         return
     try:
         rows = [
-            "### Data Quality Inspector Audit (Engine 1 v5.4)",
+            "### Data Quality Inspector Audit (Engine 1 v5.4.1)",
             "",
             "| Check | Value |",
             "| --- | --- |",
             f"| **Verdict** | `{report.get('verdict', 'UNKNOWN')}` |",
             f"| **Confidence Score** | `{report.get('score', 0):.1f} / 10` |",
             f"| **Live Search Verifier (Step A)** | `{report.get('step_a_model', 'none')}` |",
+            f"| **Live Verified** | `{report.get('step_a_live_verified', False)}` |",
             f"| **Structured Patcher (Step B)** | `{report.get('step_b_model', 'none')}` |",
             f"| **Live-Checked Claims** | `{report.get('verified_claims_count', 0)}` |",
             f"| **Auto-Patches Applied** | `{report.get('patches_count', 0)}` |",
@@ -393,7 +1200,7 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
         ]
         if report.get("patches_applied"):
             rows.append("**Applied Patches:**")
-            for p in report["patches_applied"][:8]:
+            for p in report["patches_applied"][:10]:
                 rows.append(f"- {p}")
             rows.append("")
         Path(summary_path).parent.mkdir(parents=True, exist_ok=True)
@@ -409,24 +1216,28 @@ def run_inspection(
     *,
     tavily_credits_used: int = 0,
     groq_api_key: str | None = None,
+    gemini_api_key: str | None = None,
     worker_origin: str = "",
     worker_token: str = "",
     user_urls: list[str] | None = None,
+    official_domains: list[str] | set[str] | None = None,
     report_path: Path | None = Path("inspection_report.json"),
     http_post: Callable[..., Any] | None = None,
+    retry_delay: float = 0.8,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     """Run independent 2-step live verification, auto-patch if score < 7.5/10, and re-validate once."""
     api_key = (groq_api_key if groq_api_key is not None else os.getenv("GROQ_API_KEY", "")).strip()
-    allowed_user_domains = {
-        urlparse(u).netloc.lower().replace("www.", "")
-        for u in (user_urls or [])
-        if str(u).startswith("http")
-    }
+    g_key = (gemini_api_key if gemini_api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
+    allowed_user_domains = {_host_from_url(u) for u in (user_urls or []) if str(u).startswith("http")}
+    allowed_user_domains.discard("")
+    raw_official = list(official_domains or ()) + list(draft.get("target_official_domains") or [])
+    protected_official = {_normalize_domain(d) for d in raw_official if _normalize_domain(d)}
 
-    print("::group::Data Quality Inspector (Independent Live Verification)")
+    print("::group::Data Quality Inspector (Independent Live Verification v5.4.1)")
     all_patches: list[str] = []
     total_stripped = 0
     step_a_model = "skipped"
+    step_a_live_verified = False
     step_b_model = "deterministic_only"
     live_findings = ""
     score = 7.5
@@ -436,30 +1247,49 @@ def run_inspection(
     summary_verdict = ""
     passes_run = 0
     cur_sources = list(sources or [])
+    cur_tavily_credits = int(tavily_credits_used)
 
     for attempt in range(2):
         passes_run += 1
         compact = _compact_draft_summary_for_inspector(draft, cur_sources)
         patch_obj: dict[str, Any] = {}
 
-        if api_key:
-            try:
-                live_findings, step_a_model = _call_groq_step_a(compact, api_key, http_post=http_post)
-                print(f"Pass {passes_run} Step A OK [{step_a_model}]: {len(live_findings)} chars")
-            except Exception as exc:
-                step_a_model = f"unavailable ({exc.__class__.__name__})"
-                live_findings = f"Live browser_search unavailable ({exc}). Run deterministic authority, counter-evidence, and CTA checks."
-                print(f"Pass {passes_run} Step A skipped: {exc}")
+        if api_key or g_key or (worker_origin and worker_token):
+            live_findings, step_a_model, step_a_live_verified, cur_tavily_credits = _run_step_a_live_verification(
+                draft,
+                compact,
+                groq_api_key=api_key,
+                gemini_api_key=g_key,
+                worker_origin=worker_origin,
+                worker_token=worker_token,
+                official_domains=protected_official,
+                tavily_credits_used=cur_tavily_credits,
+                http_post=http_post,
+                retry_delay=retry_delay,
+            )
+            print(
+                f"Pass {passes_run} Step A [{step_a_model}] live_verified={step_a_live_verified} "
+                f"chars={len(live_findings)} tavily={cur_tavily_credits}/3"
+            )
         else:
-            step_a_model = "skipped (GROQ_API_KEY unset)"
-            live_findings = "GROQ_API_KEY not configured in runner environment. Audit claims, weak blogs, and CTA deterministically."
-            print("Step A skipped: GROQ_API_KEY unset (will use deterministic checks + Step B CF fallback if available).")
+            step_a_model = "skipped (no API keys configured)"
+            step_a_live_verified = False
+            live_findings = (
+                "NO_LIVE_VERIFICATION_AVAILABLE: GROQ_API_KEY and Worker grounding unconfigured. "
+                "Do NOT invent any new statistics; audit deterministically."
+            )
+            print("Step A skipped: no live verification keys configured.")
 
         if api_key or (worker_origin and worker_token):
             try:
                 patch_obj, step_b_model = _call_step_b_patcher(
-                    compact, live_findings, api_key,
-                    worker_origin=worker_origin, worker_token=worker_token, http_post=http_post,
+                    compact,
+                    live_findings,
+                    api_key,
+                    live_verified=step_a_live_verified,
+                    worker_origin=worker_origin,
+                    worker_token=worker_token,
+                    http_post=http_post,
                 )
                 print(f"Pass {passes_run} Step B OK [{step_b_model}]: score={patch_obj.get('score')}")
             except Exception as exc:
@@ -475,24 +1305,34 @@ def run_inspection(
             verified_claims_count = int(patch_obj.get("verified_claims_count") or verified_claims_count)
             flagged_issues = [str(x)[:180] for x in (patch_obj.get("flagged_issues") or [])[:8]]
             summary_verdict = str(patch_obj.get("summary_verdict") or "")[:240]
+            if not step_a_live_verified and score >= MIN_PASS_SCORE:
+                score = 6.9
+                verdict = "NEEDS_REVIEW"
+                summary_verdict = (summary_verdict or "Live verification unavailable.")[:180] + " (Capped pending live check.)"
 
-        # Apply patches deterministically (+ Step B patches when score < 7.5 or weak blogs/issues exist)
         cur_sources, pass_patches, stripped = _apply_inspector_patches(
-            draft, cur_sources, patch_obj if (score < MIN_PASS_SCORE or attempt == 0) else {},
+            draft,
+            cur_sources,
+            patch_obj if (score < MIN_PASS_SCORE or attempt == 0) else {},
             allowed_user_domains=allowed_user_domains,
+            official_domains=protected_official,
+            live_verified=step_a_live_verified,
         )
         all_patches.extend(pass_patches)
         total_stripped += stripped
 
-        if score >= MIN_PASS_SCORE or not api_key:
+        if score >= MIN_PASS_SCORE or not api_key or (not step_a_live_verified and attempt == 0):
+            # If live search failed on Pass 1, don't burn a redundant second Step B pass without live data.
             break
         print(f"Score {score:.1f} < {MIN_PASS_SCORE} — applied {len(pass_patches)} auto-patch(es), re-validating once...")
+
+    # Guarantee non-empty amplified Reel dossier fields before PDF delivery
+    all_patches.extend(ensure_amplified_dossier_fields(draft, cur_sources))
 
     if all_patches and verdict == "PASS":
         verdict = "PATCHED" if score < MIN_PASS_SCORE else "PASS_WITH_PATCHES"
     if not patch_obj_present(step_b_model):
-        # Deterministic baseline check score
-        weak_left = sum(1 for s in cur_sources if _is_weak_domain(str(s.get("url") or ""), allowed_user_domains))
+        weak_left = sum(1 for s in cur_sources if _is_weak_domain(str(s.get("url") or ""), allowed_user_domains, protected_official))
         has_contra = bool((draft.get("verification") or {}).get("contradictions"))
         score = round(max(5.5, 8.2 - (1.2 if weak_left else 0.0) - (0.6 if not has_contra else 0.0)), 1)
         verdict = "PASS_DETERMINISTIC" if score >= MIN_PASS_SCORE else "NEEDS_REVIEW"
@@ -503,18 +1343,19 @@ def run_inspection(
         "verdict": verdict,
         "passes_run": passes_run,
         "step_a_model": step_a_model,
+        "step_a_live_verified": step_a_live_verified,
         "step_b_model": step_b_model,
         "verified_claims_count": verified_claims_count,
         "patches_count": len(all_patches),
-        "patches_applied": all_patches[:16],
+        "patches_applied": all_patches[:20],
         "weak_blogs_stripped": total_stripped,
         "flagged_issues": flagged_issues,
-        "tavily_credits_used": int(tavily_credits_used),
+        "tavily_credits_used": int(cur_tavily_credits),
         "summary_verdict": summary_verdict,
         "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     draft["inspector_audit"] = report
-    draft["tavily_credits_used"] = int(tavily_credits_used)
+    draft["tavily_credits_used"] = int(cur_tavily_credits)
 
     if report_path:
         try:
@@ -523,7 +1364,10 @@ def run_inspection(
         except Exception:
             pass
     _write_github_step_summary(report)
-    print(f"Inspector Final: score={report['score']}/10 | verdict={verdict} | patches={len(all_patches)} | stripped={total_stripped}")
+    print(
+        f"Inspector Final: score={report['score']}/10 | verdict={verdict} | "
+        f"live={step_a_live_verified} | patches={len(all_patches)} | stripped={total_stripped} | tavily={cur_tavily_credits}/3"
+    )
     print("::endgroup::")
     return draft, cur_sources, report
 
