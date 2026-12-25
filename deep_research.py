@@ -577,7 +577,7 @@ def save_research_dossier(
     dossier = {
         "schema": "engine1_dossier_v2",
         "content_kind": "book_chapter" if is_book else "research_dossier",
-        "brand": {"name": "KESHAV", "handle": "@keshavats.in"},
+        "brand": {"name": "INTEGRATED", "handle": "@integrate.ais"},
         "saved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "news_id": nid,
         "pillar_id": draft.get("pillar_id"),
@@ -1814,7 +1814,7 @@ Return STRICT JSON only:
     "voice_rate": "{niche_cfg['default_voice_rate']}",
     "voice_pitch": "-1Hz",
     "ambient_audio": true,
-    "brand_handle": "@keshavats.in"
+    "brand_handle": "@integrate.ais"
   }},
   "video_script": [
     {{
@@ -1881,7 +1881,7 @@ Return STRICT JSON only:
     vcfg["visual_theme"] = chosen_theme
     vcfg["language"] = language
     vcfg["voice_rate"] = niche_cfg["default_voice_rate"]
-    vcfg.setdefault("brand_handle", "@keshavats.in")
+    vcfg.setdefault("brand_handle", "@integrate.ais")
     meta = final_draft.setdefault("metadata", {})
     meta["language"] = language
 
@@ -2095,7 +2095,7 @@ Return STRICT JSON only:
     print(f"Stage B: Deconstructing '{title}' Ch {chapter_num} ({ch_title or 'unverified title'})...")
     decon_prompt = f"""{CREATOR_PERSONA_PROMPT}
 You are Stage B (Chapter Deconstruction & Context Merge) for Knowledge Reel Studio v5.2.
-Strictly separate the AUTHOR'S CORE ARGUMENTS from KESHAV'S EDITORIAL COMMENTARY.
+Strictly separate the AUTHOR'S CORE ARGUMENTS from EDITORIAL COMMENTARY.
 Flag uncertain/disputed historical or scientific claims plainly. Zero full-chapter reproduction, zero fabricated verbatim quotes.
 
 BOOK: "{title}" by {author} | CHAPTER {chapter_num}{f': {ch_title}' if ch_title else ''}
@@ -2213,7 +2213,7 @@ Return STRICT JSON only:
     "voice_rate": "+4%",
     "voice_pitch": "+0Hz",
     "ambient_audio": true,
-    "brand_handle": "@keshavats.in"
+    "brand_handle": "@integrate.ais"
   }},
   "video_script": [
     {{

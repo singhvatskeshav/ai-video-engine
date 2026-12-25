@@ -23,7 +23,7 @@ Upgrades in v4:
 - Runtime auto-QA gate (qa_gate.py) on every render
 - Partial re-render --patch mode with full single-scene TTS + word_timings splice
 - Optional env-gated secondary B-roll (Pexels / Pixabay) + Wikimedia fallback
-- Tasteful branding constants (KESHAV / @keshavats.in)
+- Tasteful branding constants (INTEGRATED / @integrate.ais)
 """
 
 from __future__ import annotations
@@ -70,8 +70,16 @@ SAFE_RIGHT = 960
 SAFE_TOP = 190
 SAFE_BOT = 1310
 
-BRAND_NAME = "KESHAV"
-BRAND_HANDLE = "@keshavats.in"
+BRAND_NAME = "INTEGRATED"
+BRAND_HANDLE = "@integrate.ais"
+_LEGACY_BRAND_RE = re.compile(r"keshav(?:ats\.in|vats|\s+vats)", re.IGNORECASE)
+
+
+def normalize_brand_handle(raw_handle: str | None) -> str:
+    clean = str(raw_handle or "").strip()
+    if not clean or _LEGACY_BRAND_RE.search(clean):
+        return BRAND_HANDLE
+    return clean
 
 MATTE_BLACK = (10, 10, 10)
 WHITE = (255, 255, 255, 255)
@@ -613,9 +621,9 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
     book_author = str(draft.get("book_author") or (draft.get("book_master_map") or {}).get("author") or "").strip().upper()
     ch_num = int(draft.get("chapter_number") or 1)
     ch_title = str(draft.get("chapter_title") or "").strip().upper()
-    brand_h = str((draft.get("video_config") or {}).get("brand_handle") or BRAND_HANDLE).strip()
+    brand_h = normalize_brand_handle((draft.get("video_config") or {}).get("brand_handle"))
 
-    # Accent vertical spine + top-left BOOK · CH NN eyebrow + top-right @keshavats.in
+    # Accent vertical spine + top-left BOOK · CH NN eyebrow + top-right @integrate.ais
     draw.rectangle((96, 84, 108, h - 84), fill=accent_rgba)
     eyebrow_font = resized_font(30, bold=True)
     sub_font = resized_font(34, bold=True)
@@ -702,7 +710,7 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
     draw = ImageDraw.Draw(img, "RGBA")
 
     eyebrow = style["eyebrow"]
-    brand = str((draft.get("video_config") or {}).get("brand_handle") or BRAND_HANDLE).strip().upper()
+    brand = normalize_brand_handle((draft.get("video_config") or {}).get("brand_handle")).upper()
     eyebrow_text = f"{brand}  ·  {eyebrow}" if brand else eyebrow
 
     eyebrow_font = resized_font(30, bold=True)
@@ -2499,11 +2507,8 @@ def render(
     } if is_book else {}
 
     brand = get_brand_config()
-    if str(video_cfg.get("brand_handle") or "").strip():
-        brand["handle"] = str(video_cfg["brand_handle"]).strip()
-    else:
-        brand["handle"] = brand.get("handle") or BRAND_HANDLE
-    brand["name"] = brand.get("name") or BRAND_NAME
+    brand["handle"] = normalize_brand_handle(video_cfg.get("brand_handle") or brand.get("handle"))
+    brand["name"] = BRAND_NAME if _LEGACY_BRAND_RE.search(str(brand.get("name") or "")) or not str(brand.get("name") or "").strip() else str(brand["name"]).strip()
 
     default_voice = "hi-IN-MadhurNeural" if language == "hinglish" else "en-IN-PrabhatNeural"
     voice_id = str(video_cfg.get("voice_id") or default_voice).strip()

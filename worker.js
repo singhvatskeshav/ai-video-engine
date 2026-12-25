@@ -344,8 +344,14 @@ const GEMINI_FAST_CHAIN = [
 const BANNED_GEMINI_PATTERN = /^(?:gemini-1\.|gemini-2\.0|gemini-2\.5|gemini-4-argon)/i;
 const EXCLUDED_MODEL_TYPES = /(embedding|imagen|image|flash-image|pro-image|veo|tts|audio|live|robotics|computer-use|aqa|bison|gecko|learnlm)/i;
 
-const BRAND_NAME = "KESHAV";
-const BRAND_HANDLE = "@keshavats.in";
+const BRAND_NAME = "INTEGRATED";
+const BRAND_HANDLE = "@integrate.ais";
+
+function normalizeBrandHandle(rawHandle) {
+  const clean = String(rawHandle || "").trim();
+  if (!clean || /keshav(ats\.in|vats|\s+vats)/i.test(clean)) return BRAND_HANDLE;
+  return clean;
+}
 const DEFAULT_LANGUAGE = "hinglish";
 const PERF_LOG_LIMIT = 100;
 
@@ -605,9 +611,9 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v5.3.1 — 3-Niche Ecosystem: Automation Edge (9:16) · Capital Code (9:16) · Hidden Library (16:9)",
+        engine: "Engine 1 v5.4 — 3-Niche Ecosystem: Automation Edge (9:16) · Capital Code (9:16) · Hidden Library (16:9)",
         spec_version: SPEC_VERSION,
-        brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
+        brand: { name: BRAND_NAME, handle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)) },
         default_language: DEFAULT_LANGUAGE,
         niches: 3,
         niche_registry: NICHE_IDS.map((id) => ({
@@ -3170,7 +3176,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
         pillarId: currentDraft.content_kind === "book_chapter" ? null : (currentDraft.pillar_id || 1),
         previousDraft: currentDraft,
         editNote: `${direct.kind} patch: ${direct.instruction}`,
-        brandHandle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE,
+        brandHandle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)),
       });
       updated.cover_config.cover_asset_url = currentDraft.cover_config?.cover_asset_url || "";
       updated.cover_config.cover_exp = currentDraft.cover_config?.cover_exp || 0;
@@ -3348,7 +3354,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
         pillarId: currentDraft.content_kind === "book_chapter" ? null : (currentDraft.pillar_id || 1),
         previousDraft: currentDraft,
         editNote: intent.reply_summary || userText.slice(0, 140),
-        brandHandle: trimEnv(env.BRAND_HANDLE),
+        brandHandle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)),
       });
 
       // Regenerate FLUX cover only if cover prompt/visual meaningfully changed
@@ -4124,7 +4130,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     recencyMode: payload.recency_mode || payload.draft?.recency_mode || "deep_research",
     recencyLabel: payload.recency_label || payload.draft?.recency_label || "",
     runner: payload.runner || (isBookPayload ? "github_book_studio_v5.4" : "github_deep_research_v5.4"),
-    brandHandle: trimEnv(env.BRAND_HANDLE),
+    brandHandle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)),
   });
   draft.research_sources = sources;
 
@@ -4615,7 +4621,7 @@ function normalizeDraft(input, sources, options = {}) {
       ambient_audio: typeof rawVoiceCfg.ambient_audio === "boolean" ? rawVoiceCfg.ambient_audio : (previousDraft?.video_config?.ambient_audio ?? true),
       music_track: musicPick.music_track,
       music_mood: musicPick.music_mood,
-      brand_handle: String(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || BRAND_HANDLE).slice(0, 40),
+      brand_handle: normalizeBrandHandle(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || BRAND_HANDLE).slice(0, 40),
     },
     video_script: normalizedScenes,
     social_metadata: {
@@ -5377,7 +5383,7 @@ function buildBriefPdf(draft) {
     }
     y -= 4;
 
-    section("3. KESHAV'S EDITORIAL COMMENTARY");
+    section("3. EDITORIAL COMMENTARY");
     const commList = Array.isArray(draft.editorial_commentary) && draft.editorial_commentary.length
       ? draft.editorial_commentary
       : [];

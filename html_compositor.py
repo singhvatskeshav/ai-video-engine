@@ -4,7 +4,7 @@
 Upgrades in v4.2 (strictly preserves all 5 editorial themes & HyperFrames contract):
 - Bottom waveform visualizer REMOVED completely.
 - Sleek 5-step progress indicator (01..05) moved to top safe margin Y=214..252.
-- ALL charts, proof cards, readable captions, and @keshavats.in watermark strictly inside
+- ALL charts, proof cards, readable captions, and @integrate.ais watermark strictly inside
   middle safe band: X=65..888, Y=260..1320.
 - Y=1248..1920 strictly pure continuous full-bleed moving B-roll / texture / depth wash
   (NO text, NO bars, NO waveform, NO ghost index, NO flat black slab).
@@ -92,10 +92,12 @@ def get_brand_config() -> dict[str, Any]:
     cfg = load_themes_config()
     b = dict(cfg.get("brand") or {})
     env_handle = os.getenv("BRAND_HANDLE", "").strip()
-    if env_handle:
+    if env_handle and not re.search(r"keshav(?:ats\.in|vats|\s+vats)", env_handle, re.IGNORECASE):
         b["handle"] = env_handle
-    b.setdefault("name", "KESHAV")
-    b.setdefault("handle", "@keshavats.in")
+    if not b.get("name") or re.search(r"keshav(?:ats\.in|vats|\s+vats)", str(b.get("name") or ""), re.IGNORECASE):
+        b["name"] = "INTEGRATED"
+    if not b.get("handle") or re.search(r"keshav(?:ats\.in|vats|\s+vats)", str(b.get("handle") or ""), re.IGNORECASE):
+        b["handle"] = "@integrate.ais"
     b.setdefault("watermark_opacity", 0.42)
     return b
 
@@ -987,7 +989,7 @@ def _prepare_book_landscape_composition_dir(
   }}
   .depth-mote {{ position: absolute; border-radius: 999px; background: var(--accent); opacity: 0.22; z-index: 6; pointer-events: none; }}
 
-  /* Top Safe Header Y=44..92, X=96..1824 (6-segment progress bar + Book/Author TL + @keshavats.in TR) */
+  /* Top Safe Header Y=44..92, X=96..1824 (6-segment progress bar + Book/Author TL + @integrate.ais TR) */
   .bk-header {{
     position: absolute; top: 44px; left: 96px; width: 1728px; height: 48px; z-index: 30;
     display: flex; flex-direction: column; justify-content: space-between;
@@ -1958,7 +1960,7 @@ def prepare_scene_composition_dir(
     <div class="arc-segs">{"".join(segs_html)}</div>
   </div>
 
-  <!-- Safe-band source strip + @keshavats.in watermark Y=260..302 -->
+  <!-- Safe-band source strip + @integrate.ais watermark Y=260..302 -->
   <div class="top-strip" id="top-strip">
     <div class="ts-left"><span class="ts-dot"></span><span class="ts-label">{eyebrow_left}</span></div>
     <div class="brand-watermark">{_esc(brand["handle"])}</div>
