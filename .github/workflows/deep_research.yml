@@ -52,6 +52,7 @@ jobs:
 
       - name: Run multi-platform research & deliver brief to Telegram
         env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ENGINE_INTERNAL_SECRET: ${{ secrets.ENGINE_INTERNAL_SECRET }}
           SUPADATA_API_KEY: ${{ secrets.SUPADATA_API_KEY }}
