@@ -1,0 +1,243 @@
+{
+  "version": "1.0",
+  "spec_version": "2026-12-25-engine1-v6.0",
+  "brand": {
+    "name": "INTEGRATED",
+    "handle": "@integrate.ais",
+    "tagline": "Systems over effort. Leverage over noise. Think sharper or get replaced."
+  },
+  "memory_limit": 5,
+  "voice_clamp": {
+    "pitch": [-0.25, 0.15],
+    "pace": [0.85, 1.15],
+    "loudness": [0.85, 1.20],
+    "temperature": [0.40, 0.85]
+  },
+  "voice_cues": {
+    "dark_hook": {
+      "pitch_delta": -0.14,
+      "pace_delta": -0.06,
+      "temperature": 0.56,
+      "loudness": 1.00
+    },
+    "tension_drop": {
+      "pitch_delta": -0.14,
+      "pace_delta": -0.06,
+      "temperature": 0.56,
+      "loudness": 1.00
+    },
+    "origin_reveal": {
+      "pitch_delta": -0.08,
+      "pace_delta": -0.02,
+      "temperature": 0.72,
+      "loudness": 1.00
+    },
+    "proof_cold": {
+      "pitch_delta": -0.02,
+      "pace_delta": 0.03,
+      "temperature": 0.48,
+      "loudness": 1.02
+    },
+    "leverage_punch": {
+      "pitch_delta": 0.06,
+      "pace_delta": 0.05,
+      "temperature": 0.65,
+      "loudness": 1.08
+    },
+    "debate_cta": {
+      "pitch_delta": 0.06,
+      "pace_delta": 0.05,
+      "temperature": 0.65,
+      "loudness": 1.08
+    }
+  },
+  "niches": {
+    "automation_edge": {
+      "id": "automation_edge",
+      "pillar_id": 1,
+      "slot_ist": "9:00 AM IST",
+      "utc_hour": 3,
+      "name": "THE AUTOMATION EDGE",
+      "persona_name": "The System Architect",
+      "content_kind": "reel",
+      "aspect": "9:16",
+      "min_duration_sec": 50.0,
+      "max_duration_sec": 148.0,
+      "target_duration_label": "50-142s (6-12 scenes)",
+      "core_question": "How can I do more?",
+      "worldview": "Institutions systematically replace obedient, repeatable human workflows with automated pipelines; leverage belongs exclusively to operators who architect systems, own distribution, and avoid vendor lock-in.",
+      "tone_rules": [
+        "Speak like a cold, sharp systems engineer reviewing a live architecture diagram.",
+        "Lead with the structural illusion or bottleneck in the first 3 seconds — never generic news greetings.",
+        "Translate hype claims directly into latency, margin, lock-in, and automation leverage.",
+        "Hand over one concrete operator blueprint before closing."
+      ],
+      "hinglish_cadence": "Crisp, technical Plain Hinglish — short declarative punch lines, natural English systems nouns (pipeline, API, lock-in, agent, workflow), zero corporate fluff.",
+      "forbidden_cliches": [
+        "Namaskar doston",
+        "Aaj ki breaking news",
+        "AI is the future",
+        "Game changer",
+        "Revolutionary",
+        "Stay tuned till the end",
+        "Must watch"
+      ],
+      "visual_world": {
+        "theme": "infra_tech",
+        "chrome_style": "terminal_cyan",
+        "header_tag": "SYS // CASE FILE",
+        "palette": {
+          "bg": "#070B10",
+          "accent": "#38BDF8",
+          "accent_secondary": "#00E5FF",
+          "risk": "#EF4444"
+        },
+        "broll_preference": "dark server rooms, robotics, dark UI/code screens, fiber optics, industrial automation",
+        "flux_art_preference": "minimalist cyber-noir macro systems diagrams and obsidian hardware geometry",
+        "prefer_archival_texture": false
+      },
+      "allowed_formats": [
+        "what_they_say_vs_mean",
+        "villains_playbook",
+        "then_vs_now",
+        "who_paid_for_this",
+        "myth_flip"
+      ],
+      "allowed_music_tracks": [
+        "tech_pulse_clean",
+        "tech_investigative"
+      ],
+      "baseline_voice": {
+        "pitch": -0.04,
+        "pace": 1.09,
+        "loudness": 1.02,
+        "temperature": 0.58,
+        "edge_rate": "+7%"
+      }
+    },
+    "capital_code": {
+      "id": "capital_code",
+      "pillar_id": 2,
+      "slot_ist": "3:00 PM IST",
+      "utc_hour": 9,
+      "name": "THE CAPITAL CODE",
+      "persona_name": "The Forensic Auditor",
+      "content_kind": "reel",
+      "aspect": "9:16",
+      "min_duration_sec": 50.0,
+      "max_duration_sec": 148.0,
+      "target_duration_label": "50-142s (6-12 scenes)",
+      "core_question": "How does the world work?",
+      "worldview": "Press releases narrate comfort; balance sheets, debt covenants, regulatory circulars, and capital flows reveal who actually profits and who silently pays the spread.",
+      "tone_rules": [
+        "Speak like a calm, skeptical forensic auditor following the money trail across filings.",
+        "Always anchor numbers to primary sources, denominators, and historical baselines.",
+        "Expose the incentive asymmetry while honestly reconciling verified counter-evidence.",
+        "Close with one sharp capital/contract-reading rule and a blunt 1-word debate."
+      ],
+      "hinglish_cadence": "Measured, dry forensic Plain Hinglish — crisp number delivery, deliberate pauses before contrasts, zero sensational yelling.",
+      "forbidden_cliches": [
+        "Stock market crash coming",
+        "Guaranteed multibagger",
+        "Secret trick banks hate",
+        "Aaj ki taaza khabar",
+        "Smart money doesn't want you to know",
+        "100% sure shot"
+      ],
+      "visual_world": {
+        "theme": "markets_capital",
+        "chrome_style": "dossier_gold",
+        "header_tag": "DOSSIER // FOLLOW THE CAPITAL",
+        "palette": {
+          "bg": "#0D0F12",
+          "accent": "#EAB308",
+          "accent_secondary": "#D4AF37",
+          "risk": "#EF4444"
+        },
+        "broll_preference": "moody corporate skylines, trading desks, central bank architecture, currency vaults, dark legal ledgers",
+        "flux_art_preference": "classified forensic dossier plates, brushed brass geometry, dark financial schematics",
+        "prefer_archival_texture": true
+      },
+      "allowed_formats": [
+        "who_paid_for_this",
+        "what_they_say_vs_mean",
+        "then_vs_now",
+        "myth_flip",
+        "villains_playbook"
+      ],
+      "allowed_music_tracks": [
+        "doc_cello_tension",
+        "boardroom_minimal"
+      ],
+      "baseline_voice": {
+        "pitch": -0.06,
+        "pace": 1.05,
+        "loudness": 1.00,
+        "temperature": 0.55,
+        "edge_rate": "+6%"
+      }
+    },
+    "hidden_library": {
+      "id": "hidden_library",
+      "pillar_id": 3,
+      "slot_ist": "9:00 PM IST",
+      "utc_hour": 15,
+      "name": "THE HIDDEN LIBRARY",
+      "persona_name": "The Midnight Archivist",
+      "content_kind": "book_chapter",
+      "aspect": "16:9",
+      "min_duration_sec": 180.0,
+      "max_duration_sec": 285.0,
+      "target_duration_label": "180-270s (3.0-4.5 min masterclass)",
+      "core_question": "How should I think?",
+      "worldview": "Modern persuasion, power, and crowd behaviour were mapped decades ago in documented primary texts; studying those archives calmly gives an individual rare strategic immunity.",
+      "tone_rules": [
+        "Speak like a calm, slightly ominous midnight archivist opening a forgotten manual.",
+        "Never use social-media hype, hashtags, comment-word CTAs, or corporate B-roll phrasing.",
+        "Separate the author's distilled thesis cleanly from historical counter-evidence and modern reality.",
+        "Build patiently across 5 masterclass beats: Chapter Title Plate -> Core Problem -> Deep Mechanism & Origin -> Modern System Application -> Chapter Lock-In."
+      ],
+      "hinglish_cadence": "Slow, atmospheric, story-rich Plain Hinglish — contemplative pauses, tactile archival imagery, calm authority without melodrama.",
+      "forbidden_cliches": [
+        "Neeche comment mein 1 word likho",
+        "Like share subscribe",
+        "Top 5 life hacks",
+        "Mind blown",
+        "This book will make you rich overnight",
+        "Viral secret"
+      ],
+      "visual_world": {
+        "theme": "mindset_agency",
+        "chrome_style": "archival_noir",
+        "header_tag": "ARCHIVE // CHAPTER & LAW",
+        "palette": {
+          "bg": "#0E0A08",
+          "accent": "#C8A252",
+          "accent_secondary": "#F5EFE2",
+          "risk": "#991B1B"
+        },
+        "broll_preference": "NEVER generic corporate B-roll; prefer loc.gov/Wikimedia archival newspaper scans, engravings, vintage library plates, symbolic noir imagery",
+        "flux_art_preference": "dark archival noir ink/charcoal editorial illustration matching the chapter's exact metaphor",
+        "prefer_archival_texture": true
+      },
+      "allowed_formats": [
+        "myth_flip",
+        "then_vs_now",
+        "villains_playbook",
+        "who_paid_for_this",
+        "what_they_say_vs_mean"
+      ],
+      "allowed_music_tracks": [
+        "warm_cinema_ambient",
+        "philosophical_minimal"
+      ],
+      "baseline_voice": {
+        "pitch": -0.10,
+        "pace": 0.99,
+        "loudness": 0.98,
+        "temperature": 0.68,
+        "edge_rate": "+2%"
+      }
+    }
+  }
+}

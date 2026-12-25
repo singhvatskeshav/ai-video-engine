@@ -1,32 +1,60 @@
 // AI Video Intelligence Engine — Engine 1 v6.0 ("Verified Dark Systems")
-// 3 Distinct Niche Identities: The System Architect (9:16) + The Forensic Auditor (9:16) + The Midnight Archivist (16:9 Books)
+// 3 Strictly Isolated Niche Identities loaded from config/niche_personas.json (single source of truth)
 // Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
 
+import NICHE_PERSONAS_CFG from "./config/niche_personas.json";
+
 const SPEC_VERSION = "2026-12-25-engine1-v6.0";
+const PERSONA_MEMORY_LIMIT = Number(NICHE_PERSONAS_CFG?.memory_limit || 5);
+const VOICE_CUES = NICHE_PERSONAS_CFG?.voice_cues || {
+  dark_hook: { pitch_delta: -0.14, pace_delta: -0.06, temperature: 0.56, loudness: 1.00 },
+  tension_drop: { pitch_delta: -0.14, pace_delta: -0.06, temperature: 0.56, loudness: 1.00 },
+  origin_reveal: { pitch_delta: -0.08, pace_delta: -0.02, temperature: 0.72, loudness: 1.00 },
+  proof_cold: { pitch_delta: -0.02, pace_delta: 0.03, temperature: 0.48, loudness: 1.02 },
+  leverage_punch: { pitch_delta: 0.06, pace_delta: 0.05, temperature: 0.65, loudness: 1.08 },
+  debate_cta: { pitch_delta: 0.06, pace_delta: 0.05, temperature: 0.65, loudness: 1.08 },
+};
+const VALID_VOICE_CUES = new Set(Object.keys(VOICE_CUES));
+const VOICE_CLAMP = NICHE_PERSONAS_CFG?.voice_clamp || {
+  pitch: [-0.25, 0.15],
+  pace: [0.85, 1.15],
+  loudness: [0.85, 1.20],
+  temperature: [0.40, 0.85],
+};
+
+function getNichePersona(nicheId) {
+  const map = NICHE_PERSONAS_CFG?.niches || {};
+  const key = String(nicheId || "").trim().toLowerCase();
+  return map[key] || map.automation_edge;
+}
 
 const FORMAT_ARCHETYPES = ["villains_playbook", "who_paid_for_this", "then_vs_now", "what_they_say_vs_mean", "myth_flip"];
 const NICHE_FORMAT_ROTATION = {
-  automation_edge: ["what_they_say_vs_mean", "villains_playbook", "then_vs_now", "who_paid_for_this", "myth_flip"],
-  capital_code: ["who_paid_for_this", "what_they_say_vs_mean", "then_vs_now", "myth_flip", "villains_playbook"],
-  hidden_library: ["myth_flip", "then_vs_now", "villains_playbook", "who_paid_for_this", "what_they_say_vs_mean"],
+  automation_edge: [...(getNichePersona("automation_edge")?.allowed_formats || ["what_they_say_vs_mean", "villains_playbook", "then_vs_now", "who_paid_for_this", "myth_flip"])],
+  capital_code: [...(getNichePersona("capital_code")?.allowed_formats || ["who_paid_for_this", "what_they_say_vs_mean", "then_vs_now", "myth_flip", "villains_playbook"])],
+  hidden_library: [...(getNichePersona("hidden_library")?.allowed_formats || ["myth_flip", "then_vs_now", "villains_playbook", "who_paid_for_this", "what_they_say_vs_mean"])],
 };
 
 function selectFormatArchetype(nicheId, history = [], explicit = "") {
+  const persona = getNichePersona(nicheId);
+  const allowed = Array.isArray(persona?.allowed_formats) && persona.allowed_formats.length
+    ? persona.allowed_formats
+    : (NICHE_FORMAT_ROTATION[nicheId] || FORMAT_ARCHETYPES);
   const exp = String(explicit || "").trim().toLowerCase();
-  if (FORMAT_ARCHETYPES.includes(exp)) return exp;
-  const order = NICHE_FORMAT_ROTATION[nicheId] || NICHE_FORMAT_ROTATION.automation_edge;
+  if (allowed.includes(exp)) return exp;
   let lastFmt = "";
-  for (let i = (history || []).length - 1; i >= 0; i -= 1) {
-    const h = history[i];
-    const hFmt = String(h?.format_archetype || "").trim().toLowerCase();
-    const hNiche = String(h?.niche || "").trim().toLowerCase();
-    if (FORMAT_ARCHETYPES.includes(hFmt) && (!hNiche || hNiche === nicheId)) {
+  const arr = Array.isArray(history) ? history : (Array.isArray(history?.recent_formats) ? history.recent_formats.map((f) => ({ format_archetype: f, niche: nicheId })) : []);
+  for (let i = arr.length - 1; i >= 0; i -= 1) {
+    const h = arr[i];
+    const hFmt = String(typeof h === "string" ? h : (h?.format_archetype || "")).trim().toLowerCase();
+    const hNiche = String(typeof h === "string" ? nicheId : (h?.niche || "")).trim().toLowerCase();
+    if (allowed.includes(hFmt) && (!hNiche || hNiche === nicheId)) {
       lastFmt = hFmt;
       break;
     }
   }
-  const idx = order.indexOf(lastFmt);
-  return idx >= 0 ? order[(idx + 1) % order.length] : order[0];
+  const idx = allowed.indexOf(lastFmt);
+  return idx >= 0 ? allowed[(idx + 1) % allowed.length] : allowed[0];
 }
 
 const MUSIC_LIBRARY_MAP = {
@@ -35,9 +63,13 @@ const MUSIC_LIBRARY_MAP = {
   hidden_library: { reflective: "warm_cinema_ambient", clean: "warm_cinema_ambient", investigative: "philosophical_minimal", urgent: "philosophical_minimal" },
 };
 
-function selectMusicTrack(nicheId, textBlob = "", explicitTrack = "") {
-  const valid = new Set(["tech_pulse_clean", "tech_investigative", "doc_cello_tension", "boardroom_minimal", "warm_cinema_ambient", "philosophical_minimal"]);
+function selectMusicTrack(nicheId, textBlob = "", explicitTrack = "", memory = null) {
   const nKey = MUSIC_LIBRARY_MAP[nicheId] ? nicheId : "automation_edge";
+  const persona = getNichePersona(nKey);
+  const allowed = Array.isArray(persona?.allowed_music_tracks) && persona.allowed_music_tracks.length
+    ? persona.allowed_music_tracks
+    : Object.values(MUSIC_LIBRARY_MAP[nKey]);
+  const allowedSet = new Set(allowed);
   const low = String(textBlob || "").toLowerCase();
   let mood = (nKey === "hidden_library" || nKey === "capital_code") ? "reflective" : "clean";
   if (/(crash|scam|fraud|layoff|crisis|risk|trap|shock|warning|debt|loss|ban|fine|audit|leak|tariff|rbi|sebi|power|machiavelli|kautilya|war)/.test(low)) {
@@ -46,7 +78,80 @@ function selectMusicTrack(nicheId, textBlob = "", explicitTrack = "") {
     mood = "urgent";
   }
   const exp = String(explicitTrack || "").trim().toLowerCase().replace(/\.mp3$/i, "");
-  return { music_track: valid.has(exp) ? exp : MUSIC_LIBRARY_MAP[nKey][mood], music_mood: mood };
+  // Zero cross-bleed: never accept a track outside THIS niche's allowed_music_tracks!
+  if (exp && allowedSet.has(exp)) return { music_track: exp, music_mood: mood };
+  let pick = MUSIC_LIBRARY_MAP[nKey][mood];
+  if (!allowedSet.has(pick)) pick = allowed[0];
+  const lastTracks = Array.isArray(memory?.recent_music_tracks) ? memory.recent_music_tracks : [];
+  if (lastTracks.length && lastTracks[lastTracks.length - 1] === pick && allowed.length > 1) {
+    pick = allowed.find((t) => t !== pick) || pick;
+  }
+  return { music_track: pick, music_mood: mood };
+}
+
+function emptyPersonaMemory(nicheId) {
+  return {
+    niche_id: nicheId,
+    recent_formats: [],
+    recent_hook_styles: [],
+    recent_music_tracks: [],
+    updated_at: null,
+  };
+}
+
+async function loadPersonaMemory(env, nicheId) {
+  const nKey = ["automation_edge", "capital_code", "hidden_library"].includes(nicheId) ? nicheId : "automation_edge";
+  if (!env?.VIDEO_DRAFTS) return emptyPersonaMemory(nKey);
+  try {
+    const raw = await env.VIDEO_DRAFTS.get(`persona_memory:${nKey}`);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== "object") return emptyPersonaMemory(nKey);
+    return {
+      niche_id: nKey,
+      recent_formats: Array.isArray(parsed.recent_formats) ? parsed.recent_formats.slice(-PERSONA_MEMORY_LIMIT) : [],
+      recent_hook_styles: Array.isArray(parsed.recent_hook_styles) ? parsed.recent_hook_styles.slice(-PERSONA_MEMORY_LIMIT) : [],
+      recent_music_tracks: Array.isArray(parsed.recent_music_tracks) ? parsed.recent_music_tracks.slice(-PERSONA_MEMORY_LIMIT) : [],
+      updated_at: parsed.updated_at || null,
+    };
+  } catch {
+    return emptyPersonaMemory(nKey);
+  }
+}
+
+async function appendPersonaMemory(env, nicheId, { format_archetype = "", hook_style = "", music_track = "" } = {}) {
+  const nKey = ["automation_edge", "capital_code", "hidden_library"].includes(nicheId) ? nicheId : "automation_edge";
+  const cur = await loadPersonaMemory(env, nKey);
+  const next = {
+    niche_id: nKey,
+    recent_formats: format_archetype
+      ? [...cur.recent_formats, String(format_archetype).toLowerCase()].slice(-PERSONA_MEMORY_LIMIT)
+      : cur.recent_formats,
+    recent_hook_styles: hook_style
+      ? [...cur.recent_hook_styles, String(hook_style).slice(0, 60)].slice(-PERSONA_MEMORY_LIMIT)
+      : cur.recent_hook_styles,
+    recent_music_tracks: music_track
+      ? [...cur.recent_music_tracks, String(music_track).toLowerCase()].slice(-PERSONA_MEMORY_LIMIT)
+      : cur.recent_music_tracks,
+    updated_at: new Date().toISOString(),
+  };
+  if (env?.VIDEO_DRAFTS) {
+    await env.VIDEO_DRAFTS.put(`persona_memory:${nKey}`, JSON.stringify(next));
+  }
+  return next;
+}
+
+function formatIsolatedPersonaPrompt(nicheId) {
+  const p = getNichePersona(nicheId);
+  if (!p) return "";
+  return [
+    `ACTIVE ISOLATED PERSONA: ${p.persona_name} (${p.name}) — ZERO CROSS-BLEED.`,
+    `WORLDVIEW: ${p.worldview}`,
+    `TONE RULES:\n- ${(p.tone_rules || []).join("\n- ")}`,
+    `HINGLISH CADENCE: ${p.hinglish_cadence}`,
+    `FORBIDDEN CLICHÉS (NEVER USE): ${(p.forbidden_cliches || []).join(" | ")}`,
+    `ALLOWED FORMATS: ${(p.allowed_formats || []).join(", ")}`,
+    `ALLOWED MUSIC POOL: ${(p.allowed_music_tracks || []).join(", ")}`,
+  ].join("\n");
 }
 
 function ensureFullPinnedComment(rawPinned, ctaPair = [], { headline = "", isBook = false } = {}) {
@@ -149,19 +254,19 @@ const NICHES = {
     format: "landscape_1080p",
     aspect: "16:9",
     resolution: "1920x1080",
-    min_duration_sec: 60.5,
-    max_duration_sec: 119.5,
-    target_duration_label: "75-110s",
+    min_duration_sec: 180.0,
+    max_duration_sec: 285.0,
+    target_duration_label: "180-270s (3.0-4.5 min masterclass)",
     persona_name: "The Midnight Archivist",
     header_tag: "ARCHIVE // CHAPTER & LAW",
     chrome_style: "archival_noir",
     default_theme: "mindset_agency",
-    default_voice_rate: "+4%",
-    default_sarvam_pace: 1.05,
+    default_voice_rate: "+2%",
+    default_sarvam_pace: 0.99,
     focus: "50-Book Candidate Syllabus, documented manuals of mind, crowd psychology, propaganda, power, strategy & modern system-cracking formulas.",
     search_seed: "classic psychology propaganda strategy power book thesis primary historical analysis",
     tone_hint: "The Midnight Archivist — calm, slightly ominous midnight storyteller opening documented manuals of mind and power and turning them into modern leverage.",
-    structure_hint: "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> 15-35s core diagram -> 35-60s archival story/source note -> 60-82s Law Card + 24H MOVE -> 82-110s mindset shift + next chapter teaser + 1-word comment trigger.",
+    structure_hint: "Beat 1 Chapter Title Plate (0-6s) -> Beat 2 Core Problem -> Beat 3 Deep Mechanism & Origin -> Beat 4 Modern System Application -> Beat 5 Chapter Lock-In.",
   },
 };
 const NICHE_IDS = ["automation_edge", "capital_code", "hidden_library"];
@@ -651,6 +756,10 @@ export default {
         brand: { name: BRAND_NAME, handle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)) },
         default_language: DEFAULT_LANGUAGE,
         format_archetypes: FORMAT_ARCHETYPES,
+        persona_memory_enabled: true,
+        niche_personas_version: NICHE_PERSONAS_CFG?.version || "1.0",
+        on_demand_niche_commands: ["/automation", "/capital", "/library"],
+        voice_cues: [...VALID_VOICE_CUES],
         niches: 3,
         niche_registry: NICHE_IDS.map((id) => ({
           id,
@@ -1943,7 +2052,7 @@ const DEFAULT_BOOK_SYLLABUS = [
 ];
 
 const BOOK_TIME_RANGES = [
-  "0:00-0:05", "0:05-0:15", "0:15-0:35", "0:35-1:00", "1:00-1:22", "1:22-1:50",
+  "0:00-0:06", "0:06-0:52", "0:52-2:18", "2:18-3:30", "3:30-4:20", "4:20-4:30",
 ];
 
 const BOOK_STAGE_TRANSITIONS = {
@@ -2350,12 +2459,16 @@ async function dispatchBookChapterJob(env, origin, {
     ? resolveVisualTheme(visualLookOverride, 2)
     : getDefaultBookTheme(book);
   const resolvedLang = languageOverride === "english" ? "english" : DEFAULT_LANGUAGE;
+  const personaMem = await loadPersonaMemory(env, "hidden_library");
 
   const jobObj = {
     creation_mode: "book_chapter",
     content_kind: "book_chapter",
     niche: "hidden_library",
     pillar_id: null,
+    persona_profile: getNichePersona("hidden_library"),
+    persona_memory: personaMem,
+    format_archetype: selectFormatArchetype("hidden_library", personaMem),
     book,
     chapter_number: Math.max(1, Number(chapterNumber) || 1),
     chapter_title: chapterTitle || null,
@@ -2827,10 +2940,54 @@ function maybeGithubPatExpiryWarning(nowDate = new Date()) {
   return "";
 }
 
+function detectOnDemandNicheCommand(userText) {
+  const t = String(userText || "").trim();
+  if (!t) return null;
+  // Direct slash commands: /automation <topic>, /capital <topic>, /library <topic>
+  const slash = t.match(/^\/(automation|capital|library)(?:@\w+)?(?:\s+([\s\S]+))?$/i);
+  if (slash) {
+    const key = slash[1].toLowerCase();
+    const topic = (slash[2] || "").trim();
+    const nicheId = key === "automation" ? "automation_edge" : (key === "capital" ? "capital_code" : "hidden_library");
+    const wantReel = nicheId === "hidden_library" && /\b(?:9\s*:\s*16|reel|short|vertical)\b/i.test(topic);
+    return {
+      type: "ON_DEMAND_NICHE",
+      niche: nicheId,
+      topic: topic.replace(/\b(?:9\s*:\s*16|reel|short|vertical)\b/gi, "").replace(/\s{2,}/g, " ").trim(),
+      force_reel: wantReel,
+      content_kind: wantReel ? "reel" : NICHES[nicheId].content_kind,
+      source: "slash",
+    };
+  }
+  // Natural-language niche routing ("Make a Capital Code reel on...", "Automation Edge video on...", "Hidden Library video on...")
+  const nl = t.match(/\b(?:make|create|draft|research|do|write|build)?\s*(?:a|an|the)?\s*(automation\s*edge|capital\s*code|hidden\s*library)\s*(?:reel|video|short|chapter|episode|deep[\s-]*dive)?\s*(?:on|about|for|covering|explaining|:)?\s*([\s\S]+)?$/i);
+  if (nl) {
+    const rawNiche = nl[1].toLowerCase().replace(/\s+/g, "_");
+    const nicheId = NICHES[rawNiche] ? rawNiche : null;
+    if (nicheId) {
+      const rawTopic = String(nl[2] || "").trim();
+      if (rawTopic.length >= 2) {
+        const wantReel = nicheId === "hidden_library" && /\b(?:9\s*:\s*16|reel|short|vertical)\b/i.test(t);
+        return {
+          type: "ON_DEMAND_NICHE",
+          niche: nicheId,
+          topic: rawTopic,
+          force_reel: wantReel,
+          content_kind: wantReel ? "reel" : NICHES[nicheId].content_kind,
+          source: "natural",
+        };
+      }
+    }
+  }
+  return null;
+}
+
 function quickCommandMatch(userText) {
   const t = userText.trim();
   const lower = t.toLowerCase();
   if (/^\/?start(?:@\w+)?$/i.test(t)) return { type: "START" };
+  const onDemand = detectOnDemandNicheCommand(t);
+  if (onDemand) return onDemand;
   if (/^(?:\/)?status\??$/i.test(t)) return { type: "STATUS" };
   if (/^\/?undo$/i.test(t)) return { type: "UNDO" };
   if (/^\/?(?:research|research\s+now)$/i.test(t)) return { type: "RESEARCH_NOW" };
@@ -2927,6 +3084,35 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
     });
     return;
   }
+  if (data.startsWith("niche_run:")) {
+    const nicheId = data.slice("niche_run:".length);
+    if (!NICHES[nicheId]) {
+      await answer("Unknown niche");
+      return;
+    }
+    const nObj = NICHES[nicheId];
+    await answer(`Starting ${nObj.name}`);
+    const personaMem = await loadPersonaMemory(env, nicheId);
+    await startResearchJob(env, {
+      creation_mode: nObj.content_kind === "book_chapter" ? "book_chapter" : "pillar",
+      content_kind: nObj.content_kind,
+      niche: nicheId,
+      pillar_id: nObj.pillar_id,
+      visual_theme: nObj.default_theme,
+      topic: null,
+      user_instructions: "",
+      source_urls: [],
+      custom_script: "",
+      script_mode: null,
+      persona_profile: getNichePersona(nicheId),
+      persona_memory: personaMem,
+      origin,
+      prefer_sync_fallback: true,
+      is_scheduled: false,
+    });
+    await sendTelegramText(env, `On-demand ${nObj.name} (${nObj.persona_name} · ${nObj.aspect}) dispatched with isolated persona memory.`);
+    return;
+  }
   if (data.startsWith("settheme:")) {
     const themeId = data.slice("settheme:".length);
     if (!VISUAL_THEMES[themeId] || !currentDraft) {
@@ -2977,11 +3163,52 @@ async function handleTelegramUpdate(update, env, origin) {
         "Schedule:\n" +
         "• 9:00 AM IST -> THE AUTOMATION EDGE (9:16 · infra_tech)\n" +
         "• 3:00 PM IST -> THE CAPITAL CODE (9:16 · markets_capital)\n" +
-        "• 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio · 60.5-119.5s)\n\n" +
+        "• 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio · 180-270s masterclass)\n\n" +
         `Default language: ${DEFAULT_LANGUAGE} (/hinglish or /english · Chai-Tapri Plain Hinglish)\n` +
+        "On-demand niches: /automation <topic> · /capital <topic> · /library <topic>\n" +
         "Themes: /theme (editorial_news · infra_tech · markets_capital · policy_power · mindset_agency)\n\n" +
         "Just type any natural prompt — auto-routes to the exact niche with strict isolation!\n" +
-        "Controls: /research · /generate · /undo · /stats · /stats latest 1200 45 18 · /book_progress · /status");
+        "Controls: /research · /generate · /undo · /stats · /stats latest 1200 45 18 · /book_progress · /status", {
+          reply_markup: {
+            inline_keyboard: [[
+              { text: "Automation Edge", callback_data: "niche_run:automation_edge" },
+              { text: "Capital Code", callback_data: "niche_run:capital_code" },
+              { text: "Hidden Library", callback_data: "niche_run:hidden_library" },
+            ]],
+          },
+        });
+      return;
+    }
+
+    if (direct?.type === "ON_DEMAND_NICHE") {
+      const nObj = NICHES[direct.niche] || NICHES.automation_edge;
+      const personaMem = await loadPersonaMemory(env, nObj.id);
+      if (nObj.id === "hidden_library" && !direct.force_reel && !direct.topic) {
+        const res = await startNextBookChapterJob(env, origin);
+        await sendTelegramText(env, res.ok ? `Hidden Library (16:9 · 180-270s): drafting "${res.title}" Ch ${res.chapter_number}...` : res.message);
+        return;
+      }
+      await sendTelegramText(
+        env,
+        `On-demand ${nObj.name} started (${nObj.persona_name} · ${direct.force_reel ? "9:16 Reel" : nObj.aspect} · isolated persona memory)...`,
+      );
+      await startResearchJob(env, {
+        creation_mode: direct.topic ? "topic" : "pillar",
+        content_kind: direct.content_kind || (direct.force_reel ? "reel" : nObj.content_kind),
+        niche: nObj.id,
+        pillar_id: nObj.pillar_id,
+        visual_theme: nObj.default_theme,
+        topic: direct.topic || null,
+        user_instructions: direct.force_reel ? "Format explicitly requested as 9:16 vertical Reel using Hidden Library persona." : "",
+        source_urls: extractUrlsFromText(direct.topic || ""),
+        custom_script: "",
+        script_mode: null,
+        persona_profile: getNichePersona(nObj.id),
+        persona_memory: personaMem,
+        origin,
+        prefer_sync_fallback: true,
+        is_scheduled: false,
+      });
       return;
     }
 
@@ -3569,14 +3796,21 @@ async function triggerGithubResearch(env, job) {
   const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
   const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
   const perfSummary = summarizePerfLog(await loadPerfLog(env));
+  const resolvedNiche = job.niche || resolveNicheById(null, job.pillar_id, job.content_kind).id;
+  const personaMem = job.persona_memory || await loadPersonaMemory(env, resolvedNiche);
+  const personaProfile = job.persona_profile || getNichePersona(resolvedNiche);
   const payload = {
     event_type: "research_reel",
     client_payload: {
       job: {
         creation_mode: job.creation_mode,
-        niche: job.niche || resolveNicheById(null, job.pillar_id, job.content_kind).id,
+        content_kind: job.content_kind || personaProfile?.content_kind || "reel",
+        niche: resolvedNiche,
         pillar_id: job.pillar_id,
-        visual_theme: job.visual_theme || "",
+        visual_theme: job.visual_theme || personaProfile?.visual_world?.theme || "",
+        persona_profile: personaProfile,
+        persona_memory: personaMem,
+        format_archetype: selectFormatArchetype(resolvedNiche, personaMem, job.format_archetype || ""),
         topic: job.topic || "",
         user_instructions: String(job.user_instructions || "").slice(0, 1200),
         source_urls: Array.isArray(job.source_urls) ? job.source_urls.slice(0, 5) : [],
@@ -3919,7 +4153,9 @@ Return STRICT JSON:
   const audit = await callGeminiJson(env, auditPrompt, { mode: "deep", maxOutputTokens: 4096 });
 
   // Pass 2: Observatory documentary script + zoomed proof cards + FLUX cover brief
-  const activeFmt = selectFormatArchetype(pillar.niche || (pillar.id === 2 ? "capital_code" : "automation_edge"), history);
+  const activeNicheId = pillar.niche || (pillar.id === 2 ? "capital_code" : "automation_edge");
+  const activePersona = getNichePersona(activeNicheId);
+  const activeFmt = selectFormatArchetype(activeNicheId, ctx.persona_memory || history);
   const verbatimRule = script_mode === "verbatim"
     ? `CRITICAL VERBATIM LOCK: Preserve the user's EXACT spoken words below inside video_script[].spoken_text (split neatly across 6-12 scenes <=142s, DO NOT rewrite or invent words!). Custom script: """${custom_script}"""`
     : (script_mode === "polish"
@@ -3927,10 +4163,12 @@ Return STRICT JSON:
       : "Write an original Verified Dark Systems deep-dive script across **6-12 dynamic scenes** (`140-360+` spoken words, target `50-142s`, hard ceiling `<=148.0s`). Take the full room verified proof earns.");
 
   const scriptPrompt = `${CREATOR_PERSONA_PROMPT}
+${formatIsolatedPersonaPrompt(activeNicheId)}
 ${VOICE_STYLE_CARD_HINT}
 
-ACTIVE IDENTITY: ${pillar.short_name} — ${pillar.tone_hint}
+ACTIVE IDENTITY: ${pillar.short_name} — ${activePersona?.persona_name || pillar.tone_hint}
 FORMAT ARCHETYPE: ${activeFmt}
+PER-SCENE VOICE CUE (REQUIRED): set video_script[].voice_cue on every scene using one of: dark_hook | tension_drop | origin_reveal | proof_cold | leverage_punch | debate_cta.
 RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}). Label prior-year baselines explicitly.
 ZERO AI CLICHÉS (${BANNED_CLICHES.join(", ")}).
 4-BEAT SHADOW-TO-LEVERAGE ARC (9:16 Reel, dynamic 6-12 scenes, hard ceiling <= 148.0s):
@@ -3977,6 +4215,7 @@ Return STRICT JSON:
     {
       "scene": 1, "time_range": "0:00-0:08",
       "spoken_text": "", "on_screen_text": "", "accent_word": "",
+      "voice_cue": "dark_hook|tension_drop|origin_reveal|proof_cold|leverage_punch|debate_cta",
       "visual_query": "moody dark cinematic stock query",
       "tone_accent": "gold|crimson",
       "metric_badge": "",
@@ -4235,6 +4474,13 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
   const prevRaw = await env.VIDEO_DRAFTS.get("current_draft");
   const prevObj = prevRaw ? (() => { try { return JSON.parse(prevRaw); } catch { return null; } })() : null;
   await saveCurrentDraftWithUndo(env, draft, prevObj);
+  if (env.VIDEO_DRAFTS) {
+    await appendPersonaMemory(env, draft.niche, {
+      format_archetype: draft.format_archetype || "",
+      hook_style: String(draft.video_script?.[0]?.on_screen_text || draft.editorial?.headline || "").slice(0, 60),
+      music_track: draft.video_config?.music_track || "",
+    });
+  }
   if (isBookPayload && env.VIDEO_DRAFTS) {
     await env.VIDEO_DRAFTS.put("last_book_draft", JSON.stringify(draft));
   } else if (env.VIDEO_DRAFTS) {
@@ -4388,9 +4634,9 @@ function normalizeDraft(input, sources, options = {}) {
   const nowIso = new Date().toISOString();
 
   const rawIncoming = Array.isArray(input.video_script) ? input.video_script : [];
-  const incomingScenes = isBook ? rawIncoming.slice(0, 6) : rawIncoming.slice(0, 12);
-  if (isBook && incomingScenes.length !== 6) {
-    throw new Error("Book chapter draft must contain exactly 6 scenes");
+  const incomingScenes = rawIncoming.slice(0, 12);
+  if (isBook && (incomingScenes.length < 5 || incomingScenes.length > 12)) {
+    throw new Error(`Book chapter draft must contain 5-12 scenes, got ${incomingScenes.length}`);
   }
   if (!isBook && (incomingScenes.length < 5 || incomingScenes.length > 12)) {
     throw new Error(`Reel draft must contain 6-12 scenes (or 5 legacy), got ${incomingScenes.length}`);
@@ -4435,6 +4681,9 @@ function normalizeDraft(input, sources, options = {}) {
       on_screen_text: String(scene?.on_screen_text || "").slice(0, 90),
       accent_word: String(scene?.accent_word || "").slice(0, 40),
       visual_query: String(scene?.visual_query || "editorial documentary architecture").slice(0, 200),
+      voice_cue: VALID_VOICE_CUES.has(String(scene?.voice_cue || "").trim().toLowerCase())
+        ? String(scene.voice_cue).trim().toLowerCase()
+        : (index === 0 ? "dark_hook" : (index === incomingScenes.length - 1 ? "debate_cta" : "proof_cold")),
       tone_accent: scene?.tone_accent === "crimson" ? "crimson" : "gold",
       metric_badge: String(scene?.metric_badge || "").slice(0, 32),
       explainer: scene?.explainer && typeof scene.explainer === "object" ? scene.explainer : null,
@@ -4520,8 +4769,8 @@ function normalizeDraft(input, sources, options = {}) {
   const wordCount = countWords(spokenAll);
   let pacingNote = "";
   if (isBook) {
-    if (wordCount < 165) pacingNote = `Pacing note: ${wordCount} spoken words may land under 60.5s (target 190-255 words for 75-110s).`;
-    else if (wordCount > 265) pacingNote = `Pacing note: ${wordCount} spoken words may approach/exceed 119.5s (target 190-255 words for 75-110s).`;
+    if (wordCount < 380) pacingNote = `Pacing note: ${wordCount} spoken words may land under 180s (target 420-650 words for 180-270s masterclass).`;
+    else if (wordCount > 680) pacingNote = `Pacing note: ${wordCount} spoken words may approach/exceed 285s hard cap (target 420-650 words).`;
   } else if (wordCount > 410) {
     pacingNote = `Pacing note: ${wordCount} spoken words may approach the 148.0s Reel ceiling (target 140-360 words).`;
   }
@@ -4687,7 +4936,7 @@ function normalizeDraft(input, sources, options = {}) {
       visual_theme: visualTheme,
       voice_id: voiceId,
       voice_style: VOICE_PRESETS[voiceId] || "Hinglish Strategist",
-      voice_rate: /^[+-]?\d{1,2}%$/.test(String(rawVoiceCfg.voice_rate || "")) ? String(rawVoiceCfg.voice_rate) : (previousDraft?.video_config?.voice_rate || (isBook ? "+4%" : "+7%")),
+      voice_rate: /^[+-]?\d{1,2}%$/.test(String(rawVoiceCfg.voice_rate || "")) ? String(rawVoiceCfg.voice_rate) : (previousDraft?.video_config?.voice_rate || resolvedNicheObj.default_voice_rate || (isBook ? "+2%" : "+7%")),
       voice_pitch: /^[+-]?\d{1,2}Hz$/i.test(String(rawVoiceCfg.voice_pitch || "")) ? String(rawVoiceCfg.voice_pitch) : (previousDraft?.video_config?.voice_pitch || (isBook ? "+0Hz" : "-1Hz")),
       ambient_audio: typeof rawVoiceCfg.ambient_audio === "boolean" ? rawVoiceCfg.ambient_audio : (previousDraft?.video_config?.ambient_audio ?? true),
       music_track: musicPick.music_track,
@@ -4695,7 +4944,12 @@ function normalizeDraft(input, sources, options = {}) {
       brand_handle: normalizeBrandHandle(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || BRAND_HANDLE).slice(0, 40),
     },
     video_script: normalizedScenes,
-    social_metadata: {
+    social_metadata: isBook ? {
+      youtube_title: String(resolvedBookTitle && input.chapter_title ? `${resolvedBookTitle} — Ch. ${String(input.chapter_number || 1).padStart(2, "0")}: ${input.chapter_title}` : (input.social_metadata?.youtube_title || input.editorial?.headline || resolvedBookTitle)).slice(0, 100),
+      caption: "",
+      pinned_comment: "",
+      tags: [],
+    } : {
       youtube_title: String(input.social_metadata?.youtube_title || previousDraft?.social_metadata?.youtube_title || input.editorial?.headline || "").slice(0, 100),
       caption: String(input.social_metadata?.caption || previousDraft?.social_metadata?.caption || input.editorial?.summary || "").slice(0, 1500),
       pinned_comment: fullPinnedComment.slice(0, 500),

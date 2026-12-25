@@ -84,24 +84,199 @@ NICHE_FORMAT_ROTATION: dict[str, list[str]] = {
 }
 
 
-def select_format_archetype(niche: str, history: list[dict[str, Any]] | None = None, explicit: str = "") -> str:
-    """Auto-rotate 5 dark-psychology formats without repeating the same format twice in a row per pillar."""
-    exp = str(explicit or "").strip().lower()
-    if exp in FORMAT_ARCHETYPES:
-        return exp
+NICHE_PERSONAS_PATH = Path(__file__).resolve().parent / "config" / "niche_personas.json"
+
+
+def load_niche_personas() -> dict[str, Any]:
+    try:
+        return json.loads(NICHE_PERSONAS_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"niches": {}, "voice_cues": {}, "voice_clamp": {}}
+
+
+def get_niche_persona(niche: str) -> dict[str, Any]:
+    data = load_niche_personas()
+    niches = data.get("niches") or {}
+    key = str(niche or "").strip().lower()
+    return dict(niches.get(key) or niches.get("automation_edge") or {})
+
+
+def format_isolated_persona_prompt(niche: str) -> str:
+    p = get_niche_persona(niche)
+    if not p:
+        return ""
+    rules = "\n- ".join(p.get("tone_rules") or [])
+    cliches = " | ".join(p.get("forbidden_cliches") or [])
+    return (
+        f"ACTIVE ISOLATED PERSONA: {p.get('persona_name')} ({p.get('name')}) — ZERO CROSS-BLEED.\n"
+        f"WORLDVIEW: {p.get('worldview')}\n"
+        f"TONE RULES:\n- {rules}\n"
+        f"HINGLISH CADENCE: {p.get('hinglish_cadence')}\n"
+        f"FORBIDDEN CLICHES: {cliches}\n"
+        f"ALLOWED FORMATS: {', '.join(p.get('allowed_formats') or [])}\n"
+        f"ALLOWED MUSIC POOL: {', '.join(p.get('allowed_music_tracks') or [])}"
+    )
+
+
+def select_format_archetype(
+    niche: str,
+    history: list[dict[str, Any]] | dict[str, Any] | None = None,
+    explicit: str = "",
+) -> str:
+    """Auto-rotate 5 dark-psychology formats per niche using persona_memory or history without repeating back-to-back."""
     n_key = str(niche or "automation_edge").strip().lower()
-    order = NICHE_FORMAT_ROTATION.get(n_key, NICHE_FORMAT_ROTATION["automation_edge"])
+    persona = get_niche_persona(n_key)
+    order = list(persona.get("allowed_formats") or NICHE_FORMAT_ROTATION.get(n_key, NICHE_FORMAT_ROTATION["automation_edge"]))
+    exp = str(explicit or "").strip().lower()
+    if exp in order:
+        return exp
+    if isinstance(history, dict):
+        rec = list(history.get("recent_formats") or [])
+        hist_list = [{"niche": n_key, "format_archetype": f} for f in rec]
+    else:
+        hist_list = list(history or [])
     last_fmt = ""
-    for h in reversed(list(history or [])):
-        h_niche = str(h.get("niche") or "").strip().lower()
-        h_fmt = str(h.get("format_archetype") or "").strip().lower()
-        if h_fmt in FORMAT_ARCHETYPES and (not h_niche or h_niche == n_key):
+    for h in reversed(hist_list):
+        if isinstance(h, str):
+            h_niche, h_fmt = n_key, h.strip().lower()
+        else:
+            h_niche = str(h.get("niche") or "").strip().lower()
+            h_fmt = str(h.get("format_archetype") or "").strip().lower()
+        if h_fmt in order and (not h_niche or h_niche == n_key):
             last_fmt = h_fmt
             break
     if last_fmt in order:
         idx = order.index(last_fmt)
         return order[(idx + 1) % len(order)]
     return order[0]
+
+
+ARCHIVE_PRIMARY_DOMAINS = (
+    "loc.gov",
+    "chroniclingamerica.loc.gov",
+    "api.worldbank.org",
+    "data.worldbank.org",
+    "commons.wikimedia.org",
+)
+
+
+def fetch_loc_historical_archives(
+    query: str,
+    *,
+    max_results: int = 3,
+    timeout: int = 10,
+    http_get: Any = None,
+) -> list[dict[str, Any]]:
+    """Zero-Tavily-credit Library of Congress JSON & Chronicling America archival adapter (authority_score=11)."""
+    q = re.sub(r"\s+", " ", str(query or "").strip())
+    if not q:
+        return []
+    getter = http_get or requests.get
+    out: list[dict[str, Any]] = []
+    try:
+        resp = getter(
+            "https://www.loc.gov/search/",
+            params={"q": q, "fo": "json", "c": str(max(1, min(6, max_results)))},
+            headers={"User-Agent": "AIVideoEngine1/6.0 (historical research)"},
+            timeout=timeout,
+        )
+        if not getattr(resp, "ok", False):
+            return []
+        results = (resp.json() or {}).get("results") or []
+        for item in results[:max_results]:
+            title = str(item.get("title") or "").strip()
+            url = str(item.get("id") or item.get("url") or "").strip()
+            if not title or not url.startswith("http"):
+                continue
+            desc = item.get("description") or []
+            excerpt = " ".join(str(x) for x in desc) if isinstance(desc, list) else str(desc)
+            img_urls = item.get("image_url") or []
+            archival_img = ""
+            if isinstance(img_urls, list):
+                archival_img = next((str(u) for u in img_urls if str(u).startswith("http")), "")
+            elif isinstance(img_urls, str) and img_urls.startswith("http"):
+                archival_img = img_urls
+            pub_date = str(item.get("date") or "").strip() or "Historical"
+            out.append({
+                "title": title[:180],
+                "url": url,
+                "publisher": "Library of Congress",
+                "published_date": pub_date[:24],
+                "date_status": "verified" if pub_date and pub_date != "Historical" else "historical",
+                "date_layer": "loc_gov_json",
+                "source_kind": "ARCHIVAL_SCAN",
+                "authority_score": 11,
+                "excerpt": re.sub(r"\s+", " ", excerpt).strip()[:400],
+                "archival_image_url": archival_img,
+                "pass_origin": "loc_gov_archive",
+            })
+    except Exception:
+        return []
+    return out
+
+
+def fetch_world_bank_indicator(
+    indicator: str = "NY.GDP.MKTP.KD.ZG",
+    *,
+    countries: str = "IND;WLD",
+    date_range: str = "1960:2025",
+    timeout: int = 10,
+    http_get: Any = None,
+) -> dict[str, Any] | None:
+    """Zero-Tavily-credit World Bank Open Data API adapter (multi-decade 1960-2025 series, authority_score=12)."""
+    ind = re.sub(r"[^A-Za-z0-9._-]", "", str(indicator or "").strip())
+    if not ind:
+        return None
+    getter = http_get or requests.get
+    api_url = f"https://api.worldbank.org/v2/country/{countries}/indicator/{ind}"
+    try:
+        resp = getter(
+            api_url,
+            params={"format": "json", "date": date_range, "per_page": "160"},
+            headers={"User-Agent": "AIVideoEngine1/6.0 (macro open data)"},
+            timeout=timeout,
+        )
+        if not getattr(resp, "ok", False):
+            return None
+        payload = resp.json()
+        if not isinstance(payload, list) or len(payload) < 2 or not isinstance(payload[1], list):
+            return None
+        series: list[dict[str, Any]] = []
+        ind_name = ind
+        for row in payload[1]:
+            if not isinstance(row, dict):
+                continue
+            val = row.get("value")
+            yr = str(row.get("date") or "").strip()
+            if val is None or not yr.isdigit():
+                continue
+            ind_obj = row.get("indicator") or {}
+            if ind_obj.get("value"):
+                ind_name = str(ind_obj["value"])
+            ctry = (row.get("country") or {}).get("id") or (row.get("country") or {}).get("value") or ""
+            series.append({"year": yr, "value": round(float(val), 2), "country": str(ctry)})
+        series.sort(key=lambda r: (r["country"], int(r["year"])))
+        if not series:
+            return None
+        latest = series[-1]
+        return {
+            "title": f"World Bank Open Data — {ind_name} ({date_range})",
+            "url": f"https://data.worldbank.org/indicator/{ind}",
+            "api_url": f"{api_url}?format=json&date={date_range}",
+            "publisher": "World Bank Open Data",
+            "published_date": f"{latest['year']}-12-31",
+            "date_status": "verified",
+            "date_layer": "world_bank_api",
+            "source_kind": "OPEN_DATA",
+            "authority_score": 12,
+            "indicator": ind,
+            "indicator_name": ind_name,
+            "series": series,
+            "excerpt": f"Verified World Bank series {ind_name} ({series[0]['year']}-{latest['year']}); latest {latest['country']} value: {latest['value']}.",
+            "pass_origin": "world_bank_open_data",
+        }
+    except Exception:
+        return None
 
 
 NICHES = {
@@ -596,6 +771,8 @@ def score_domain_authority(url: str, official_domains: list[str] | set[str] | No
     norm_official = {_normalize_domain(d) for d in (official_domains or ()) if _normalize_domain(d)}
     if norm_official and any(host == d or host.endswith("." + d) for d in norm_official):
         return 12
+    if any(host == d or host.endswith("." + d) for d in ARCHIVE_PRIMARY_DOMAINS):
+        return 12 if "worldbank.org" in host else 11
     if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER0_REGULATORY_EXCHANGE):
         return 11
     if any(host == d or host.endswith("." + d) for d in DOMAIN_TIER1_PRIMARY):
@@ -1847,6 +2024,20 @@ def gather_multiplatform_sources(
             break
         collected.append(extra)
 
+    # v6.0 Addendum: Zero-Tavily-credit historical archives (loc.gov) & macro time-series (World Bank)
+    niche_key_cur = str(job.get("niche") or pillar.get("niche") or "").strip().lower()
+    if niche_key_cur in ("hidden_library", "capital_code") or any(k in search_topic.lower() for k in ("history", "historical", "propaganda", "19", "century", "gdp", "inflation", "macro", "debt", "economy")):
+        loc_hits = fetch_loc_historical_archives(search_topic[:100], max_results=2, timeout=8)
+        if loc_hits:
+            print(f"LOC archive attached {len(loc_hits)} public-domain record(s) (0 Tavily credits).")
+            collected.extend(loc_hits)
+        if any(k in search_topic.lower() for k in ("gdp", "inflation", "macro", "growth", "economy", "debt", "rate", "capital")):
+            ind_code = "FP.CPI.TOTL.ZG" if "inflation" in search_topic.lower() else "NY.GDP.MKTP.KD.ZG"
+            wb = fetch_world_bank_indicator(ind_code, countries="IND;WLD", date_range="1960:2025", timeout=8)
+            if wb:
+                print(f"World Bank Open Data attached {ind_code} ({len(wb['series'])} pts, 0 Tavily credits).")
+                collected.append(wb)
+
     # Conditional Credit 3B (ONLY if fallback search wasn't needed!): Tavily /extract basic (<=5 curated Tier-1 URLs)
     rich_body_hits = sum(
         1 for it in collected[:5]
@@ -2029,7 +2220,7 @@ Return STRICT JSON only:
     )
     niche_id = str(job.get("niche") or pillar.get("niche") or "automation_edge").strip().lower()
     niche_cfg = NICHES.get(niche_id, NICHES["automation_edge"])
-    format_archetype = select_format_archetype(niche_id, history, explicit=str(job.get("format_archetype") or ""))
+    format_archetype = select_format_archetype(niche_id, job.get("persona_memory") or history, explicit=str(job.get("format_archetype") or ""))
     fmt_cfg = FORMAT_ARCHETYPES[format_archetype]
     persona_name = str(niche_cfg.get("persona_name") or pillar.get("persona_name") or "Verified Dark Systems")
 
@@ -2144,6 +2335,7 @@ Return STRICT JSON only:
     director_prompt = f"""{CREATOR_PERSONA_PROMPT}
 
 You are the Art Director for Engine 1 v6.0 ("Verified Dark Systems").
+{format_isolated_persona_prompt(niche_id)}
 ACTIVE IDENTITY: **{persona_name}** ({niche_cfg['name']} — default theme `{niche_cfg['default_theme']}`)
 VISUAL THEME DEFAULT: `{job.get('visual_theme') or niche_cfg['default_theme']}` (keep niche identity locked unless user overrode:
 - `infra_tech`: Cyber-Noir Terminal — obsidian `#070B10` + electric cyan `#38BDF8`/`#00E5FF`, `SYS // CASE FILE`
@@ -2163,6 +2355,7 @@ Attach crisp HTML/SVG `explainer` cards on 3-4 scenes using these templates:
   * `{{"type": "myth_flip", "kicker": "MYTH FLIP", "title": "...", "myth_text": "...", "record_text": "...", "source": "..."}}`
   * `{{"type": "playbook_steps", "kicker": "BLUEPRINT", "title": "...", "steps": [{{"label": "STEP 01", "detail": "..."}}, {{"label": "STEP 02", "detail": "..."}}, {{"label": "STEP 03", "detail": "..."}}, {{"label": "HOW TO BREAK IT", "detail": "..."}}]}}`
 - CORE EXPLAINERS:
+  * `{{"type": "svg_trend_chart", "kicker": "DATA TREND", "title": "...", "chart_mode": "line|bar", "unit": "%", "delta_badge": "...", "points": [{{"year": "1990", "value": 5.5}}, {{"year": "2025", "value": 6.8}}], "source": "World Bank Open Data"}}`
   * `{{"type": "flowchart", "kicker": "MECHANISM", "title": "...", "steps": [{{"label": "...", "detail": "..."}}]}}`
   * `{{"type": "comparison_bars", "kicker": "DATA SHIFT", "title": "...", "delta_badge": "...", "bars": [{{"label": "...", "value": 10, "display": "10", "highlight": false}}], "note": "..."}}`
   * `{{"type": "stakeholder_map", "kicker": "INCENTIVE MAP", "title": "...", "cost_bearer": "...", "cost_detail": "...", "bottleneck_holder": "...", "bottleneck_detail": "...", "margin_capturer": "...", "margin_detail": "...", "note": "..."}}`
@@ -2170,6 +2363,8 @@ Attach crisp HTML/SVG `explainer` cards on 3-4 scenes using these templates:
   * `{{"type": "law_card", "badge": "SYSTEM LEVER", "name": "...", "rule": "...", "execution_move_24h": "..."}}`
 
 Preserve ALL 6-12 scenes from FLOW DRAFT (never compress back to 5!).
+Set `video_script[].voice_cue` on EVERY scene (`dark_hook` | `tension_drop` | `origin_reveal` | `proof_cold` | `leverage_punch` | `debate_cta`).
+Set `is_historical: true` on archival/historical scenes and use `article_cutout.mode = "archival_scan"` with `archival_image_url` when a `loc.gov` public-domain image is present.
 Keep `on_screen_text` to **2-5 words MAX** (kinetic beats only).
 Design a **minimalist 9:16 Cover** (`cover_config`) — 2-4 BOLD words, 1 accent_word, matte dark macro FLUX prompt with ZERO text/letters.
 
@@ -2560,51 +2755,48 @@ Return STRICT JSON only:
     resolved_ch_title = str(deconstruction.get("chapter_title") or ch_title or "").strip()
 
     # ------------------------------------------------------------------
-    # STAGE C — Deep Logical & Psychological 6-Beat Episode Script (16:9, 75-110s)
+    # STAGE C — Pillar 3 Course-Ready 5-Beat Masterclass (16:9, 180-270s, cap <=285s, ~420-650w)
+    # ZERO quizzes, ZERO LMS JSON, ZERO captions/hashtags/comment CTAs!
     # ------------------------------------------------------------------
-    print(f"Stage C: Writing 6-beat 16:9 script (75-110s, 190-255w, 13 retention principles)...")
+    loc_book_hits = fetch_loc_historical_archives(f"{title} {author} {resolved_ch_title}".strip(), max_results=2, timeout=8)
+    if loc_book_hits:
+        chapter_sources.extend(loc_book_hits)
+        routing_log.append(f"loc_gov_archive:{len(loc_book_hits)}(0)")
+    print("Stage C: Writing 5-beat 16:9 masterclass (180-270s, 420-650w, clean archival delivery)...")
     principles_block = "\n".join(ETHICAL_RETENTION_PRINCIPLES)
     ch_prompt = f"""{CREATOR_PERSONA_PROMPT}
+{format_isolated_persona_prompt("hidden_library")}
 {format_voice_card_prompt(load_voice_style_card(), language)}
 
-You are Stage C (Episode Scriptwriter & Widescreen 16:9 Visual Director) for THE HIDDEN LIBRARY (v5.3).
-Write a dense, zero-fluff, conversational Hinglish Book Chapter Breakdown for **1920x1080 (16:9 Landscape)** video.
-TARGET DURATION: **75-110 seconds** (HARD BOUNDS: strictly >=60.5s AND <=119.5s).
-TARGET SPOKEN WORDS: **185-245 words** total across EXACTLY 6 beats (calm storytelling pace, natural 0.22-0.32s breathing pauses!).
-PLAIN HINGLISH & HUMAN VOICE:
-- Simple words, smart ideas (8th-grade Chai-Tapri Hinglish). ZERO unexplained jargon ({", ".join(PLAIN_HINGLISH_BANNED_JARGON[:12])}).
-- Short conversational clauses (6-12 words; hard cap 14 words), natural pause punctuation (`—`, `,`, `?`), rhetorical micro-beats ('Socho ek second...', 'Asli khel yahan hai...').
-- BAN weak textbook openers ('Is chapter mein...', 'Aaj hum baat karenge...', 'Globalization aur technology...').
-- Beat 6 ending (final 5-7s): ZERO 'Follow me', 'Follow for more', 'Like and subscribe', 'Share karo'. Use a topic-specific 1-word debate/self-test comment trigger + matching `social_metadata.pinned_comment`!
-- Atmospheric B-roll cues: candlelit library, antique books, chess pieces dark, architectural shadows, parchment (NEVER fruit/food/beach/pets).
+You are Stage C (Episode Scriptwriter & Widescreen 16:9 Archival Director) for THE HIDDEN LIBRARY (v6.0 Masterclass).
+Write a calm, atmospheric, story-rich Hinglish chapter breakdown for **1920x1080 (16:9 Landscape)** video.
+TARGET DURATION: **180-270 seconds (3.0-4.5 min)** — HARD CEILING: **<= 285.0s**.
+TARGET SPOKEN WORDS: **420-650 words** across 5-8 scenes following the 5-Beat Masterclass structure.
+STRICT CLEAN DELIVERY RULES:
+- **NO quizzes**, **NO LMS JSON bundles**, **NO social captions**, **NO hashtags**, **NO 'Neeche comment mein 1 word likho'**, **NO Follow/Like/Subscribe CTAs**, **NO PINNED COMMENT**.
+- **NEVER** request generic corporate B-roll! Assign story-driven visuals per scene directly from the narrative:
+  * Historical/real-world beats: `loc.gov` / Wikimedia archival scan (`article_cutout.mode = "archival_scan"`, `is_historical: true`).
+  * Conceptual/psychological beats: bespoke Dark Archival noir ink/charcoal illustration metaphor in `visual_query`.
+  * Framework/principle beats: `flowchart`, `svg_trend_chart`, `then_vs_now`, `myth_flip`, or stamped `law_card`.
+- Set `video_script[].voice_cue` on EVERY scene (`dark_hook` | `tension_drop` | `origin_reveal` | `proof_cold` | `leverage_punch`).
 
 BOOK: "{title}" by {author} — CHAPTER {chapter_num}{f': {resolved_ch_title}' if resolved_ch_title else ''}
 DOMAIN: {book_domain}
-VISUAL THEME TO APPLY: {resolved_theme} (User override: {visual_look_override or "domain default"})
+VISUAL THEME TO APPLY: {resolved_theme} (User override: {visual_look_override or "archival noir default"})
 USER SPECIAL INSTRUCTIONS (MUST OBEY): {special_instructions or "None"}
 USER RAW CONTEXT TO RESPECT: {raw_context[:1800] or "None"}
-LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari/English `tts_script` when hinglish; crisp natural English when english).
+LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari `tts_script` when hinglish; crisp natural English when english).
+ARCHIVAL SOURCES (0-credit LOC public-domain hits if found): {json.dumps(loc_book_hits, ensure_ascii=False)}
 
-STAGE B DECONSTRUCTION (use faithfully; keep Author Claims vs Editorial Commentary distinct):
+STAGE B DECONSTRUCTION (keep Author Claims vs Editorial Commentary distinct):
 {json.dumps(deconstruction, ensure_ascii=False)}
 
-13 ETHICAL RETENTION PSYCHOLOGY PRINCIPLES (weave natively into the 6 beats):
-{principles_block}
-
-LOGICAL SPINE: Cause -> Mechanism -> Counter-Intuitive Twist -> Psychological Principle -> Law Card + 24H MOVE.
-
-COPYRIGHT & TRUTHFULNESS GUARDRAILS:
-- Transformative educational analysis ONLY — ZERO full-chapter reproduction, ZERO fabricated verbatim quotes, ZERO false scarcity, ZERO fake authority.
-- Flag uncertain claims plainly.
-- Zero AI clichés ({", ".join(BANNED_CLICHES[:12])}).
-
-EXACT 6 VISUAL BEATS (01/06 .. 06/06):
-- Beat 1 (0:00-0:05) HOOK: Contrarian belief/trap challenged immediately (~18-24 words). Zero academic throat-clearing.
-- Beat 2 (0:05-0:15) MYSTERY & CHAPTER INTRO: Central puzzle + Book/Author/Chapter anchor + callback to prior chapter if Ch > 1 (~28-36 words).
-- Beat 3 (0:15-0:35) CORE CONCEPT: Include `explainer` (`type`: "flowchart", "comparison_bars", "case_timeline", or "stakeholder_map") rendered on 16:9 widescreen split-screen (~40-52 words).
-- Beat 4 (0:35-1:00) STORY / EXAMPLE: Concrete historical or practical illustration; use `explainer` (`analogy_card` or `case_timeline`) OR `article_cutout` only if real source snippet exists (~42-56 words).
-- Beat 5 (1:00-1:22) PRACTICAL APPLICATION: Signature `law_card` explainer (`name` + `rule` + `execution_move_24h`) (~34-46 words).
-- Beat 6 (1:22-1:50) TAKEAWAY & NEXT-CHAPTER BRIDGE: Memorable insight, Zeigarnik teaser for Chapter {chapter_num + 1}, and 1-word binary choice CTA (e.g. Comment 'ZERO' ya 'ONE'!) (~28-40 words).
+5-BEAT MASTERCLASS STRUCTURE (5 to 8 scenes, 180-270s total):
+- Beat 1 — Chapter Title Plate (0-6s): Atmospheric opening line + Author/Book/Chapter anchor.
+- Beat 2 — Core Problem: Why smart people fall into the trap this chapter diagnoses.
+- Beat 3 — Deep Mechanism & Origin: Historical origin + verified archival scans or dark noir metaphors + mental-model diagram.
+- Beat 4 — Modern System Application: How the exact same mechanism runs inside 2026 institutions (`svg_trend_chart`, `then_vs_now`, or `myth_flip`).
+- Beat 5 — Chapter Lock-In: Stamped `law_card` (`name` + `rule` + `execution_move_24h`) + quiet closing reflection leading naturally to Chapter {chapter_num + 1}. ZERO comment/like/share CTAs.
 
 Return STRICT JSON only:
 {{
@@ -2622,40 +2814,40 @@ Return STRICT JSON only:
   "untangled_reality": "",
   "tactical_teaching": {{"name": "", "rule": ""}},
   "execution_move_24h": "",
-  "self_assessment_cta": "",
   "cover_config": {{
     "title": "2-4 WORD BOLD TITLE",
     "accent_word": "",
-    "tone_badge": "gold",
-    "flux_prompt": "widescreen 16:9 documentary thumbnail background, cinematic lighting, zero text, zero letters, negative space for title"
+    "tone_badge": "antique_gold",
+    "flux_prompt": "dark archival noir ink and charcoal editorial illustration, 16:9 widescreen, zero text, zero letters, negative space for title"
   }},
   "video_config": {{
     "format": "landscape_1080p",
     "language": "{language}",
     "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}",
-    "voice_rate": "+4%",
+    "voice_rate": "+2%",
     "voice_pitch": "+0Hz",
     "ambient_audio": true,
     "brand_handle": "@integrate.ais"
   }},
   "video_script": [
     {{
-      "scene": 1, "time_range": "0:00-0:05",
+      "scene": 1, "time_range": "0:00-0:06", "beat_label": "CHAPTER PLATE",
       "spoken_text": "", "spoken_display": "", "tts_script": "",
       "on_screen_text": "", "accent_word": "", "visual_query": "",
+      "voice_cue": "dark_hook", "is_historical": true,
       "tone_accent": "gold", "metric_badge": "", "explainer": null,
       "article_cutout": {{"show": false}}
     }}
   ],
-  "social_metadata": {{"youtube_title": "", "caption": "", "pinned_comment": "", "tags": []}}
+  "social_metadata": {{"youtube_title": "{title} — Ch. {chapter_num:02d}{f': {resolved_ch_title}' if resolved_ch_title else ''}", "caption": "", "pinned_comment": "", "tags": []}}
 }}"""
     draft = call_worker(origin, token, "gemini", {
         "prompt": ch_prompt,
         "mode": "deep",
         "response_json": True,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 12000,
     }, timeout=180).get("parsed") or {}
-    routing_log.append("deep_chain:stage_c_6beat_script")
+    routing_log.append("deep_chain:stage_c_5beat_masterclass")
 
     # Enforce strict Book Studio metadata & isolation fields
     draft["content_kind"] = "book_chapter"
@@ -2689,11 +2881,12 @@ Return STRICT JSON only:
     draft["routing_receipt"] = routing_log
     draft["tavily_credits_est"] = tavily_credits
     draft["tavily_credits_used"] = tavily_credits
-    book_audit = audit_and_simplify_plain_hinglish(draft, script_mode="")
-    from data_inspector import ensure_cta_and_pinned_comment
-    ensure_cta_and_pinned_comment(draft)
-    print(f"Book Chapter v5.4 plain Hinglish audit: {json.dumps(book_audit, ensure_ascii=False)}")
-    print(f"Book Chapter v5.4 routing receipt: {routing_log} | Tavily credits: {tavily_credits}")
+    # Minimal Slot-3 Pillar 3 output: NO captions, NO hashtags, NO comment CTAs, NO pinned_comment!
+    clean_ch_title = f"{title} — Ch. {chapter_num:02d}{f': {resolved_ch_title}' if resolved_ch_title else ''}"
+    draft["social_metadata"] = {"youtube_title": clean_ch_title, "caption": "", "pinned_comment": "", "tags": []}
+    draft["self_assessment_cta"] = ""
+    draft["persona_name"] = get_niche_persona("hidden_library").get("persona_name") or "The Midnight Archivist"
+    print(f"Book Chapter v6.0 routing receipt: {routing_log} | Tavily credits: {tavily_credits}")
 
     delivered = call_worker(origin, token, "deliver", {
         "draft": draft,

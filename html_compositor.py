@@ -225,6 +225,83 @@ def _render_explainer_html(explainer: dict[str, Any] | None, theme: dict[str, An
     title = _esc(explainer.get("title") or "HOW IT WORKS")
     kicker = _esc(explainer.get("kicker") or etype.replace("_", " ").upper())
 
+    if etype in ("svg_trend_chart", "trend_chart"):
+        raw_pts = (explainer.get("points") or explainer.get("series") or explainer.get("bars") or [])[:12]
+        if not raw_pts:
+            return "", ""
+        pts = []
+        for p in raw_pts:
+            try:
+                pts.append({
+                    "label": str(p.get("year") or p.get("label") or "").strip()[:10],
+                    "value": float(p.get("value")),
+                })
+            except Exception:
+                continue
+        if len(pts) < 2:
+            return "", ""
+        chart_mode = str(explainer.get("chart_mode") or "line").strip().lower()
+        unit = _esc(explainer.get("unit") or "")
+        src_note = _esc(explainer.get("source") or explainer.get("note") or "")
+        delta = _esc(explainer.get("delta_badge") or "")
+        vals = [p["value"] for p in pts]
+        min_v, max_v = min(vals), max(vals)
+        span = (max_v - min_v) if max_v != min_v else max(1.0, abs(max_v))
+        svg_w, svg_h = 680, 290
+        pad_l, pad_r, pad_t, pad_b = 44, 24, 28, 44
+        plot_w, plot_h = svg_w - pad_l - pad_r, svg_h - pad_t - pad_b
+        grid_lines = "".join(
+            f'<line x1="{pad_l}" y1="{pad_t + plot_h * (g / 3.0):.1f}" x2="{svg_w - pad_r}" y2="{pad_t + plot_h * (g / 3.0):.1f}" stroke="rgba(255,255,255,0.12)" stroke-dasharray="4 4"/>'
+            for g in range(4)
+        )
+        if chart_mode == "bar":
+            bar_w = max(14.0, (plot_w / len(pts)) * 0.62)
+            step_x = plot_w / len(pts)
+            shapes = []
+            labels = []
+            for i, p in enumerate(pts):
+                norm = max(0.06, (p["value"] - min(0.0, min_v)) / max(1e-6, (max_v - min(0.0, min_v))))
+                bh = norm * plot_h
+                bx = pad_l + i * step_x + (step_x - bar_w) / 2.0
+                by = pad_t + plot_h - bh
+                shapes.append(f'<rect class="tc-bar" id="tc-bar-{i}" x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" rx="5" fill="{theme["accent"]}" style="transform-origin:{bx + bar_w/2:.1f}px {pad_t + plot_h:.1f}px"/>')
+                labels.append(f'<text x="{bx + bar_w/2:.1f}" y="{svg_h - 16}" text-anchor="middle" fill="{theme["ink_muted"]}" font-size="14" font-family="JetBrainsMonoHF,monospace">{_esc(p["label"])}</text>')
+            svg_body = f'{grid_lines}{"".join(shapes)}{"".join(labels)}'
+        else:
+            coords = []
+            for i, p in enumerate(pts):
+                cx = pad_l + (i / max(1, len(pts) - 1)) * plot_w
+                cy = pad_t + plot_h - ((p["value"] - min_v) / span) * plot_h
+                coords.append((cx, cy, p))
+            d_str = " ".join(f"{'M' if i == 0 else 'L'} {cx:.1f} {cy:.1f}" for i, (cx, cy, _) in enumerate(coords))
+            area_str = d_str + f" L {coords[-1][0]:.1f} {pad_t + plot_h:.1f} L {coords[0][0]:.1f} {pad_t + plot_h:.1f} Z"
+            dots = "".join(
+                f'<circle class="tc-dot" cx="{cx:.1f}" cy="{cy:.1f}" r="5.5" fill="{theme["accent"]}" stroke="#0D0F12" stroke-width="2"/>'
+                f'<text x="{cx:.1f}" y="{svg_h - 16}" text-anchor="middle" fill="{theme["ink_muted"]}" font-size="13" font-family="JetBrainsMonoHF,monospace">{_esc(p["label"])}</text>'
+                for i, (cx, cy, p) in enumerate(coords)
+                if i in (0, len(coords) - 1, len(coords) // 2) or len(coords) <= 6
+            )
+            last_x, last_y, last_p = coords[-1]
+            svg_body = (
+                f'<defs><filter id="tcGlow"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'
+                f'<linearGradient id="tcArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="{theme["accent"]}" stop-opacity="0.32"/><stop offset="100%" stop-color="{theme["accent"]}" stop-opacity="0.02"/></linearGradient></defs>'
+                f'{grid_lines}'
+                f'<path d="{area_str}" fill="url(#tcArea)"/>'
+                f'<path id="tc-line-path" class="tc-line" d="{d_str}" fill="none" stroke="{theme["accent"]}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" filter="url(#tcGlow)"/>'
+                f'{dots}'
+                f'<text x="{last_x:.1f}" y="{max(18, last_y - 12):.1f}" text-anchor="end" fill="{theme["accent"]}" font-size="16" font-weight="700" font-family="JetBrainsMonoHF,monospace">{last_p["value"]:g}{unit}</text>'
+            )
+        delta_html = f'<span class="tc-delta">{delta}</span>' if delta else ""
+        markup = (
+            f'<div class="exp-card exp-trend-chart" id="explainer-card" data-chart-mode="{chart_mode}">'
+            f'  <div class="exp-header"><span class="exp-tag">{kicker or "DATA TREND"}</span>{delta_html}</div>'
+            f'  <div class="exp-big-title sm-title">{title}</div>'
+            f'  <svg class="tc-svg" viewBox="0 0 {svg_w} {svg_h}" width="100%" preserveAspectRatio="xMidYMid meet">{svg_body}</svg>'
+            f'  {f"<div class=\"exp-foot\">{src_note}</div>" if src_note else ""}'
+            f'</div>'
+        )
+        return markup, "svg_trend_chart"
+
     if etype == "money_trail":
         nodes = (explainer.get("nodes") or [])[:4]
         if not nodes:
@@ -615,8 +692,26 @@ def _build_zoomed_quote_card_html(cap_meta: dict[str, Any], scene: dict[str, Any
 
 
 def _build_cutout_html(cutout_rel_src: str, cap_meta: dict[str, Any], scene: dict[str, Any], theme: dict[str, Any]) -> tuple[str, int]:
-    """Use crisp zoomed HTML quote card for web fallback/quote mode; real cropped image for PDF/YT/tight PNG."""
+    """Use crisp zoomed HTML quote card for web fallback/quote mode; real archival scan / cropped image for LOC/Wikimedia/PDF/YT."""
     mode = str(cap_meta.get("mode") or "")
+    cutout_obj = scene.get("article_cutout") or {}
+    archival_src = cutout_rel_src or str(cap_meta.get("archival_image_url") or cutout_obj.get("archival_image_url") or "").strip()
+    if mode == "archival_scan" or (cutout_obj.get("archival_image_url") and archival_src):
+        pub = _esc(cap_meta.get("publisher") or cutout_obj.get("publisher") or "LIBRARY OF CONGRESS ARCHIVE")
+        pub_date = _esc(cap_meta.get("published_date") or cutout_obj.get("published_date") or "Historical Record")
+        hl_txt = _esc(cutout_obj.get("highlight_phrase") or cutout_obj.get("highlight_quote") or "")
+        hl_band = f'<div class="archival-hl-band"><mark class="zq-hl" id="hl-line-0">{hl_txt[:140]}</mark></div>' if hl_txt else ""
+        markup = (
+            f'<div class="cutout-stage archival-scan-stage" id="cutout-stage" data-mode="archival_scan">'
+            f'  <div class="cutout-card archival-scan-card" id="cutout-card">'
+            f'    <div class="archival-img-wrap"><img class="cutout-img archival-kb-img" id="archival-kb-img" src="{_esc(archival_src)}" alt="{pub}" /></div>'
+            f'    <div class="archival-grain-overlay"></div>'
+            f'    {hl_band}'
+            f'    <div class="cutout-stamp archival-stamp">ARCHIVE &middot; {pub[:28]} &middot; {pub_date}</div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return markup, (1 if hl_txt else 0)
     if mode in ("editorial_quote_card", "web_quote_card", "editorial_fallback") or not cutout_rel_src:
         return _build_zoomed_quote_card_html(cap_meta, scene, theme)
 
@@ -808,35 +903,27 @@ def _build_book_landscape_stage_html(
             return safe
         return re.sub(rf"(?<!\w)({re.escape(aw)})(?!\w)", r'<span class="bk-accent-word">\1</span>', safe, count=1, flags=re.IGNORECASE)
 
-    # Beat 6: Re-Centered Widescreen End Card
+    # Beat 5 / Final Beat: Clean Chapter Lock-In Card (NO comment CTAs, NO YES/NO pills, NO hashtags!)
     if is_closing or scene_index == total_scenes:
-        cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", spoken)
-        opt_a = _esc(cta_pair[0]) if len(cta_pair) >= 2 else "YES"
-        opt_b = _esc(cta_pair[1]) if len(cta_pair) >= 2 else "NO"
-        q_lead = re.sub(r"comment\s+mein.*$|comment\s+1\s+word.*$", "", spoken, flags=re.IGNORECASE).strip() or headline
-        if len(q_lead) > 120:
-            q_lead = q_lead[:118].rsplit(" ", 1)[0] + "…"
+        law_obj = explainer_obj if (explainer_obj and str(explainer_obj.get("type") or "").lower() == "law_card") else {}
+        lock_name = _esc(law_obj.get("name") or headline or f"CHAPTER {ch_num:02d} LOCK-IN")
+        lock_rule = _esc(law_obj.get("rule") or book_meta.get("core_takeaway") or _trim_word_boundary(spoken, 180))
+        move_24h = _esc(law_obj.get("execution_move_24h") or book_meta.get("execution_move_24h") or "")
+        move_html = f'<div class="bk-lock-move"><span class="bk-move-badge">FIELD PRINCIPLE</span><span class="bk-nt-txt">{move_24h}</span></div>' if move_24h else ""
         html_out = (
-            f'<div class="bk-end-card" id="bk-stage-card">'
-            f'  <div class="bk-series-badge" id="bk-kicker">BOOK &middot; CH {ch_num:02d}</div>'
-            f'  <div class="bk-end-headline" id="bk-main">{_esc(headline or q_lead[:90])}</div>'
-            f'  <div class="bk-cta-pills" id="cta-pills">'
-            f'    <span class="bk-pill bk-pill-a">{opt_a}</span>'
-            f'    <span class="bk-pill-or">OR</span>'
-            f'    <span class="bk-pill bk-pill-b">{opt_b}</span>'
-            f'  </div>'
-            f'  <div class="bk-end-cta-sub">COMMENT 1 WORD BELOW</div>'
+            f'<div class="bk-end-card bk-lock-card" id="bk-stage-card" data-beat="chapter_lock_in">'
+            f'  <div class="bk-series-badge" id="bk-kicker">CHAPTER {ch_num:02d} LOCK-IN &middot; {_esc(book_author.upper() or "ARCHIVE")}</div>'
+            f'  <div class="bk-end-headline" id="bk-main">{lock_name}</div>'
+            f'  <div class="bk-law-div" id="law-divider"></div>'
+            f'  <div class="bk-lock-rule">{lock_rule}</div>'
+            f'  {move_html}'
             f'  <div class="bk-next-teaser" id="bk-next-teaser">'
             f'    <span class="bk-nt-lbl">NEXT &middot; CH {ch_num + 1:02d}</span>'
             f'    <span class="bk-nt-txt">{_esc(_trim_word_boundary(next_teaser, 140))}</span>'
             f'  </div>'
-            f'  <div class="bk-end-stamp" id="end-stamp">'
-            f'    <div class="bk-es-line"></div>'
-            f'    <div class="bk-es-brand">{_esc(brand["name"])} &middot; <span class="bk-es-handle">{_esc(brand["handle"])}</span></div>'
-            f'  </div>'
             f'</div>'
         )
-        return html_out, "end_card", 0
+        return html_out, "chapter_lock_in", 0
 
     # Beat 5: Signature Widescreen Law Card + 24H MOVE Split Panel
     if explainer_obj and str(explainer_obj.get("type") or "").lower() == "law_card":
@@ -1030,13 +1117,15 @@ def _prepare_book_landscape_composition_dir(
     )
 
     chunks = build_caption_chunks(timings, max_words=5, max_chunk_sec=CAPTION_MAX_CHUNK_SEC)
-    top_left_badge = format_top_left_book_badge(
-        str(book_meta.get("title") or "BOOK STUDIO"),
-        str(book_meta.get("author") or ""),
-        max_chars=44,
-    )
-    beat_names = {1: "HOOK", 2: "SETUP", 3: "CORE CONCEPT", 4: "STORY / EXAMPLE", 5: "LAW & 24H MOVE", 6: "NEXT CHAPTER"}
-    beat_label = beat_names.get(scene_index, "ANALYSIS")
+    # Persistent Pillar 3 Archival Frame Chrome: Top-Left = AUTHOR NAME, Top-Right = BOOK TITLE · CH. XX
+    author_badge = str(book_meta.get("author") or "ARCHIVE").strip().upper()[:38]
+    book_title_clean = re.sub(r"\s+", " ", str(book_meta.get("title") or "HIDDEN LIBRARY").strip()).upper()
+    if len(book_title_clean) > 34:
+        book_title_clean = book_title_clean[:32].rsplit(" ", 1)[0].rstrip(",;:-") + "…"
+    ch_num_hdr = int(book_meta.get("chapter_number") or 1)
+    top_right_book_badge = f"{book_title_clean} · CH. {ch_num_hdr:02d}"
+    beat_names = {1: "CHAPTER PLATE", 2: "CORE PROBLEM", 3: "MECHANISM & ORIGIN", 4: "MODERN APPLICATION", 5: "CHAPTER LOCK-IN"}
+    beat_label = str(scene.get("beat_label") or beat_names.get(scene_index, "ANALYSIS")).upper()[:22]
 
     segs_html = []
     for i in range(1, total_scenes + 1):
@@ -1119,10 +1208,22 @@ def _prepare_book_landscape_composition_dir(
   }}
   .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.28; {tex_css} }}
   .grain-layer {{
-    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.085;
     background-image: url("{grain_svg}"); background-size: 220px 220px;
     mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
   }}
+  .archival-scan-card {{ width: 780px; height: 500px; background: #14100C; border: 2px solid var(--accent); }}
+  .archival-img-wrap {{ position: absolute; inset: 0; overflow: hidden; }}
+  .archival-kb-img {{ width: 100%; height: 100%; object-fit: cover; filter: sepia(0.24) contrast(1.06); transform-origin: center center; }}
+  .archival-grain-overlay {{ position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0.14; background-image: repeating-linear-gradient(0deg, rgba(245,239,226,0.05) 0px, rgba(245,239,226,0.05) 1px, transparent 1px, transparent 3px); }}
+  .archival-hl-band {{ position: absolute; left: 24px; right: 24px; bottom: 54px; z-index: 4; background: rgba(14,10,8,0.82); padding: 10px 14px; border-radius: 6px; border-left: 3px solid var(--accent); font-family: 'SourceSerif4HF', serif; font-size: 22px; color: #F5EFE2; }}
+  .bk-author-sc {{ font-family: 'SourceSerif4HF', 'FrauncesHF', serif; font-variant: small-caps; font-size: 20px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink); }}
+  .bk-author-bar {{ display: inline-block; width: 22px; height: 2px; background: var(--accent); margin-right: 10px; vertical-align: middle; }}
+  .bk-watermark-bottom {{ position: absolute; bottom: 26px; right: 96px; z-index: 31; font-family: var(--font-mono); font-size: 16px; font-weight: 600; letter-spacing: 0.12em; color: var(--accent); opacity: 0.45; pointer-events: none; }}
+  .bk-lock-rule {{ font-family: var(--font-body); font-size: 32px; font-weight: 600; line-height: 1.35; color: var(--ink); max-width: 1100px; }}
+  .bk-lock-move {{ display: inline-flex; align-items: center; gap: 14px; padding: 12px 22px; border-radius: 10px; border: 1.5px solid var(--accent); background: var(--surface); max-width: 1080px; }}
+  .exp-trend-chart .tc-svg {{ width: 100%; max-height: 310px; margin-top: 8px; overflow: visible; }}
+  .tc-delta {{ font-family: var(--font-mono); font-size: 18px; font-weight: 800; color: var(--accent); }}
   .vignette-layer {{
     position: absolute; inset: 0; z-index: 4; pointer-events: none;
     background: {"radial-gradient(ellipse 78% 76% at 50% 46%, rgba(244,239,230,0.08) 0%, rgba(42,30,18,0.26) 100%)" if theme["is_light"] else "radial-gradient(ellipse 76% 74% at 50% 46%, rgba(0,0,0,0.20) 0%, rgba(0,0,0,0.32) 60%, rgba(0,0,0,0.62) 100%)"};
@@ -1389,9 +1490,9 @@ def _prepare_book_landscape_composition_dir(
   <div class="bk-header" id="top-header">
     <div class="arc-segs">{"".join(segs_html)}</div>
     <div class="bk-hdr-row">
-      <div class="bk-hdr-left"><span class="ts-dot"></span><span class="bk-book-badge" id="book-top-left">{_esc(top_left_badge)}</span></div>
-      <div class="bk-hdr-mid">0{scene_index}/0{total_scenes} &middot; {beat_label}</div>
-      <div class="bk-brand-tr" id="book-top-right">{_esc(brand["handle"])}</div>
+      <div class="bk-hdr-left"><span class="bk-author-bar"></span><span class="bk-book-badge bk-author-sc" id="book-top-left">{_esc(author_badge)}</span></div>
+      <div class="bk-hdr-mid">{scene_index:02d}/{total_scenes:02d} &middot; {_esc(beat_label)}</div>
+      <div class="bk-brand-tr bk-author-sc" id="book-top-right">{_esc(top_right_book_badge)}</div>
     </div>
   </div>
 
@@ -1400,6 +1501,7 @@ def _prepare_book_landscape_composition_dir(
 
   <!-- Lower-Third Word-Synced Captions Y=860..990 -->
   <div class="caption-zone" id="caption-zone" data-track-kind="captions"></div>
+  <div class="bk-watermark-bottom" id="book-brand-watermark">{_esc(brand["handle"]).upper()}</div>
 </div>
 
 <script>
@@ -1477,6 +1579,8 @@ def _prepare_book_landscape_composition_dir(
       tl.fromTo(item, {{ opacity: 0, x: -20 }}, {{ opacity: 1, x: 0, duration: 0.36, ease: 'power3.out' }}, 0.3 + i * 0.45);
     }});
   }} else if (STAGE_TYPE === 'source_note') {{
+    const kbImg = document.getElementById('archival-kb-img');
+    if (kbImg) tl.fromTo(kbImg, {{ scale: 1.0 }}, {{ scale: 1.06, duration: DUR, ease: 'none' }}, 0);
     for (let i = 0; i < Math.max(1, HL_COUNT); i++) {{
       const hEl = document.getElementById('hl-line-' + i);
       if (!hEl) continue;
@@ -1490,6 +1594,19 @@ def _prepare_book_landscape_composition_dir(
     tl.fromTo('#law-title', {{ opacity: 0, y: 18 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power4.out' }}, 0.18);
     tl.fromTo('#law-rule', {{ opacity: 0, y: 14 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power3.out' }}, 0.52);
     tl.fromTo('#law-move', {{ opacity: 0, x: 28, scale: 0.96 }}, {{ opacity: 1, x: 0, scale: 1.0, duration: 0.48, ease: 'back.out(1.25)' }}, 0.85);
+  }} else if (STAGE_TYPE === 'chapter_lock_in') {{
+    tl.fromTo('#bk-main', {{ opacity: 0, y: 18 }}, {{ opacity: 1, y: 0, duration: 0.45, ease: 'power3.out' }}, 0.16);
+    tl.fromTo('#bk-next-teaser', {{ opacity: 0, y: 14 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power3.out' }}, 0.65);
+  }} else if (STAGE_TYPE === 'svg_trend_chart') {{
+    const tcLine = document.getElementById('tc-line-path');
+    if (tcLine && tcLine.getTotalLength) {{
+      const len = tcLine.getTotalLength();
+      tl.set(tcLine, {{ strokeDasharray: len, strokeDashoffset: len }}, 0);
+      tl.to(tcLine, {{ strokeDashoffset: 0, duration: 1.4, ease: 'power2.out' }}, 0.25);
+    }}
+    document.querySelectorAll('.tc-bar').forEach((b, i) => {{
+      tl.fromTo(b, {{ scaleY: 0 }}, {{ scaleY: 1, duration: 0.65, ease: 'power3.out' }}, 0.25 + i * 0.12);
+    }});
   }} else if (STAGE_TYPE === 'end_card') {{
     tl.fromTo('#cta-pills', {{ opacity: 0, scale: 0.9, y: 16 }}, {{ opacity: 1, scale: 1.0, y: 0, duration: 0.45, ease: 'back.out(1.35)' }}, 0.35);
     tl.fromTo('#bk-next-teaser', {{ opacity: 0, y: 16 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power3.out' }}, 0.72);
@@ -1669,7 +1786,7 @@ def prepare_scene_composition_dir(
         shot_framing = "archival_zoom"
     elif explainer_type == "law_card":
         shot_framing = "law_panel"
-    elif explainer_type in ("flowchart", "comparison_bars", "stakeholder_map", "case_timeline", "analogy_card", "money_trail", "then_vs_now", "what_they_say_vs_mean", "myth_flip", "playbook_steps"):
+    elif explainer_type in ("flowchart", "comparison_bars", "stakeholder_map", "case_timeline", "analogy_card", "money_trail", "then_vs_now", "what_they_say_vs_mean", "myth_flip", "playbook_steps", "svg_trend_chart", "trend_chart"):
         shot_framing = f"format_{explainer_type}"
     elif str(scene.get("metric_badge") or "").strip() and any(ch.isdigit() for ch in str(scene.get("metric_badge"))):
         shot_framing = "bold_stat"
@@ -1790,10 +1907,18 @@ def prepare_scene_composition_dir(
   }}
   .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.24; {tex_css} }}
   .grain-layer {{
-    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none;
+    opacity: {0.085 if (chrome_style == "archival_noir" or (chrome_style == "dossier_gold" and (bool(scene.get("is_historical")) or fmt_archetype == "then_vs_now" or str((cap_meta or {}).get("mode") or "") == "archival_scan"))) else 0.04};
     background-image: url("{grain_svg}"); background-size: 220px 220px;
     mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
   }}
+  .archival-scan-card {{ width: 790px; height: 500px; background: #14100C; border: 2px solid var(--accent); }}
+  .archival-img-wrap {{ position: absolute; inset: 0; overflow: hidden; }}
+  .archival-kb-img {{ width: 100%; height: 100%; object-fit: cover; filter: sepia(0.24) contrast(1.06); transform-origin: center center; }}
+  .archival-grain-overlay {{ position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0.14; background-image: repeating-linear-gradient(0deg, rgba(245,239,226,0.05) 0px, rgba(245,239,226,0.05) 1px, transparent 1px, transparent 3px); }}
+  .archival-hl-band {{ position: absolute; left: 20px; right: 20px; bottom: 48px; z-index: 4; background: rgba(14,10,8,0.82); padding: 10px 14px; border-radius: 6px; border-left: 3px solid var(--accent); font-family: 'SourceSerif4HF', serif; font-size: 22px; color: #F5EFE2; }}
+  .exp-trend-chart .tc-svg {{ width: 100%; max-height: 310px; margin-top: 8px; overflow: visible; }}
+  .tc-delta {{ font-family: var(--font-mono); font-size: 18px; font-weight: 800; color: var(--accent); }}
   .vignette-layer {{
     position: absolute; inset: 0; z-index: 4; pointer-events: none;
     background: {"radial-gradient(ellipse 78% 76% at 50% 46%, rgba(244,239,230,0.08) 0%, rgba(42,30,18,0.28) 100%)" if theme["is_light"] else "radial-gradient(ellipse 74% 72% at 50% 44%, rgba(0,0,0,0.20) 0%, rgba(0,0,0,0.32) 58%, rgba(0,0,0,0.62) 100%)"};
@@ -2310,10 +2435,12 @@ def prepare_scene_composition_dir(
     const dim = document.getElementById('cutout-dim');
     const hasSweepBoxes = document.querySelectorAll('.hl-sweep').length > 0;
     if (dim && hasSweepBoxes) tl.fromTo(dim, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.35, ease: 'power2.inOut' }}, CUTOUT_START + 0.38);
-    const img = document.getElementById('cutout-img');
-    if (img) tl.fromTo(img, {{ scale: 1.0 }}, {{ scale: 1.07, duration: Math.max(1.5, DUR - CUTOUT_START - 0.3), ease: 'power1.inOut' }}, CUTOUT_START + 0.4);
+    const img = document.getElementById('cutout-img') || document.getElementById('archival-kb-img');
+    if (img) tl.fromTo(img, {{ scale: 1.0 }}, {{ scale: 1.06, duration: Math.max(1.5, DUR - CUTOUT_START - 0.3), ease: 'none' }}, CUTOUT_START + 0.2);
 
     // Progressive left-to-right highlight sweep (both zoomed quote <mark> & crop overlay!)
+    const kbImg = document.getElementById('archival-kb-img');
+    if (kbImg) tl.fromTo(kbImg, {{ scale: 1.0 }}, {{ scale: 1.06, duration: DUR, ease: 'none' }}, 0);
     for (let i = 0; i < Math.max(1, HL_COUNT); i++) {{
       const hEl = document.getElementById('hl-line-' + i);
       if (!hEl) continue;
@@ -2402,6 +2529,16 @@ def prepare_scene_composition_dir(
       }});
       const hd = document.getElementById('sm-head-3');
       if (hd) tl.fromTo(hd, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.18 }}, EXPLAINER_START + 1.75);
+    }} else if (EXPLAINER_TYPE === 'svg_trend_chart') {{
+      const tcLine = document.getElementById('tc-line-path');
+      if (tcLine && tcLine.getTotalLength) {{
+        const len = tcLine.getTotalLength();
+        tl.set(tcLine, {{ strokeDasharray: len, strokeDashoffset: len }}, 0);
+        tl.to(tcLine, {{ strokeDashoffset: 0, duration: 1.4, ease: 'power2.out' }}, EXPLAINER_START + 0.25);
+      }}
+      document.querySelectorAll('.tc-bar').forEach((b, i) => {{
+        tl.fromTo(b, {{ scaleY: 0 }}, {{ scaleY: 1, duration: 0.65, ease: 'power3.out' }}, EXPLAINER_START + 0.25 + i * 0.12);
+      }});
     }} else if (EXPLAINER_TYPE === 'case_timeline') {{
       tl.fromTo('#tl-line-fill', {{ scaleY: 0 }}, {{ scaleY: 1, duration: Math.min(2.2, Math.max(0.8, DUR - EXPLAINER_START - 0.6)), ease: 'power2.out' }}, EXPLAINER_START + 0.2);
       document.querySelectorAll('.tl-item').forEach((item, i) => {{

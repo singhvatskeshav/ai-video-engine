@@ -1305,6 +1305,18 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
         pass
 
 
+def _load_niche_persona(niche_id: str) -> dict[str, Any]:
+    """Load single-source-of-truth niche persona from config/niche_personas.json (zero cross-bleed)."""
+    cfg_path = Path(__file__).resolve().parent / "config" / "niche_personas.json"
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        niches = data.get("niches") or {}
+        key = str(niche_id or "").strip().lower()
+        return dict(niches.get(key) or niches.get("automation_edge") or {})
+    except Exception:
+        return {}
+
+
 def run_inspection(
     draft: dict[str, Any],
     sources: list[dict[str, Any]],

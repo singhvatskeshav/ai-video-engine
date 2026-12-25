@@ -194,7 +194,71 @@ def apply_ducked_music_bed(
 TARGET_ENCODE_MB = 41.5
 TARGET_ENCODE_BYTES = int(TARGET_ENCODE_MB * 1024 * 1024)
 MAX_REEL_SECONDS = 146.0
-MAX_BOOK_SECONDS = 118.5
+MAX_BOOK_SECONDS = 285.0
+NICHE_PERSONAS_PATH = Path(__file__).resolve().parent / "config" / "niche_personas.json"
+_NICHE_PERSONAS_CACHE: dict[str, Any] | None = None
+
+
+def load_niche_personas_config() -> dict[str, Any]:
+    global _NICHE_PERSONAS_CACHE
+    if _NICHE_PERSONAS_CACHE is None:
+        try:
+            _NICHE_PERSONAS_CACHE = json.loads(NICHE_PERSONAS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _NICHE_PERSONAS_CACHE = {"niches": {}, "voice_cues": {}, "voice_clamp": {}}
+    return _NICHE_PERSONAS_CACHE
+
+
+def get_niche_persona(niche_id: str) -> dict[str, Any]:
+    cfg = load_niche_personas_config()
+    niches = cfg.get("niches") or {}
+    key = str(niche_id or "").strip().lower()
+    return dict(niches.get(key) or niches.get("automation_edge") or {})
+
+
+def resolve_scene_sarvam_prosody(
+    niche_id: str = "automation_edge",
+    voice_cue: str = "",
+    *,
+    is_book: bool = False,
+) -> dict[str, Any]:
+    """Compute scene-level Sarvam bulbul:v4-flash prosody from niche baseline + voice_cue delta, strictly clamped."""
+    cfg = load_niche_personas_config()
+    eff_niche = "hidden_library" if is_book else (niche_id or "automation_edge")
+    persona = get_niche_persona(eff_niche)
+    base = persona.get("baseline_voice") or {}
+    clamp_cfg = cfg.get("voice_clamp") or {}
+    cues = cfg.get("voice_cues") or {}
+    cue_key = str(voice_cue or "").strip().lower()
+    cue = cues.get(cue_key) or {}
+
+    def _clamp(val: float, bounds: list[float] | tuple[float, float], fb: tuple[float, float]) -> float:
+        lo = float(bounds[0]) if isinstance(bounds, (list, tuple)) and len(bounds) == 2 else fb[0]
+        hi = float(bounds[1]) if isinstance(bounds, (list, tuple)) and len(bounds) == 2 else fb[1]
+        return round(max(lo, min(hi, float(val))), 2)
+
+    base_pitch = float(base.get("pitch", -0.10 if is_book else -0.04))
+    base_pace = float(base.get("pace", 0.99 if is_book else 1.07))
+    base_loud = float(base.get("loudness", 1.00))
+    base_temp = float(base.get("temperature", 0.65))
+
+    raw_pitch = base_pitch + float(cue.get("pitch_delta", 0.0))
+    raw_pace = base_pace + float(cue.get("pace_delta", 0.0))
+    raw_loud = float(cue.get("loudness", base_loud))
+    raw_temp = float(cue.get("temperature", base_temp))
+
+    return {
+        "niche": eff_niche,
+        "voice_cue": cue_key if cue_key in cues else "baseline",
+        "pitch": _clamp(raw_pitch, clamp_cfg.get("pitch"), (-0.25, 0.15)),
+        "pace": _clamp(raw_pace, clamp_cfg.get("pace"), (0.85, 1.15)),
+        "loudness": _clamp(raw_loud, clamp_cfg.get("loudness"), (0.85, 1.20)),
+        "temperature": _clamp(raw_temp, clamp_cfg.get("temperature"), (0.40, 0.85)),
+        "baseline_pitch": _clamp(base_pitch, clamp_cfg.get("pitch"), (-0.25, 0.15)),
+        "baseline_pace": _clamp(base_pace, clamp_cfg.get("pace"), (0.85, 1.15)),
+        "baseline_loudness": _clamp(base_loud, clamp_cfg.get("loudness"), (0.85, 1.20)),
+        "baseline_temperature": _clamp(base_temp, clamp_cfg.get("temperature"), (0.40, 0.85)),
+    }
 END_STAMP_TAIL_SEC = 0.8
 MAX_TELEGRAM_BYTES = int(44.0 * 1024 * 1024)
 CAPTURE_TIMEOUT_S = 14
@@ -2264,23 +2328,40 @@ def chunk_text_sentence_safe(text: str, max_chars: int = SARVAM_MAX_CHUNK_CHARS)
     return chunks
 
 
-def build_sarvam_payload(text: str, language: str, *, is_book: bool = False) -> dict[str, Any]:
-    """Exact Sarvam AI bulbul:v4-flash REST payload contract (no SSML, real bool enable_preprocessing, humanized cadence)."""
+def build_sarvam_payload(
+    text: str,
+    language: str,
+    *,
+    is_book: bool = False,
+    niche_id: str = "",
+    voice_cue: str = "",
+    use_baseline_only: bool = False,
+) -> dict[str, Any]:
+    """Exact Sarvam AI bulbul:v4-flash REST payload with clamped story-adaptive prosody."""
     lang_code = "en-IN" if language == "english" else "hi-IN"
     speaker = os.getenv("SARVAM_SPEAKER", SARVAM_DEFAULT_SPEAKER).strip() or SARVAM_DEFAULT_SPEAKER
     # Reject legacy v3 short speaker names that trigger HTTP 400 on bulbul:v4-flash
     if "_enhi_" not in speaker and "_hi_" not in speaker and "_en_" not in speaker and speaker.count("_") < 2:
         speaker = SARVAM_DEFAULT_SPEAKER
-    default_pace = SARVAM_DEFAULT_PACE_BOOK if is_book else SARVAM_DEFAULT_PACE_REEL
-    try:
+    prosody = resolve_scene_sarvam_prosody(niche_id or ("hidden_library" if is_book else "automation_edge"), "" if use_baseline_only else voice_cue, is_book=is_book)
+    if use_baseline_only:
+        pace = prosody["baseline_pace"]
+        pitch = prosody["baseline_pitch"]
+        loudness = prosody["baseline_loudness"]
+        temperature = prosody["baseline_temperature"]
+    else:
         env_pace = os.getenv("SARVAM_PACE", "").strip()
-        pace = max(0.5, min(2.0, float(env_pace) if env_pace else default_pace))
-    except ValueError:
-        pace = default_pace
-    try:
-        pitch = max(-1.0, min(1.0, float(os.getenv("SARVAM_PITCH", "0.0").strip() or "0.0")))
-    except ValueError:
-        pitch = 0.0
+        env_pitch = os.getenv("SARVAM_PITCH", "").strip()
+        try:
+            pace = max(0.85, min(1.15, float(env_pace))) if env_pace else prosody["pace"]
+        except ValueError:
+            pace = prosody["pace"]
+        try:
+            pitch = max(-0.25, min(0.15, float(env_pitch))) if env_pitch else prosody["pitch"]
+        except ValueError:
+            pitch = prosody["pitch"]
+        loudness = prosody["loudness"]
+        temperature = prosody["temperature"]
     payload: dict[str, Any] = {
         "text": text,
         "language_code": lang_code,
@@ -2290,7 +2371,8 @@ def build_sarvam_payload(text: str, language: str, *, is_book: bool = False) -> 
         "enable_preprocessing": True,
         "pace": round(pace, 2),
         "pitch": round(pitch, 2),
-        "temperature": SARVAM_TEMPERATURE,
+        "loudness": round(loudness, 2),
+        "temperature": round(temperature, 2),
     }
     dict_id = os.getenv("SARVAM_DICT_ID", "").strip()
     if re.fullmatch(r"p_[0-9a-fA-F]{8}", dict_id):
@@ -2298,8 +2380,17 @@ def build_sarvam_payload(text: str, language: str, *, is_book: bool = False) -> 
     return payload
 
 
-def synthesize_sarvam_tts(text: str, language: str, destination: Path, *, is_book: bool = False) -> tuple[bool, str]:
-    """Primary Hinglish TTS when SARVAM_API_KEY env var is set (Bulbul v4 Flash, <=2400-char chunking, 1 retry)."""
+def synthesize_sarvam_tts(
+    text: str,
+    language: str,
+    destination: Path,
+    *,
+    is_book: bool = False,
+    niche_id: str = "",
+    voice_cue: str = "",
+    prosody_out: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Primary Hinglish TTS (Bulbul v4 Flash) with per-scene prosody + graceful HTTP 400 baseline retry."""
     api_key = os.getenv("SARVAM_API_KEY", "").strip()
     if not api_key:
         return False, "unset"
@@ -2308,11 +2399,23 @@ def synthesize_sarvam_tts(text: str, language: str, destination: Path, *, is_boo
     if not chunks:
         return False, "empty"
 
-    speaker = build_sarvam_payload("x", language, is_book=is_book)["speaker"]
+    prosody = resolve_scene_sarvam_prosody(niche_id or ("hidden_library" if is_book else "automation_edge"), voice_cue, is_book=is_book)
+    if prosody_out is not None:
+        prosody_out.update({
+            "voice_cue": prosody["voice_cue"],
+            "pitch": prosody["pitch"],
+            "pace": prosody["pace"],
+            "loudness": prosody["loudness"],
+            "temperature": prosody["temperature"],
+            "prosody_fallback": False,
+        })
+
+    speaker = build_sarvam_payload("x", language, is_book=is_book, niche_id=niche_id, voice_cue=voice_cue)["speaker"]
     wav_parts: list[Path] = []
+    used_baseline_retry = False
     try:
         for ci, chunk in enumerate(chunks):
-            payload = build_sarvam_payload(chunk, language, is_book=is_book)
+            payload = build_sarvam_payload(chunk, language, is_book=is_book, niche_id=niche_id, voice_cue=voice_cue, use_baseline_only=used_baseline_retry)
             resp = None
             for attempt in range(2):
                 resp = requests.post(
@@ -2321,7 +2424,31 @@ def synthesize_sarvam_tts(text: str, language: str, destination: Path, *, is_boo
                     headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
                     timeout=45,
                 )
-                if resp.ok or resp.status_code not in (429, 500, 502, 503, 504) or attempt == 1:
+                if resp.ok:
+                    break
+                # Graceful HTTP 400 retry using safe niche baseline defaults (drop optional loudness/temperature overrides!)
+                if resp.status_code == 400 and not used_baseline_retry:
+                    used_baseline_retry = True
+                    base_payload = build_sarvam_payload(chunk, language, is_book=is_book, niche_id=niche_id, voice_cue="", use_baseline_only=True)
+                    base_payload.pop("loudness", None)
+                    base_payload.pop("temperature", None)
+                    print(f"Sarvam HTTP 400 on prosody params (cue={prosody['voice_cue']}) — retrying chunk {ci+1} with safe niche baseline defaults.")
+                    resp = requests.post(
+                        SARVAM_TTS_URL,
+                        json=base_payload,
+                        headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+                        timeout=45,
+                    )
+                    if prosody_out is not None:
+                        prosody_out.update({
+                            "pitch": prosody["baseline_pitch"],
+                            "pace": prosody["baseline_pace"],
+                            "loudness": prosody["baseline_loudness"],
+                            "temperature": prosody["baseline_temperature"],
+                            "prosody_fallback": True,
+                        })
+                    break
+                if resp.status_code not in (429, 500, 502, 503, 504) or attempt == 1:
                     break
                 time.sleep(0.9)
             if resp is None or not resp.ok:
@@ -2369,10 +2496,16 @@ async def make_voice_with_timings(
     destination: Path,
     *,
     is_book: bool = False,
+    niche_id: str = "",
+    voice_cue: str = "",
+    prosody_out: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Synthesize speech using Sarvam (if key set) -> edge-tts (₹0 default, +4% book / +7% reel) -> gTTS."""
+    """Synthesize speech using Sarvam (if key set) -> edge-tts (₹0 default) -> gTTS."""
     prepared_tts = preprocess_tts_script(tts_text)
-    ok, sarvam_label = synthesize_sarvam_tts(prepared_tts, language, destination, is_book=is_book)
+    ok, sarvam_label = synthesize_sarvam_tts(
+        prepared_tts, language, destination, is_book=is_book,
+        niche_id=niche_id, voice_cue=voice_cue, prosody_out=prosody_out,
+    )
     if ok:
         samples, sr16 = decode_audio_to_pcm16k(destination)
         wf_info = analyze_speech_waveform(samples, sample_rate=sr16)
@@ -2455,7 +2588,7 @@ def compute_safe_video_bitrate_kbps(
     target_mb = float(target_bytes) / (1024.0 * 1024.0)
     raw_max = int((target_mb * 8192.0) / safe_dur) - int(audio_kbps)
     if is_book:
-        return min(4800, max(1600, raw_max))
+        return min(4800, max(750, raw_max))
     return min(7000, max(1600, raw_max))
 
 
@@ -2591,66 +2724,11 @@ def ensure_full_pinned_comment(raw_pinned: str, cta_pair: list[str], *, headline
 
 
 def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
-    """Dedicated Hidden Library 16:9 Book Publishing Pack (zero news tags, clean PINNED COMMENT block)."""
-    editorial = draft.get("editorial") or {}
-    meta = draft.get("social_metadata") or {}
-    book_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "Book").strip()
-    book_author = str(draft.get("book_author") or (draft.get("book_master_map") or {}).get("author") or "Author").strip()
+    """Minimal Slot-3 Pillar 3 output: Title + Chapter Name ONLY (no captions, hashtags, CTAs, or pinned comments)."""
+    book_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "Book Chapter").strip()
     ch_num = int(draft.get("chapter_number") or 1)
-    ch_title = str(draft.get("chapter_title") or editorial.get("headline") or f"Chapter {ch_num}").strip()
-    series_title = f"Ch {ch_num}: {ch_title} | {book_title}"
-    summary = _strip_banned_cta_text(str(meta.get("caption") or editorial.get("summary") or ""))
-    next_hook = str(
-        draft.get("next_chapter_teaser")
-        or (draft.get("book_master_map") or {}).get("next_chapter_teaser")
-        or f"Next episode: Chapter {ch_num + 1} of {book_title} — how the framework scales into real execution."
-    ).strip()
-
-    # Extract topic-specific 1-word binary CTA from Beat 6 if present
-    last_spoken = str((draft.get("video_script") or [{}])[-1].get("spoken_display") or "")
-    cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", last_spoken)
-    cta_line = (
-        f"Comment 1 word below: '{cta_pair[0]}' or '{cta_pair[1]}'."
-        if len(cta_pair) >= 2
-        else _strip_banned_cta_text(str(draft.get("self_assessment_cta") or "Comment 1 word with your biggest takeaway from this chapter."))
-    )
-    pinned = ensure_full_pinned_comment(str(meta.get("pinned_comment") or ""), cta_pair, headline=ch_title, is_book=True)
-
-    news_tag_ban = {"breakingnews", "latestnews", "dailynews", "news", "indianews", "trendingnews", "currentaffairs", "today"}
-    raw_tags = [re.sub(r"[^A-Za-z0-9_]", "", str(t).lstrip("#")) for t in (meta.get("tags") or [])]
-    tags = [t for t in raw_tags if t and t.lower() not in news_tag_ban][:7]
-    if not tags:
-        book_tag = re.sub(r"[^A-Za-z0-9]", "", book_title)[:24] or "BookSummary"
-        tags = [book_tag, "HiddenLibrary", "BookBreakdown", "MentalModels", "StrategyBooks", "NonFiction"]
-    hashtags = " ".join(f"#{t}" for t in tags[:7])
-
-    caption_parts = [
-        f"Book: {book_title} — {book_author}",
-        f"Episode: Chapter {ch_num} — {ch_title}",
-        "",
-        summary,
-        "",
-        next_hook,
-        cta_line,
-    ]
-    if coverr_used:
-        caption_parts.append("Videos by Coverr (coverr.co)")
-    caption_full = "\n".join(x for x in caption_parts if x is not None).strip()
-
-    lines = [
-        "COPY-READY BOOK PUBLISHING PACK (THE HIDDEN LIBRARY · 16:9)",
-        "",
-        f"SERIES EPISODE TITLE:\n{series_title}",
-        "",
-        f"AUTHOR CREDIT:\n{book_title} — {book_author}",
-        "",
-        f"DESCRIPTION + NEXT-CHAPTER HOOK:\n{caption_full}",
-        "",
-        f"BOOK-SERIES HASHTAGS:\n{hashtags}",
-        "",
-        f"PINNED COMMENT:\n{pinned}",
-    ]
-    return "\n".join(lines)[:3900]
+    ch_title = str(draft.get("chapter_title") or (draft.get("editorial") or {}).get("headline") or "").strip()
+    return f"{book_title} — Ch. {ch_num:02d}{f': {ch_title}' if ch_title else ''}"
 
 
 def build_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
@@ -2701,6 +2779,20 @@ def build_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
     return "\n".join(lines)[:3900]
 
 
+def _build_minimal_book_telegram_payload(draft: dict[str, Any], duration: float) -> dict[str, Any]:
+    """Minimal Slot-3 Pillar 3 payload: Title (Book Title + Chapter Name), 16:9 Cover, 16:9 Video ONLY."""
+    book_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "Hidden Library").strip()
+    ch_num = int(draft.get("chapter_number") or 1)
+    ch_title = str(draft.get("chapter_title") or (draft.get("editorial") or {}).get("headline") or "").strip()
+    clean_title = f"{book_title} — Ch. {ch_num:02d}{f': {ch_title}' if ch_title else ''}"
+    return {
+        "title": clean_title,
+        "cover_caption": clean_title,
+        "video_caption": f"{clean_title} ({duration:.0f}s · 16:9)",
+        "send_publishing_pack": False,
+    }
+
+
 def upload_three_part_telegram_pack(
     video: Path,
     cover_png: Path,
@@ -2717,7 +2809,47 @@ def upload_three_part_telegram_pack(
         return False
 
     is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
-    headline = str((draft.get("editorial") or {}).get("headline") or ("Your 16:9 Book Chapter is ready." if is_book else "Your 9:16 Reel is ready."))
+    if is_book:
+        # Minimal Slot-3 delivery: ONLY Title, 16:9 Cover Image, 16:9 Landscape Video (NO captions/hashtags/CTAs/pinned comments!).
+        bp = _build_minimal_book_telegram_payload(draft, duration)
+        requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": bp["title"], "disable_web_page_preview": True},
+            timeout=30,
+        )
+        if cover_png.exists() and not is_patch:
+            with cover_png.open("rb") as fh:
+                requests.post(
+                    f"https://api.telegram.org/bot{token}/sendPhoto",
+                    data={"chat_id": chat_id, "caption": bp["cover_caption"][:1000]},
+                    files={"photo": (cover_png.name, fh, "image/png")},
+                    timeout=90,
+                )
+        if video.stat().st_size > MAX_TELEGRAM_BYTES:
+            r2_url = os.getenv("R2_PUBLIC_VIDEO_URL", "").strip()
+            msg = f"{bp['video_caption']}\nVideo exceeds 44 MB Telegram cap ({video.stat().st_size / (1024*1024):.1f} MB)." + (f"\nR2: {r2_url}" if r2_url else "")
+            requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json={"chat_id": chat_id, "text": msg}, timeout=30)
+            return True
+        with video.open("rb") as fh:
+            r1 = requests.post(
+                f"https://api.telegram.org/bot{token}/sendVideo",
+                data={
+                    "chat_id": chat_id,
+                    "caption": bp["video_caption"][:700],
+                    "supports_streaming": "true",
+                    "width": str(BOOK_WIDTH),
+                    "height": str(BOOK_HEIGHT),
+                    "duration": str(int(round(duration))),
+                },
+                files={"video": (video.name, fh, "video/mp4")},
+                timeout=180,
+            )
+        if not r1.ok or not r1.json().get("ok"):
+            raise RuntimeError(f"Telegram sendVideo failed ({r1.status_code}).")
+        print("Minimal Slot-3 Pillar 3 delivery sent (Title + 16:9 Cover + 16:9 Video).")
+        return True
+
+    headline = str((draft.get("editorial") or {}).get("headline") or "Your 9:16 Reel is ready.")
     ver_num = int(((draft.get("lifecycle") or {}).get("version") or 1))
     news_id = str(draft.get("news_id") or "")
     prefix = f"PATCH v{ver_num}" if is_patch else "1/3"
@@ -2936,6 +3068,7 @@ def render(
 
         # Step 1: Voiceover, dead-air trim (>0.18s) & word_timings (reuse cached audio for untouched scenes in --patch!)
         tts_engines_used: list[str] = []
+        scene_voice_prosody: list[dict[str, Any]] = []
         scene_audio_raw: list[tuple[Path, float, list[dict[str, Any]], float]] = []
         total_raw_dur = 0.0
         for idx, scene in enumerate(script, start=1):
@@ -2943,6 +3076,10 @@ def render(
             tts_txt = str(scene.get("tts_script") or display_txt).strip()
             if not tts_txt:
                 raise ValueError(f"Scene {idx} has no spoken text.")
+            sc_voice_cue = str(scene.get("voice_cue") or "").strip().lower()
+            sc_prosody: dict[str, Any] = dict(resolve_scene_sarvam_prosody(niche_id, sc_voice_cue, is_book=is_book))
+            sc_prosody["scene"] = idx
+            sc_prosody["prosody_fallback"] = False
             vp_untrimmed = work / f"voice-untrimmed-{idx}.wav"
             vp_mid = work / f"voice-mid-{idx}.mp3"
             vp = work / f"voice-raw-{idx}.wav"
@@ -2962,7 +3099,19 @@ def render(
                 tts_engines_used.append(f"s{idx}:cached")
                 print(f"Scene {idx} TTS [cached]: {dur:.2f}s | onset={onset_ms:.1f}ms | {len(timings)} marks")
             else:
-                backend, _ = asyncio.run(make_voice_with_timings(tts_txt, display_txt, voice_id, rate, pitch, language, vp_untrimmed, is_book=is_book))
+                backend, _ = asyncio.run(make_voice_with_timings(
+                    tts_txt, display_txt, voice_id, rate, pitch, language, vp_untrimmed,
+                    is_book=is_book, niche_id=niche_id, voice_cue=sc_voice_cue, prosody_out=sc_prosody,
+                ))
+                scene_voice_prosody.append({
+                    "scene": idx,
+                    "voice_cue": sc_prosody.get("voice_cue", "baseline"),
+                    "pitch": sc_prosody.get("pitch"),
+                    "pace": sc_prosody.get("pace"),
+                    "loudness": sc_prosody.get("loudness"),
+                    "temperature": sc_prosody.get("temperature"),
+                    "prosody_fallback": bool(sc_prosody.get("prosody_fallback", False)),
+                })
                 raw_untrim_dur = probe_duration(vp_untrimmed)
                 # Mode-specific natural human breathing pauses (Reels: 0.10-0.14s · Books: 0.22-0.32s)
                 max_sil = 0.32 if is_book else 0.14
@@ -3061,26 +3210,37 @@ def render(
             bg_path: Path | None = None
             is_video_bg = False
 
-            # v6.0 Hidden Library prefers moody noir archival engravings/plates over generic modern corporate stock!
+            # v6.0 Addendum: Hidden Library NEVER falls back to generic corporate stock B-roll;
+            # strictly prefers loc.gov/Wikimedia archival scans & dark noir editorial art plates!
             if not offline_mode:
                 cand_mp4 = work / f"bg-{idx}.mp4"
                 if niche_id == "hidden_library":
                     cand_img = work / f"archival-{idx}.jpg"
-                    if wikimedia_archival_image(f"{raw_query} engraving archival vintage noir", cand_img, niche=niche_id):
+                    archival_url = str(scene.get("archival_image_url") or (scene.get("article_cutout") or {}).get("image_url") or "").strip()
+                    if archival_url.startswith("http"):
+                        try:
+                            ar_resp = requests.get(archival_url, headers={"User-Agent": DESKTOP_UA}, timeout=12)
+                            if ar_resp.ok and len(ar_resp.content) > 25_000:
+                                cand_img.write_bytes(ar_resp.content)
+                                bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
+                        except Exception:
+                            pass
+                    if bg_path is None and wikimedia_archival_image(f"{raw_query} engraving archival vintage noir", cand_img, niche=niche_id):
                         bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
-                if bg_path is None and coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids, niche=niche_id, is_landscape=is_book):
-                    bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
-                    any_coverr_used = True
-                elif bg_path is None and pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book):
-                    bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
-                elif bg_path is None:
-                    ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id)
-                    if ok_pb:
-                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=pb_vid), pb_vid
+                else:
+                    if coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids, niche=niche_id, is_landscape=is_book):
+                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
+                        any_coverr_used = True
+                    elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book):
+                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
                     else:
-                        cand_img = work / f"archival-{idx}.jpg"
-                        if wikimedia_archival_image(raw_query, cand_img, niche=niche_id):
-                            bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
+                        ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id)
+                        if ok_pb:
+                            bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=pb_vid), pb_vid
+                        else:
+                            cand_img = work / f"archival-{idx}.jpg"
+                            if wikimedia_archival_image(raw_query, cand_img, niche=niche_id):
+                                bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
             if bg_path is None:
                 bg_path = make_themed_backdrop_plate(theme, work / f"backdrop-{idx}.png", seed_offset=idx, width=canvas_w, height=canvas_h)
                 is_video_bg = False
@@ -3304,6 +3464,7 @@ def render(
     qa_report["tts_rate"] = f"pace={SARVAM_DEFAULT_PACE_BOOK if is_book else SARVAM_DEFAULT_PACE_REEL}" if primary_tts.startswith("sarvam(") else rate
     qa_report["avg_sentence_pause_ms"] = avg_sentence_pause_ms
     qa_report["tts_engines"] = tts_engines_used
+    qa_report["scene_voice_prosody"] = scene_voice_prosody
     qa_report["scene_audio_telemetry"] = scene_audio_telemetry
     qa_report["compositor_backends"] = sorted(compositor_backends)
     qa_report["coverr_used"] = any_coverr_used
