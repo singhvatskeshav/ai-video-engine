@@ -63,6 +63,8 @@ from qa_gate import evaluate_video_qa, measure_longest_silence_ms
 # ---------------------------------------------------------------------------
 WIDTH = 1080
 HEIGHT = 1920
+BOOK_WIDTH = 1920
+BOOK_HEIGHT = 1080
 SAFE_LEFT = 56
 SAFE_RIGHT = 960
 SAFE_TOP = 190
@@ -202,6 +204,7 @@ def draw_accented_lines(
     line_gap: int,
     center: bool = False,
     canvas_w: int = WIDTH,
+    default_fill: tuple[int, int, int, int] = WHITE,
 ) -> int:
     x_base, y = xy
     line_h = (font.size if hasattr(font, "size") else 48) + line_gap
@@ -212,12 +215,12 @@ def draw_accented_lines(
         total_w = draw.textlength(line, font=font)
         cursor_x = (canvas_w - total_w) / 2.0 if center else float(x_base)
         if not pattern:
-            draw.text((cursor_x, y), line, font=font, fill=WHITE)
+            draw.text((cursor_x, y), line, font=font, fill=default_fill)
         else:
             for idx, part in enumerate(pattern.split(line)):
                 if not part:
                     continue
-                draw.text((cursor_x, y), part, font=font, fill=accent_color if idx % 2 == 1 else WHITE)
+                draw.text((cursor_x, y), part, font=font, fill=accent_color if idx % 2 == 1 else default_fill)
                 cursor_x += draw.textlength(part, font=font)
         y += line_h
     return y
@@ -374,8 +377,102 @@ def make_procedural_canvas(size: tuple[int, int], destination: Path, seed_offset
     return destination
 
 
+def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | None, output_png: Path) -> Path:
+    """Create crisp 1920x1080 (16:9) YouTube widescreen Book Chapter Cover PNG (Pillar 9:16 untouched)."""
+    w, h = BOOK_WIDTH, BOOK_HEIGHT
+    cover_cfg = draft.get("cover_config") or {}
+    theme = resolve_theme(draft.get("visual_look_override") or draft.get("visual_theme"), pillar_id=2)
+
+    def _hex_rgb(hx: str) -> tuple[int, int, int]:
+        s = str(hx or "#122922").lstrip("#")
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+
+    is_light = bool(theme.get("is_light"))
+    accent_rgb = _hex_rgb(theme.get("accent", "#D4AF37"))
+    accent2_rgb = _hex_rgb(theme.get("accent_secondary", "#5EA884"))
+    bg_rgb = _hex_rgb(theme.get("bg_start", "#0E201B"))
+    ink_rgb = _hex_rgb(theme.get("ink", "#F5F1E6"))
+    muted_rgb = _hex_rgb(theme.get("ink_muted", "#A9C2B6"))
+    accent_rgba = (*accent_rgb, 255)
+
+    if cover_bg_path and cover_bg_path.exists():
+        raw = Image.open(cover_bg_path).convert("RGB")
+        src_ratio = raw.width / max(1, raw.height)
+        dst_ratio = w / h
+        if src_ratio > dst_ratio:
+            new_h = h
+            new_w = int(round(new_h * src_ratio))
+        else:
+            new_w = w
+            new_h = int(round(new_w / src_ratio))
+        raw = raw.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        left = (new_w - w) // 2
+        top = (new_h - h) // 2
+        canvas = raw.crop((left, top, left + w, top + h)).convert("RGBA")
+    else:
+        fallback = output_png.with_name("book-cover-fallback-bg.png")
+        make_themed_backdrop_plate(theme, fallback, seed_offset=int(draft.get("chapter_number") or 1) + 77, width=w, height=h)
+        canvas = Image.open(fallback).convert("RGBA")
+        fallback.unlink(missing_ok=True)
+
+    # Strong directional readability scrim on left 68% for clean widescreen title lockup
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(scrim)
+    base_scrim = bg_rgb if is_light else (bg_rgb[0] // 2, bg_rgb[1] // 2, bg_rgb[2] // 2)
+    for col in range(0, w, 6):
+        x_norm = col / float(w)
+        a = int(225 * max(0.0, 1.0 - x_norm / 0.85) ** 1.15 + 32)
+        sdraw.rectangle((col, 0, min(w, col + 6), h), fill=(*base_scrim, min(232, a)))
+    img = Image.alpha_composite(canvas, scrim)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    book_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "BOOK STUDIO").strip().upper()
+    book_author = str(draft.get("book_author") or (draft.get("book_master_map") or {}).get("author") or "").strip().upper()
+    ch_num = int(draft.get("chapter_number") or 1)
+    ch_title = str(draft.get("chapter_title") or "").strip().upper()
+    brand_h = str((draft.get("video_config") or {}).get("brand_handle") or BRAND_HANDLE).strip()
+
+    # Accent vertical spine + top-left BOOK · CH NN eyebrow + top-right @keshavats.in
+    draw.rectangle((96, 84, 108, h - 84), fill=accent_rgba)
+    eyebrow_font = resized_font(30, bold=True)
+    sub_font = resized_font(34, bold=True)
+    title_font = resized_font(128, extra_bold=True)
+    meta_font = resized_font(28, bold=False)
+
+    eyebrow = f"BOOK  ·  CH {ch_num:02d}" + (f"  ·  {ch_title[:30]}" if ch_title else "")
+    draw.text((140, 118), eyebrow, font=eyebrow_font, fill=accent_rgba)
+    bw = draw.textlength(brand_h, font=eyebrow_font)
+    draw.text((w - 96 - bw, 118), brand_h, font=eyebrow_font, fill=(*accent_rgb, 225))
+
+    book_line = f"{book_title} — {book_author}" if book_author else book_title
+    draw.text((140, 210), book_line[:54], font=sub_font, fill=(*muted_rgb, 255))
+
+    raw_title = str(cover_cfg.get("title") or draft.get("editorial", {}).get("headline") or book_title).upper()
+    title_text = " ".join(raw_title.split()[:5])
+    lines = wrap_lines(draw, title_text, title_font, int(w * 0.66))
+    if len(lines) > 3:
+        title_font = resized_font(98, extra_bold=True)
+        lines = wrap_lines(draw, title_text, title_font, int(w * 0.68))[:3]
+
+    end_y = draw_accented_lines(
+        draw, lines, str(cover_cfg.get("accent_word") or ""), accent_rgba,
+        (140, 320), title_font, line_gap=18, center=False, canvas_w=w,
+        default_fill=(*ink_rgb, 255) if is_light else WHITE,
+    )
+    draw.rectangle((140, min(h - 140, end_y + 34), 340, min(h - 130, end_y + 44)), fill=(*accent2_rgb, 255))
+    domain_lbl = str(draft.get("domain") or "KNOWLEDGE BOOK STUDIO").upper()[:56]
+    draw.text((140, h - 136), domain_lbl, font=meta_font, fill=(*muted_rgb, 235))
+
+    output_png.parent.mkdir(parents=True, exist_ok=True)
+    img.convert("RGB").save(output_png, format="PNG", optimize=True)
+    print(f"Generated widescreen 16:9 book cover: {output_png}")
+    return output_png
+
+
 def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, output_png: Path) -> Path:
     """FROZEN: Create razor-sharp minimalist 1080x1920 Reel/Shorts Cover PNG (zero AI-rendered text)."""
+    if str(draft.get("content_kind") or "").lower() == "book_chapter":
+        return render_book_landscape_cover(draft, cover_bg_path, output_png)
     cover_cfg = draft.get("cover_config") or {}
     is_crimson = cover_cfg.get("tone_badge") == "crimson"
     accent_color = CRIMSON if is_crimson else GOLD
@@ -639,7 +736,14 @@ def wikimedia_archival_image(query: str, destination: Path) -> bool:
     return False
 
 
-def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_offset: int) -> Path:
+def make_themed_backdrop_plate(
+    theme: dict[str, Any],
+    destination: Path,
+    seed_offset: int,
+    *,
+    width: int = WIDTH,
+    height: int = HEIGHT,
+) -> Path:
     """Smooth atmospheric blurred gradient + soft bokeh + subtle paper/film grain (ZERO blocky rectangles!)."""
     from PIL import ImageFilter
 
@@ -654,21 +758,21 @@ def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_of
     is_light = bool(theme.get("is_light"))
 
     # 1. Smooth full-frame base gradient
-    img = Image.new("RGBA", (WIDTH, HEIGHT), (*c0, 255))
+    img = Image.new("RGBA", (width, height), (*c0, 255))
     draw = ImageDraw.Draw(img, "RGBA")
-    for y in range(0, HEIGHT, 4):
-        u = y / float(HEIGHT)
+    for y in range(0, height, 4):
+        u = y / float(height)
         col = (
             int(c0[0] + (c1[0] - c0[0]) * u),
             int(c0[1] + (c1[1] - c0[1]) * u),
             int(c0[2] + (c1[2] - c0[2]) * u),
             255,
         )
-        draw.rectangle((0, y, WIDTH, y + 4), fill=col)
+        draw.rectangle((0, y, width, y + 4), fill=col)
 
     # 2. Smooth blurred volumetric light orbs & soft bokeh depth (quarter-res blur -> silky upscale, 0 blocky edges!)
     rng = random.Random(510 + seed_offset * 113)
-    sw, sh = WIDTH // 4, HEIGHT // 4
+    sw, sh = max(1, width // 4), max(1, height // 4)
     glow_s = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     gdraw = ImageDraw.Draw(glow_s, "RGBA")
     orbs = [
@@ -679,7 +783,7 @@ def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_of
     ]
     for cx, cy, rad, rgb, alpha in orbs:
         gdraw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(*rgb, alpha))
-    glow = glow_s.filter(ImageFilter.GaussianBlur(radius=30)).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+    glow = glow_s.filter(ImageFilter.GaussianBlur(radius=30)).resize((width, height), Image.Resampling.BILINEAR)
     img = Image.alpha_composite(img, glow)
 
     # 3. Delicate out-of-focus bokeh circles
@@ -691,15 +795,15 @@ def make_themed_backdrop_plate(theme: dict[str, Any], destination: Path, seed_of
         br = rng.randrange(6, 23)
         tint = ca if rng.random() > 0.45 else ca2
         bdraw.ellipse((bx - br, by - br, bx + br, by + br), fill=(*tint, rng.randrange(14, 28)))
-    bokeh = bokeh_s.filter(ImageFilter.GaussianBlur(radius=7)).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+    bokeh = bokeh_s.filter(ImageFilter.GaussianBlur(radius=7)).resize((width, height), Image.Resampling.BILINEAR)
     img = Image.alpha_composite(img, bokeh)
 
     # 4. Ultra-subtle tactile paper/film micro-grain
-    grain = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    grain = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     grdraw = ImageDraw.Draw(grain, "RGBA")
     for _ in range(8500):
-        px = rng.randrange(0, WIDTH)
-        py = rng.randrange(0, HEIGHT)
+        px = rng.randrange(0, width)
+        py = rng.randrange(0, height)
         tint = (20, 18, 15, 20) if is_light else (255, 255, 255, 16)
         grdraw.point((px, py), fill=tint)
     img = Image.alpha_composite(img, grain)
@@ -1704,31 +1808,49 @@ def compute_safe_video_bitrate_kbps(duration: float, *, target_bytes: int = MAX_
     return max(700, min(2600, total_kbps - audio_kbps))
 
 
-def concatenate_scenes(scenes: list[Path], output: Path, work_dir: Path) -> int:
+def concatenate_scenes(scenes: list[Path], output: Path, work_dir: Path, *, is_book: bool = False) -> int:
     list_file = work_dir / "concat.txt"
     list_file.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in scenes), encoding="utf-8")
     est_dur = sum(probe_duration(p) for p in scenes)
     target_v_kbps = compute_safe_video_bitrate_kbps(est_dur, target_bytes=MAX_TELEGRAM_BYTES, audio_kbps=128)
+    if is_book:
+        # 16:9 Book Studio contract: H.264 High Profile, yuv420p, BT.709, +faststart, AAC-LC 48 kHz stereo
+        v_flags = [
+            "-vf", "format=yuv420p",
+            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.1",
+            "-crf", "21", "-pix_fmt", "yuv420p",
+            "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+            "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.18)}k", "-bufsize", f"{target_v_kbps * 2}k",
+        ]
+        a_flags = ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
+    else:
+        v_flags = [
+            "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.18)}k", "-bufsize", f"{target_v_kbps * 2}k",
+        ]
+        a_flags = ["-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2"]
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-        "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
-        "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.18)}k", "-bufsize", f"{target_v_kbps * 2}k",
-        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
-        "-movflags", "+faststart", str(output),
-    ], timeout=240)
+        *v_flags, *a_flags, "-movflags", "+faststart", str(output),
+    ], timeout=300)
     if output.stat().st_size > MAX_TELEGRAM_BYTES:
         duration = probe_duration(output)
         tight_kbps = compute_safe_video_bitrate_kbps(duration, target_bytes=MAX_TELEGRAM_BYTES, audio_kbps=96)
         reencoded = work_dir / "video-compressed.mp4"
+        ar = "48000" if is_book else "44100"
+        prof_flags = (
+            ["-profile:v", "high", "-level", "4.1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
+            if is_book else []
+        )
         run([
             "ffmpeg", "-y", "-i", str(output),
-            "-c:v", "libx264", "-preset", "medium",
+            "-c:v", "libx264", "-preset", "medium", *prof_flags,
             "-b:v", f"{tight_kbps}k",
             "-maxrate", f"{int(tight_kbps * 1.12)}k",
             "-bufsize", f"{tight_kbps * 2}k",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ar", ar, "-ac", "2",
             "-movflags", "+faststart", str(reencoded),
-        ], timeout=240)
+        ], timeout=300)
         shutil.move(str(reencoded), str(output))
         return tight_kbps
     return target_v_kbps
@@ -1759,7 +1881,71 @@ def parse_patch_scene_indices(patch_scenes: str | None, patch_range: str | None,
 # 6. FROZEN: Clean 3-Part Telegram Delivery Pack (DO NOT MODIFY structure)
 # ---------------------------------------------------------------------------
 
+def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
+    """Dedicated Book Studio Message 3/3 Publishing Pack (zero news/recency tags; Pillar pack untouched)."""
+    editorial = draft.get("editorial") or {}
+    meta = draft.get("social_metadata") or {}
+    book_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "Book").strip()
+    book_author = str(draft.get("book_author") or (draft.get("book_master_map") or {}).get("author") or "Author").strip()
+    ch_num = int(draft.get("chapter_number") or 1)
+    ch_title = str(draft.get("chapter_title") or editorial.get("headline") or f"Chapter {ch_num}").strip()
+    series_title = f"Ch {ch_num}: {ch_title} | {book_title}"
+    summary = str(meta.get("caption") or editorial.get("summary") or "").strip()
+    next_hook = str(
+        draft.get("next_chapter_teaser")
+        or (draft.get("book_master_map") or {}).get("next_chapter_teaser")
+        or f"Next episode: Chapter {ch_num + 1} of {book_title} — how the framework scales into real execution."
+    ).strip()
+
+    # Extract 1-word binary CTA from Beat 6 if present
+    last_spoken = str((draft.get("video_script") or [{}])[-1].get("spoken_display") or "")
+    cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", last_spoken)
+    cta_line = (
+        f"Comment 1 word below: '{cta_pair[0]}' or '{cta_pair[1]}'."
+        if len(cta_pair) >= 2
+        else str(draft.get("self_assessment_cta") or "Comment 1 word with your biggest takeaway from this chapter.").strip()
+    )
+
+    news_tag_ban = {"breakingnews", "latestnews", "dailynews", "news", "indianews", "trendingnews", "currentaffairs", "today"}
+    raw_tags = [re.sub(r"[^A-Za-z0-9_]", "", str(t).lstrip("#")) for t in (meta.get("tags") or [])]
+    tags = [t for t in raw_tags if t and t.lower() not in news_tag_ban][:7]
+    if not tags:
+        book_tag = re.sub(r"[^A-Za-z0-9]", "", book_title)[:24] or "BookSummary"
+        tags = [book_tag, "BookBreakdown", "MentalModels", "StrategyBooks", "NonFiction", "DeepLearning"]
+    hashtags = " ".join(f"#{t}" for t in tags[:7])
+
+    caption_parts = [
+        f"Book: {book_title} — {book_author}",
+        f"Episode: Chapter {ch_num} — {ch_title}",
+        "",
+        summary,
+        "",
+        next_hook,
+        cta_line,
+    ]
+    if coverr_used:
+        caption_parts.append("Videos by Coverr (coverr.co)")
+    caption_full = "\n".join(x for x in caption_parts if x is not None).strip()
+
+    lines = [
+        "COPY-READY BOOK PUBLISHING PACK (16:9 SERIES)",
+        "",
+        f"SERIES EPISODE TITLE:\n{series_title}",
+        "",
+        f"AUTHOR CREDIT:\n{book_title} — {book_author}",
+        "",
+        f"DESCRIPTION + NEXT-CHAPTER HOOK:\n{caption_full}",
+        "",
+        f"BOOK-SERIES HASHTAGS:\n{hashtags}",
+        "",
+        f"PINNED COMMENT (BINARY CTA):\n{meta.get('pinned_comment') or cta_line}",
+    ]
+    return "\n".join(lines)[:3900]
+
+
 def build_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
+    if str(draft.get("content_kind") or "").lower() == "book_chapter":
+        return build_book_publishing_pack(draft, coverr_used)
     editorial = draft.get("editorial") or {}
     meta = draft.get("social_metadata") or {}
     title = str(meta.get("youtube_title") or editorial.get("headline") or "Intelligence Reel").strip()
@@ -1817,10 +2003,14 @@ def upload_three_part_telegram_pack(
         print("Telegram delivery skipped: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not configured.")
         return False
 
-    headline = str((draft.get("editorial") or {}).get("headline") or "Your 9:16 Reel is ready.")
+    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    headline = str((draft.get("editorial") or {}).get("headline") or ("Your 16:9 Book Chapter is ready." if is_book else "Your 9:16 Reel is ready."))
     ver_num = int(((draft.get("lifecycle") or {}).get("version") or 1))
     news_id = str(draft.get("news_id") or "")
     prefix = f"PATCH v{ver_num}" if is_patch else "1/3"
+    out_w, out_h = (BOOK_WIDTH, BOOK_HEIGHT) if is_book else (WIDTH, HEIGHT)
+    vid_label = f"FINISHED 16:9 BOOK CHAPTER ({duration:.0f}s · 1920x1080)" if is_book else f"FINISHED 9:16 REEL ({duration:.0f}s · 1080x1920)"
+    cov_label = "16:9 BOOK COVER" if is_book else "9:16 MINIMALIST COVER"
 
     # Inline action buttons ONLY on Message 1 (Approve / Tweak 2s / Switch Theme — NO publish buttons!)
     reply_markup = json.dumps({
@@ -1836,10 +2026,10 @@ def upload_three_part_telegram_pack(
             f"https://api.telegram.org/bot{token}/sendVideo",
             data={
                 "chat_id": chat_id,
-                "caption": f"{prefix} · FINISHED 9:16 REEL ({duration:.0f}s · 1080x1920)\n{headline[:700]}",
+                "caption": f"{prefix} · {vid_label}\n{headline[:700]}",
                 "supports_streaming": "true",
-                "width": str(WIDTH),
-                "height": str(HEIGHT),
+                "width": str(out_w),
+                "height": str(out_h),
                 "duration": str(int(round(duration))),
                 "reply_markup": reply_markup,
             },
@@ -1848,7 +2038,7 @@ def upload_three_part_telegram_pack(
         )
     if not r1.ok or not r1.json().get("ok"):
         raise RuntimeError(f"Telegram sendVideo failed ({r1.status_code}).")
-    print(f"Message {prefix} delivered: 1080p Reel MP4.")
+    print(f"Message {prefix} delivered: {out_w}x{out_h} MP4.")
 
     if is_patch:
         return True
@@ -1858,12 +2048,12 @@ def upload_three_part_telegram_pack(
         with cover_png.open("rb") as fh:
             r2 = requests.post(
                 f"https://api.telegram.org/bot{token}/sendPhoto",
-                data={"chat_id": chat_id, "caption": f'2/3 · 9:16 MINIMALIST COVER\n"{cover_title}"'},
+                data={"chat_id": chat_id, "caption": f'2/3 · {cov_label}\n"{cover_title}"'},
                 files={"photo": (cover_png.name, fh, "image/png")},
                 timeout=90,
             )
         if r2.ok and r2.json().get("ok"):
-            print("Message 2/3 delivered: 9:16 Cover PNG.")
+            print(f"Message 2/3 delivered: {cov_label} PNG.")
 
     pack = build_publishing_pack(draft, coverr_used)
     r3 = requests.post(
@@ -1913,8 +2103,18 @@ def render(
     if language not in ("hinglish", "english"):
         language = "hinglish"
 
-    theme = resolve_theme(override_theme or draft.get("visual_theme") or video_cfg.get("visual_theme"), pillar_id=pillar_id)
+    theme = resolve_theme(override_theme or draft.get("visual_look_override") or draft.get("visual_theme") or video_cfg.get("visual_theme"), pillar_id=pillar_id)
     draft["visual_theme"] = theme["id"]
+    canvas_w, canvas_h = (BOOK_WIDTH, BOOK_HEIGHT) if is_book else (WIDTH, HEIGHT)
+    book_meta = {
+        "title": draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "",
+        "author": draft.get("book_author") or (draft.get("book_master_map") or {}).get("author") or "",
+        "chapter_number": int(draft.get("chapter_number") or 1),
+        "chapter_title": draft.get("chapter_title") or "",
+        "domain": draft.get("domain") or "",
+        "execution_move_24h": draft.get("execution_move_24h") or "",
+        "next_chapter_teaser": draft.get("next_chapter_teaser") or (draft.get("book_master_map") or {}).get("next_chapter_teaser") or "",
+    } if is_book else {}
 
     brand = get_brand_config()
     if str(video_cfg.get("brand_handle") or "").strip():
@@ -2088,7 +2288,7 @@ def render(
         all_spoken_display_parts: list[str] = []
         for idx, scene in enumerate(script, start=1):
             all_spoken_display_parts.append(str(scene.get("spoken_display") or scene.get("spoken_text") or "").strip())
-            sc_chunks = build_caption_chunks(per_scene_timings[f"scene_{idx}"])
+            sc_chunks = build_caption_chunks(per_scene_timings[f"scene_{idx}"], max_words=5 if is_book else 4)
             g_off = cumulative_offsets[idx - 1]
             for ch in sc_chunks:
                 all_caption_chunks.append({
@@ -2127,7 +2327,7 @@ def render(
                         if wikimedia_archival_image(raw_query, cand_img):
                             bg_path, is_video_bg = cand_img, False
             if bg_path is None:
-                bg_path = make_themed_backdrop_plate(theme, work / f"backdrop-{idx}.png", seed_offset=idx)
+                bg_path = make_themed_backdrop_plate(theme, work / f"backdrop-{idx}.png", seed_offset=idx, width=canvas_w, height=canvas_h)
                 is_video_bg = False
 
             # Real / zoomed quote card / cached cutout capture
@@ -2149,9 +2349,10 @@ def render(
                     meta_copy["image_path"] = f"cutouts/cutout-{idx}.png"
                 (save_bundle / "cutouts" / f"cutout-{idx}.json").write_text(json.dumps(meta_copy, ensure_ascii=False), encoding="utf-8")
 
-            # v5.0: Auto-attach Tactical Teaching Law Card in Scene 4 if provided
+            # Auto-attach Tactical Teaching Law Card in Beat 5 (Book Studio 16:9) or Scene 4 (9:16 Reels)
             scene_for_comp = {**scene, "pillar_id": pillar_id}
-            if idx == 4 and not scene_for_comp.get("explainer") and isinstance(draft.get("tactical_teaching"), dict):
+            law_attach_idx = 5 if is_book else 4
+            if idx == law_attach_idx and not scene_for_comp.get("explainer") and isinstance(draft.get("tactical_teaching"), dict):
                 tt = draft["tactical_teaching"]
                 scene_for_comp["explainer"] = {
                     "type": "law_card",
@@ -2177,6 +2378,8 @@ def render(
                 cap_meta=cap_meta,
                 voice_path=final_voice_paths[idx - 1],
                 is_closing=(idx == n_scenes),
+                content_kind=content_kind,
+                book_meta=book_meta,
             )
 
             expl_obj = scene_for_comp.get("explainer") if isinstance(scene_for_comp.get("explainer"), dict) else {}
@@ -2185,20 +2388,33 @@ def render(
 
             snap_map: dict[float, Path] | None = None
             if export_qa:
-                if idx == 1:
-                    snap_map = {min(dur * 0.45, 1.4): export_qa / "qa_01_hook.png"}
-                elif idx == 2:
-                    snap_map = {min(dur * 0.56, 3.8): export_qa / "qa_02_zoomed_proof_card.png"}
-                elif idx == 3:
-                    snap_map = {min(dur * 0.58, 4.6): export_qa / "qa_03_active_flowchart_node.png"}
-                elif idx == 4 and expl_type == "law_card":
-                    snap_map = {min(dur * 0.65, 4.8): export_qa / "qa_04_law_card.png"}
-                elif idx == n_scenes:
-                    snap_map = {max(0.5, dur - 0.35): export_qa / "qa_05_binary_cta_end_card.png"}
+                if is_book:
+                    if idx == 1:
+                        snap_map = {min(dur * 0.45, 1.8): export_qa / "qa_book_01_hook.png"}
+                    elif idx == 2:
+                        snap_map = {min(dur * 0.50, 3.2): export_qa / "qa_book_02_setup.png"}
+                    elif idx == 3:
+                        snap_map = {min(dur * 0.52, 5.2): export_qa / "qa_book_03_concept_diagram.png"}
+                    elif idx == 5:
+                        snap_map = {min(dur * 0.62, 5.8): export_qa / "qa_book_05_law_24h.png"}
+                    elif idx == n_scenes:
+                        snap_map = {max(0.8, dur - 0.45): export_qa / "qa_book_06_next_ch_cta.png"}
+                else:
+                    if idx == 1:
+                        snap_map = {min(dur * 0.45, 1.4): export_qa / "qa_01_hook.png"}
+                    elif idx == 2:
+                        snap_map = {min(dur * 0.56, 3.8): export_qa / "qa_02_zoomed_proof_card.png"}
+                    elif idx == 3:
+                        snap_map = {min(dur * 0.58, 4.6): export_qa / "qa_03_active_flowchart_node.png"}
+                    elif idx == 4 and expl_type == "law_card":
+                        snap_map = {min(dur * 0.65, 4.8): export_qa / "qa_04_law_card.png"}
+                    elif idx == n_scenes:
+                        snap_map = {max(0.5, dur - 0.35): export_qa / "qa_05_binary_cta_end_card.png"}
 
             raw_vis_mp4 = work / f"vis-{idx}.mp4"
             backend_used = render_scene_visual_mp4(
-                scene_comp_dir, raw_vis_mp4, duration=dur, comp_id=f"scene-{idx}", fps=fps, snapshot_times=snap_map,
+                scene_comp_dir, raw_vis_mp4, duration=dur, comp_id=f"scene-{idx}", fps=fps,
+                snapshot_times=snap_map, canvas_w=canvas_w, canvas_h=canvas_h,
             )
             compositor_backends.add(backend_used)
 
@@ -2208,11 +2424,13 @@ def render(
                 has_cutout=bool(cap_meta), has_explainer=bool(expl_type),
                 explainer_type=expl_type, flowchart_steps=fc_steps,
                 is_closing=(idx == n_scenes),
+                audio_sample_rate=(48000 if is_book else 44100),
+                target_lufs=(-14.5 if is_book else -14.0),
             )
             scene_audio_telemetry.append({"scene": idx, **audio_info})
             rendered_scenes.append(scene_mp4)
 
-        bitrate_cap_kbps = concatenate_scenes(rendered_scenes, output_path, work)
+        bitrate_cap_kbps = concatenate_scenes(rendered_scenes, output_path, work, is_book=is_book)
 
         # Save compact card-free patch bundle (GitHub Actions Artifact, retention-days: 3)
         if save_bundle:
@@ -2242,8 +2460,9 @@ def render(
             (save_bundle / "video_spec.json").write_text(
                 json.dumps(
                     {
-                        "spec_version": "2026-12-24-engine1-v5.0",
+                        "spec_version": "2026-12-24-engine1-v5.2",
                         "content_kind": content_kind,
+                        "canvas": [canvas_w, canvas_h],
                         "news_id": draft.get("news_id"),
                         "visual_theme": theme["id"],
                         "language": language,

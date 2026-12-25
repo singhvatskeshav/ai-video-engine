@@ -36,9 +36,30 @@ THEMES_PATH = REPO_ROOT / "config" / "themes.json"
 
 WIDTH = 1080
 HEIGHT = 1920
+BOOK_WIDTH = 1920
+BOOK_HEIGHT = 1080
 SAFE_X0, SAFE_X1 = 65, 888
 SAFE_W = SAFE_X1 - SAFE_X0  # 823 px
+BOOK_SAFE_X0, BOOK_SAFE_X1 = 96, 1824
+BOOK_SAFE_W = BOOK_SAFE_X1 - BOOK_SAFE_X0  # 1728 px
 CAPTION_MAX_CHUNK_SEC = 2.8
+
+
+def format_top_left_book_badge(book_title: str, book_author: str = "", max_chars: int = 44) -> str:
+    """Format 'Book Name — Author Name' cleanly, truncating gracefully at word boundary <=max_chars."""
+    t = re.sub(r"\s+", " ", str(book_title or "").strip())
+    a = re.sub(r"\s+", " ", str(book_author or "").strip())
+    full = f"{t} — {a}" if (t and a) else (t or a or "BOOK STUDIO")
+    if len(full) <= max_chars:
+        return full.upper()
+    if a and len(a) < max_chars - 10:
+        avail_t = max_chars - len(a) - 4  # ' — ' + '…'
+        t_cut = t[:avail_t].rsplit(" ", 1)[0].rstrip(",;:-") if " " in t[:avail_t] else t[:avail_t]
+        return f"{t_cut.strip()}… — {a}".upper()
+    cut = full[: max_chars - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return f"{cut.rstrip(',;:- ')}…".upper()
 
 _THEMES_CACHE: dict[str, Any] | None = None
 _GSAP_SOURCE_CACHE: Path | None = None
@@ -566,6 +587,780 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
     )
 
 
+def _short_domain_label(domain: str) -> str:
+    low = str(domain or "").strip().lower()
+    if "business" in low:
+        return "BUSINESS & COMPANY BUILDING"
+    if "power" in low or "statecraft" in low:
+        return "POWER & STRATEGY"
+    if "wealth" in low or "invest" in low:
+        return "WEALTH & INVESTING"
+    if "psych" in low or "behav" in low:
+        return "PSYCHOLOGY & BEHAVIOUR"
+    if "science" in low or "tech" in low or "ai" in low:
+        return "SCIENCE, TECH & AI"
+    if "hidden" in low:
+        return "HIDDEN SHELF"
+    return str(domain or "KNOWLEDGE STUDIO").upper()[:32]
+
+
+def _trim_word_boundary(text: str, max_chars: int) -> str:
+    s = re.sub(r"\s+", " ", str(text or "").strip())
+    if len(s) <= max_chars:
+        return s
+    cut = s[: max_chars - 1].rsplit(" ", 1)[0].rstrip(",;:- ")
+    return f"{cut}…" if cut else s[: max_chars - 1] + "…"
+
+
+def _build_book_landscape_stage_html(
+    scene: dict[str, Any],
+    *,
+    scene_index: int,
+    total_scenes: int,
+    cap_meta: dict[str, Any] | None,
+    cutout_rel: str,
+    theme: dict[str, Any],
+    brand: dict[str, Any],
+    book_meta: dict[str, Any],
+    is_closing: bool,
+) -> tuple[str, str, int]:
+    """Dedicated 16:9 widescreen editorial stage for all 6 Book Studio beats (NEVER stretches 9:16!)."""
+    book_title = str(book_meta.get("title") or "Book Chapter").strip()
+    book_author = str(book_meta.get("author") or "").strip()
+    ch_num = int(book_meta.get("chapter_number") or 1)
+    ch_title = str(book_meta.get("chapter_title") or "").strip()
+    domain = str(book_meta.get("domain") or "KNOWLEDGE STUDIO").strip()
+    next_teaser = str(book_meta.get("next_chapter_teaser") or f"Chapter {ch_num + 1} continues the argument").strip()
+    headline = str(scene.get("on_screen_text") or "").strip()
+    spoken = str(scene.get("spoken_display") or scene.get("spoken_text") or "").strip()
+    accent_word = str(scene.get("accent_word") or "").strip()
+    metric = str(scene.get("metric_badge") or "").strip().upper()
+    explainer_obj = scene.get("explainer") if isinstance(scene.get("explainer"), dict) else None
+
+    def _hl_word(txt: str, aw: str) -> str:
+        safe = _esc(txt)
+        if not aw:
+            return safe
+        return re.sub(rf"(?<!\w)({re.escape(aw)})(?!\w)", r'<span class="bk-accent-word">\1</span>', safe, count=1, flags=re.IGNORECASE)
+
+    # Beat 6: Re-Centered Widescreen End Card
+    if is_closing or scene_index == total_scenes:
+        cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", spoken)
+        opt_a = _esc(cta_pair[0]) if len(cta_pair) >= 2 else "YES"
+        opt_b = _esc(cta_pair[1]) if len(cta_pair) >= 2 else "NO"
+        q_lead = re.sub(r"comment\s+mein.*$|comment\s+1\s+word.*$", "", spoken, flags=re.IGNORECASE).strip() or headline
+        if len(q_lead) > 120:
+            q_lead = q_lead[:118].rsplit(" ", 1)[0] + "…"
+        html_out = (
+            f'<div class="bk-end-card" id="bk-stage-card">'
+            f'  <div class="bk-series-badge" id="bk-kicker">BOOK &middot; CH {ch_num:02d}</div>'
+            f'  <div class="bk-end-headline" id="bk-main">{_esc(headline or q_lead[:90])}</div>'
+            f'  <div class="bk-cta-pills" id="cta-pills">'
+            f'    <span class="bk-pill bk-pill-a">{opt_a}</span>'
+            f'    <span class="bk-pill-or">OR</span>'
+            f'    <span class="bk-pill bk-pill-b">{opt_b}</span>'
+            f'  </div>'
+            f'  <div class="bk-end-cta-sub">COMMENT 1 WORD BELOW</div>'
+            f'  <div class="bk-next-teaser" id="bk-next-teaser">'
+            f'    <span class="bk-nt-lbl">NEXT &middot; CH {ch_num + 1:02d}</span>'
+            f'    <span class="bk-nt-txt">{_esc(_trim_word_boundary(next_teaser, 140))}</span>'
+            f'  </div>'
+            f'  <div class="bk-end-stamp" id="end-stamp">'
+            f'    <div class="bk-es-line"></div>'
+            f'    <div class="bk-es-brand">{_esc(brand["name"])} &middot; <span class="bk-es-handle">{_esc(brand["handle"])}</span></div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return html_out, "end_card", 0
+
+    # Beat 5: Signature Widescreen Law Card + 24H MOVE Split Panel
+    if explainer_obj and str(explainer_obj.get("type") or "").lower() == "law_card":
+        law_name = _esc(explainer_obj.get("name") or "OPERATING LAW")
+        law_rule = _esc(explainer_obj.get("rule") or "")
+        move_24h = _esc(explainer_obj.get("execution_move_24h") or book_meta.get("execution_move_24h") or "")
+        html_out = (
+            f'<div class="bk-split bk-split-law" id="bk-stage-card">'
+            f'  <div class="bk-law-panel" id="explainer-card">'
+            f'    <div class="law-corner-tl"></div><div class="law-corner-br"></div>'
+            f'    <div class="bk-panel-kicker">TACTICAL TEACHING &middot; CH {ch_num:02d}</div>'
+            f'    <div class="bk-law-name" id="law-title">{law_name}</div>'
+            f'    <div class="bk-law-div" id="law-divider"></div>'
+            f'    <div class="bk-law-rule" id="law-rule">{law_rule}</div>'
+            f'  </div>'
+            f'  <div class="bk-move-panel" id="law-move">'
+            f'    <div class="bk-move-badge">24H MOVE</div>'
+            f'    <div class="bk-move-title">Run This Test Today</div>'
+            f'    <div class="bk-move-body">{move_24h or "Identify one assumption from this chapter and write down the testable alternative before tomorrow."}</div>'
+            f'    <div class="bk-move-foot">{_esc(book_title.upper()[:34])} &middot; PRACTICAL PROTOCOL</div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return html_out, "law_card", 0
+
+    # Beat 3 & Beat 4 (or any beat with explainer): Widescreen Split-Screen
+    expl_html, expl_type = _render_explainer_html(explainer_obj, theme)
+    if expl_html:
+        spine_items = [
+            ("01", "CAUSE", "What forces the shift"),
+            ("02", "MECHANISM", "Hidden lever behind it"),
+            ("03", "TWIST", "Why consensus misses it"),
+            ("04", "LAW", "Rule to act on today"),
+        ]
+        spine_rows = "".join(
+            f'<div class="bk-spine-row{" active" if i == (1 if scene_index == 3 else 2) else ""}">'
+            f'  <span class="bk-sp-n">{n}</span>'
+            f'  <div class="bk-sp-txt"><div class="bk-sp-k">{k}</div><div class="bk-sp-d">{d}</div></div>'
+            f'</div>'
+            for i, (n, k, d) in enumerate(spine_items)
+        )
+        beat_lbl = "CORE CONCEPT" if scene_index == 3 else ("EXAMPLE & PROOF" if scene_index == 4 else "ANALYSIS")
+        side_note = str(scene.get("on_screen_text") or "").strip() or ch_title or book_title
+        html_out = (
+            f'<div class="bk-split bk-split-explainer" id="bk-stage-card">'
+            f'  <div class="bk-expl-main">{expl_html}</div>'
+            f'  <div class="bk-expl-rail" id="bk-side-rail">'
+            f'    <div class="bk-panel-kicker">{beat_lbl} &middot; {_esc(_short_domain_label(domain))}</div>'
+            f'    <div class="bk-rail-title">{_esc(_trim_word_boundary(side_note, 72))}</div>'
+            f'    <div class="bk-spine-list">{spine_rows}</div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return html_out, expl_type, 0
+
+    # Beat 4 (with cutout / verified excerpt note)
+    if cap_meta:
+        cut_html, hl_cnt = _build_cutout_html(cutout_rel, cap_meta, scene, theme)
+        src_note_title = _esc(headline or "Source Context & Illustration")
+        pub_disp = _esc(str(cap_meta.get("publisher") or "REFERENCE").upper()[:28])
+        html_out = (
+            f'<div class="bk-split bk-split-cutout" id="bk-stage-card">'
+            f'  <div class="bk-cutout-main">{cut_html}</div>'
+            f'  <div class="bk-expl-rail" id="bk-side-rail">'
+            f'    <div class="bk-panel-kicker">SOURCE NOTE &middot; {pub_disp}</div>'
+            f'    <div class="bk-rail-title">{src_note_title[:70]}</div>'
+            f'    <div class="bk-claim-split">'
+            f'      <div class="bk-cs-box"><span class="bk-cs-tag">AUTHOR CLAIM</span><span class="bk-cs-txt">Paraphrased thesis distilled from {_esc(book_author or "the author")}.</span></div>'
+            f'      <div class="bk-cs-box bk-cs-alt"><span class="bk-cs-tag">EDITORIAL LENS</span><span class="bk-cs-txt">Tested against real-world constraints & modern limits.</span></div>'
+            f'    </div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return html_out, "source_note", hl_cnt
+
+    # Beat 2: Mystery & Chapter Anchor Split
+    if scene_index == 2:
+        disp_q = headline or (spoken[:110] + ("…" if len(spoken) > 110 else ""))
+        prior_line = f'Callback: Builds on Chapter {ch_num - 1}' if ch_num > 1 else 'Series Opener &middot; Whole-Book Frame'
+        html_out = (
+            f'<div class="bk-split bk-split-setup" id="bk-stage-card">'
+            f'  <div class="bk-ch-anchor" id="bk-anchor">'
+            f'    <div class="bk-panel-kicker">{_esc(_short_domain_label(domain))}</div>'
+            f'    <div class="bk-ch-big">CH {ch_num:02d}</div>'
+            f'    <div class="bk-ch-title">{_esc(ch_title or book_title)}</div>'
+            f'    <div class="bk-ch-meta">{_esc(book_title)} &mdash; {_esc(book_author)}</div>'
+            f'    <div class="bk-ch-prior">{prior_line}</div>'
+            f'  </div>'
+            f'  <div class="bk-mystery-panel" id="bk-mystery">'
+            f'    <div class="bk-panel-kicker">THE CENTRAL PUZZLE</div>'
+            f'    <div class="bk-mystery-q" id="bk-main">{_hl_word(disp_q, accent_word)}</div>'
+            f'    <div class="bk-law-div" id="bk-rule"></div>'
+            f'    <div class="bk-mystery-sub">Separating author thesis from independent real-world evidence.</div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return html_out, "chapter_setup", 0
+
+    # Beat 1: Contrarian Widescreen Hook Hero
+    hook_txt = (headline or "WHY MOST PEOPLE MISS THIS SHIFT").upper()
+    focal_stat = metric or f"CH {ch_num:02d}"
+    focal_sub = ch_title.upper()[:28] if ch_title else book_title.upper()[:28]
+    html_out = (
+        f'<div class="bk-split bk-split-hook" id="bk-stage-card">'
+        f'  <div class="bk-hook-left">'
+        f'    <div class="bk-panel-kicker" id="bk-kicker">CH {ch_num:02d} &middot; CONTRARIAN HOOK</div>'
+        f'    <div class="bk-hook-headline" id="bk-main">{_hl_word(hook_txt, accent_word)}</div>'
+        f'    <div class="bk-hook-rule" id="bk-rule"></div>'
+        f'    <div class="bk-hook-meta">{_esc(book_title)} &mdash; {_esc(book_author)}</div>'
+        f'  </div>'
+        f'  <div class="bk-hook-right" id="bk-emblem">'
+        f'    <div class="bk-ring bk-ring-outer"></div>'
+        f'    <div class="bk-ring bk-ring-inner"></div>'
+        f'    <div class="bk-emblem-num">{_esc(focal_stat)}</div>'
+        f'    <div class="bk-emblem-lbl">{_esc(focal_sub)}</div>'
+        f'  </div>'
+        f'</div>'
+    )
+    return html_out, "hook", 0
+
+
+def _prepare_book_landscape_composition_dir(
+    project_dir: Path,
+    *,
+    scene: dict[str, Any],
+    scene_index: int,
+    total_scenes: int,
+    duration: float,
+    theme: dict[str, Any],
+    brand: dict[str, Any],
+    timings: list[dict[str, Any]],
+    bg_path: Path | None,
+    is_video_bg: bool,
+    cap_meta: dict[str, Any] | None,
+    is_closing: bool,
+    book_meta: dict[str, Any],
+) -> Path:
+    """True 1920x1080 (16:9) widescreen editorial documentary compositor for Knowledge Book Studio."""
+    project_dir.mkdir(parents=True, exist_ok=True)
+    assets_dir = project_dir / "assets"
+    fonts_dir = assets_dir / "fonts"
+    vendor_dir = assets_dir / "vendor"
+    fonts_dir.mkdir(parents=True, exist_ok=True)
+    vendor_dir.mkdir(parents=True, exist_ok=True)
+
+    src_fonts = REPO_ROOT / "assets" / "fonts"
+    for fname in (
+        "Inter-Regular.ttf", "DMSans.ttf", "Oswald.ttf", "PlayfairDisplay.ttf",
+        "Newsreader.ttf", "Newsreader-Italic.ttf", "JetBrainsMono.ttf",
+        "SpaceGrotesk.ttf", "Fraunces.ttf", "Fraunces-Italic.ttf",
+        "SourceSerif4.ttf", "SourceSerif4-Italic.ttf",
+        "TiroDevanagariHindi.ttf", "TiroDevanagariHindi-Italic.ttf",
+    ):
+        fp = src_fonts / fname
+        if fp.exists():
+            shutil.copy2(fp, fonts_dir / fname)
+
+    gsap_src = locate_gsap_js()
+    if not gsap_src:
+        raise RuntimeError("Local gsap.min.js not found. Place gsap.min.js in assets/vendor/ or run npm install.")
+    shutil.copy2(gsap_src, vendor_dir / "gsap.min.js")
+
+    bg_html = ""
+    if bg_path and bg_path.exists():
+        ext = bg_path.suffix.lower() or (".mp4" if is_video_bg else ".jpg")
+        shutil.copy2(bg_path, assets_dir / f"bg{ext}")
+        if is_video_bg:
+            bg_html = (
+                f'<video id="bg-video" class="clip" muted playsinline preload="auto" '
+                f'data-start="0" data-duration="{duration:.2f}" src="assets/bg{ext}"></video>'
+            )
+        else:
+            bg_html = f'<img id="bg-photo" class="bg-media-img" src="assets/bg{ext}" alt="" />'
+
+    cutout_rel = ""
+    if cap_meta and cap_meta.get("mode") not in ("editorial_quote_card", "web_quote_card", "editorial_fallback"):
+        if cap_meta.get("image_path") and Path(cap_meta["image_path"]).exists():
+            shutil.copy2(cap_meta["image_path"], assets_dir / "cutout.png")
+            cutout_rel = "assets/cutout.png"
+
+    stage_html, stage_type, hl_lines_count = _build_book_landscape_stage_html(
+        scene,
+        scene_index=scene_index,
+        total_scenes=total_scenes,
+        cap_meta=cap_meta,
+        cutout_rel=cutout_rel,
+        theme=theme,
+        brand=brand,
+        book_meta=book_meta,
+        is_closing=is_closing,
+    )
+
+    chunks = build_caption_chunks(timings, max_words=5, max_chunk_sec=CAPTION_MAX_CHUNK_SEC)
+    top_left_badge = format_top_left_book_badge(
+        str(book_meta.get("title") or "BOOK STUDIO"),
+        str(book_meta.get("author") or ""),
+        max_chars=44,
+    )
+    beat_names = {1: "HOOK", 2: "SETUP", 3: "CORE CONCEPT", 4: "STORY / EXAMPLE", 5: "LAW & 24H MOVE", 6: "NEXT CHAPTER"}
+    beat_label = beat_names.get(scene_index, "ANALYSIS")
+
+    segs_html = []
+    for i in range(1, total_scenes + 1):
+        cls = "p-seg p-done" if i < scene_index else ("p-seg p-active" if i == scene_index else "p-seg")
+        fill_id = ' id="p-fill-active"' if i == scene_index else ""
+        segs_html.append(f'<div class="{cls}"><div class="p-seg-fill"{fill_id}></div></div>')
+
+    motes_html = []
+    for i in range(16):
+        lx = (i * 127 + scene_index * 71) % 1780 + 70
+        ly = (i * 93 + scene_index * 53) % 940 + 70
+        sz = 4 + (i % 4) * 3
+        motes_html.append(f'<div class="depth-mote" id="mote-{i}" style="left:{lx}px; top:{ly}px; width:{sz}px; height:{sz}px;"></div>')
+
+    comp_id = f"scene-{scene_index}"
+    tex_css = _theme_texture_css(theme["texture"])
+    accent_color = theme["risk_accent"] if scene.get("tone_accent") == "crimson" else theme["accent"]
+    font_display = theme.get("font_display") or "'FrauncesHF', 'PlayfairHF', 'TiroDevHF', serif"
+    font_body = theme.get("font_body") or "'DMSansHF', 'InterHF', 'TiroDevHF', sans-serif"
+    font_mono = theme.get("font_mono") or "'JetBrainsMonoHF', monospace"
+    mix_mode = "multiply" if theme["is_light"] else "screen"
+    caption_shadow = (
+        f"0 1px 0 {theme['caption_stroke']}, 0 2px 10px {theme['caption_halo']}, 0 0 18px {theme['caption_halo']}"
+        if theme["is_light"]
+        else f"0 3px 14px {theme['caption_stroke']}, 0 0 22px {theme['caption_halo']}"
+    )
+    card_shadow = (
+        f"0 4px 12px rgba(32, 22, 12, 0.14), 0 18px 40px {theme['shadow_color']}, 0 1px 0 rgba(255,255,255,0.72) inset"
+        if theme["is_light"]
+        else f"0 8px 18px rgba(0, 0, 0, 0.34), 0 24px 52px {theme['shadow_color']}, 0 1px 0 rgba(255,255,255,0.08) inset"
+    )
+    grain_svg = "data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E"
+
+    page_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1920, initial-scale=1" />
+<title>{_esc(comp_id)}</title>
+<script src="assets/vendor/gsap.min.js"></script>
+<style>
+  @font-face {{ font-family: 'InterHF'; src: url('assets/fonts/Inter-Regular.ttf') format('truetype'); font-weight: 100 900; }}
+  @font-face {{ font-family: 'DMSansHF'; src: url('assets/fonts/DMSans.ttf') format('truetype'); font-weight: 100 900; }}
+  @font-face {{ font-family: 'OswaldHF'; src: url('assets/fonts/Oswald.ttf') format('truetype'); font-weight: 200 700; }}
+  @font-face {{ font-family: 'PlayfairHF'; src: url('assets/fonts/PlayfairDisplay.ttf') format('truetype'); font-weight: 400 900; }}
+  @font-face {{ font-family: 'NewsreaderHF'; src: url('assets/fonts/Newsreader.ttf') format('truetype'); font-weight: 200 800; font-style: normal; }}
+  @font-face {{ font-family: 'NewsreaderHF'; src: url('assets/fonts/Newsreader-Italic.ttf') format('truetype'); font-weight: 200 800; font-style: italic; }}
+  @font-face {{ font-family: 'SpaceGroteskHF'; src: url('assets/fonts/SpaceGrotesk.ttf') format('truetype'); font-weight: 300 700; }}
+  @font-face {{ font-family: 'FrauncesHF'; src: url('assets/fonts/Fraunces.ttf') format('truetype'); font-weight: 100 900; font-style: normal; }}
+  @font-face {{ font-family: 'FrauncesHF'; src: url('assets/fonts/Fraunces-Italic.ttf') format('truetype'); font-weight: 100 900; font-style: italic; }}
+  @font-face {{ font-family: 'SourceSerif4HF'; src: url('assets/fonts/SourceSerif4.ttf') format('truetype'); font-weight: 200 900; font-style: normal; }}
+  @font-face {{ font-family: 'SourceSerif4HF'; src: url('assets/fonts/SourceSerif4-Italic.ttf') format('truetype'); font-weight: 200 900; font-style: italic; }}
+  @font-face {{ font-family: 'JetBrainsMonoHF'; src: url('assets/fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }}
+  @font-face {{ font-family: 'TiroDevHF'; src: url('assets/fonts/TiroDevanagariHindi.ttf') format('truetype'); font-weight: 400; font-style: normal; }}
+  @font-face {{ font-family: 'TiroDevHF'; src: url('assets/fonts/TiroDevanagariHindi-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }}
+
+  :root {{
+    --font-display: {font_display}; --font-body: {font_body}; --font-mono: {font_mono};
+    --bg-start: {theme["bg_start"]}; --bg-end: {theme["bg_end"]};
+    --surface: {theme["surface"]}; --surface-glass: {theme["surface_glass"]};
+    --ink: {theme["ink"]}; --ink-muted: {theme["ink_muted"]};
+    --accent: {accent_color}; --accent-2: {theme["accent_secondary"]}; --risk: {theme["risk_accent"]};
+    --border: {theme["border"]}; --border-strong: {theme["border_strong"]};
+    --hl-fill: {theme["highlight_fill"]}; --hl-bar: {theme["highlight_bar"]};
+    --cap-active: {theme["caption_active"]}; --cap-ink: {theme["caption_ink"]}; --cap-halo: {theme["caption_halo"]};
+  }}
+
+  * {{ box-sizing: border-box; margin: 0; padding: 0; font-synthesis: none; }}
+  html, body {{ width: 1920px; height: 1080px; overflow: hidden; background: var(--bg-start); font-family: var(--font-body); color: var(--ink); }}
+  #root {{
+    position: relative; width: 1920px; height: 1080px; overflow: hidden;
+    background: linear-gradient(135deg, var(--bg-start) 0%, var(--bg-end) 100%);
+  }}
+
+  .bg-mover {{ position: absolute; inset: -90px; width: 2100px; height: 1260px; overflow: hidden; z-index: 1; opacity: {max(0.28, float(theme["broll_opacity"]))}; mix-blend-mode: {mix_mode}; }}
+  #bg-video, .bg-media-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }}
+  .bg-tint {{
+    position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    background:
+      radial-gradient(ellipse 980px 580px at 26% 34%, {theme["accent"]}26 0%, transparent 72%),
+      radial-gradient(ellipse 1020px 640px at 78% 72%, {theme["accent_secondary"]}26 0%, transparent 72%);
+  }}
+  .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.90; {tex_css} }}
+  .grain-layer {{
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
+    background-image: url("{grain_svg}"); background-size: 220px 220px;
+    mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
+  }}
+  .lower-wash {{
+    position: absolute; left: 0; right: 0; top: 760px; bottom: 0; z-index: 5; pointer-events: none;
+    background: {theme["lower_wash"]}; opacity: 0.56;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 28%, black 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, black 28%, black 100%);
+  }}
+  .depth-mote {{ position: absolute; border-radius: 999px; background: var(--accent); opacity: 0.22; z-index: 6; pointer-events: none; }}
+
+  /* Top Safe Header Y=44..92, X=96..1824 (6-segment progress bar + Book/Author TL + @keshavats.in TR) */
+  .bk-header {{
+    position: absolute; top: 44px; left: 96px; width: 1728px; height: 48px; z-index: 30;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }}
+  .arc-segs {{ display: grid; grid-template-columns: repeat({total_scenes}, 1fr); gap: 10px; width: 100%; }}
+  .p-seg {{ height: 5px; border-radius: 999px; background: var(--border); overflow: hidden; }}
+  .p-seg-fill {{ height: 100%; width: 0%; background: var(--accent); border-radius: 999px; }}
+  .p-done .p-seg-fill {{ width: 100%; background: var(--accent-2); }}
+  .bk-hdr-row {{
+    display: flex; align-items: center; justify-content: space-between; height: 34px;
+    border-bottom: 1px solid var(--border); padding-bottom: 4px;
+  }}
+  .bk-hdr-left {{ display: flex; align-items: center; gap: 10px; max-width: 960px; min-width: 0; }}
+  .ts-dot {{ width: 9px; height: 9px; border-radius: 999px; background: var(--accent); flex-shrink: 0; }}
+  .bk-book-badge {{
+    font-family: var(--font-mono); font-size: 18px; font-weight: 700; letter-spacing: 1.1px;
+    color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .bk-hdr-mid {{
+    font-family: var(--font-mono); font-size: 14px; font-weight: 700; letter-spacing: 1.6px;
+    color: var(--ink-muted); font-variant-numeric: tabular-nums;
+  }}
+  .bk-brand-tr {{
+    font-family: var(--font-mono); font-size: 18px; font-weight: 700; letter-spacing: 0.7px;
+    color: var(--accent); opacity: 0.90; white-space: nowrap;
+  }}
+
+  /* Main Widescreen Stage Y=120..830, X=96..1824 (1728x710) */
+  .bk-stage {{ position: absolute; top: 120px; left: 96px; width: 1728px; height: 710px; z-index: 20; display: flex; align-items: center; justify-content: center; }}
+  .bk-split {{ width: 100%; height: 100%; display: grid; gap: 38px; align-items: center; }}
+  .bk-split-hook {{ grid-template-columns: 1.55fr 0.85fr; }}
+  .bk-split-setup {{ grid-template-columns: 0.95fr 1.25fr; }}
+  .bk-split-explainer {{ grid-template-columns: 1.58fr 0.82fr; }}
+  .bk-split-cutout {{ grid-template-columns: 1.48fr 0.82fr; }}
+  .bk-split-law {{ grid-template-columns: 1.38fr 0.92fr; }}
+
+  .bk-panel-kicker {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; letter-spacing: 2.2px; color: var(--accent); text-transform: uppercase; margin-bottom: 14px; }}
+
+  /* Beat 1 Hook */
+  .bk-hook-left {{ display: flex; flex-direction: column; justify-content: center; padding: 24px 12px; }}
+  .bk-hook-headline {{ font-family: var(--font-display); font-size: 80px; font-weight: 800; line-height: 1.04; letter-spacing: -0.03em; color: var(--ink); text-wrap: balance; }}
+  .bk-accent-word {{ color: var(--accent); font-style: italic; text-decoration: underline; text-decoration-thickness: 6px; text-underline-offset: 8px; text-decoration-color: var(--accent-2); }}
+  .bk-hook-rule {{ width: 140px; height: 6px; background: var(--accent); border-radius: 3px; margin: 28px 0 18px; transform-origin: left center; }}
+  .bk-hook-meta {{ font-family: var(--font-mono); font-size: 20px; font-weight: 600; color: var(--ink-muted); letter-spacing: 0.8px; }}
+  .bk-hook-right {{
+    position: relative; height: 500px; border-radius: 26px; background: var(--surface-glass);
+    border: 2px solid var(--border-strong); box-shadow: {card_shadow};
+    display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;
+  }}
+  .bk-ring {{ position: absolute; border-radius: 50%; border: 2px solid var(--border-strong); pointer-events: none; }}
+  .bk-ring-outer {{ width: 390px; height: 390px; opacity: 0.45; border-style: dashed; }}
+  .bk-ring-inner {{ width: 290px; height: 290px; opacity: 0.65; border-color: var(--accent); }}
+  .bk-emblem-num {{ font-family: var(--font-display); font-size: 112px; font-weight: 800; color: var(--accent); line-height: 0.96; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }}
+  .bk-emblem-lbl {{ margin-top: 14px; font-family: var(--font-mono); font-size: 18px; font-weight: 700; letter-spacing: 2.2px; color: var(--ink); text-align: center; padding: 0 24px; }}
+
+  /* Beat 2 Setup */
+  .bk-ch-anchor, .bk-mystery-panel {{
+    background: var(--surface-glass); border: 2px solid var(--border-strong); border-radius: 22px;
+    padding: 44px 42px; box-shadow: {card_shadow}; min-height: 490px;
+    display: flex; flex-direction: column; justify-content: center;
+  }}
+  .bk-ch-big {{ font-family: var(--font-display); font-size: 98px; font-weight: 800; line-height: 0.95; color: var(--accent); letter-spacing: -0.04em; }}
+  .bk-ch-title {{ font-family: var(--font-display); font-size: 44px; font-weight: 700; line-height: 1.15; color: var(--ink); margin-top: 16px; }}
+  .bk-ch-meta {{ font-family: var(--font-mono); font-size: 18px; font-weight: 600; color: var(--ink-muted); margin-top: 14px; }}
+  .bk-ch-prior {{ margin-top: 26px; display: inline-block; align-self: flex-start; padding: 8px 16px; border-radius: 8px; border: 1.5px solid var(--accent-2); color: var(--accent-2); font-family: var(--font-mono); font-size: 15px; font-weight: 700; letter-spacing: 1.1px; }}
+  .bk-mystery-q {{ font-family: var(--font-display); font-size: 56px; font-weight: 700; line-height: 1.16; color: var(--ink); text-wrap: balance; }}
+  .bk-mystery-sub {{ font-family: var(--font-body); font-size: 23px; font-weight: 500; color: var(--ink-muted); line-height: 1.38; margin-top: 18px; }}
+
+  /* Beat 3 & 4 Widescreen Explainers / Side Rail */
+  .bk-expl-main, .bk-cutout-main {{ width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
+  .bk-expl-rail {{
+    background: var(--surface-glass); border: 2px solid var(--border); border-radius: 20px;
+    padding: 36px 32px; box-shadow: {card_shadow}; display: flex; flex-direction: column; justify-content: center; min-height: 520px;
+  }}
+  .bk-rail-title {{ font-family: var(--font-display); font-size: 36px; font-weight: 700; line-height: 1.18; color: var(--ink); margin-bottom: 28px; }}
+  .bk-spine-list {{ display: flex; flex-direction: column; gap: 14px; }}
+  .bk-spine-row {{ display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface); }}
+  .bk-spine-row.active {{ border-color: var(--accent); box-shadow: 0 0 0 2px {accent_color}35; }}
+  .bk-sp-n {{ font-family: var(--font-mono); font-size: 22px; font-weight: 800; color: var(--accent); }}
+  .bk-sp-k {{ font-family: var(--font-mono); font-size: 15px; font-weight: 800; letter-spacing: 1.4px; color: var(--ink); }}
+  .bk-sp-d {{ font-family: var(--font-body); font-size: 17px; color: var(--ink-muted); }}
+  .bk-claim-split {{ display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }}
+  .bk-cs-box {{ padding: 18px 20px; border-radius: 12px; background: var(--surface); border-left: 5px solid var(--accent); display: flex; flex-direction: column; gap: 6px; }}
+  .bk-cs-alt {{ border-left-color: var(--accent-2); }}
+  .bk-cs-tag {{ font-family: var(--font-mono); font-size: 13px; font-weight: 800; letter-spacing: 1.5px; color: var(--accent); }}
+  .bk-cs-alt .bk-cs-tag {{ color: var(--accent-2); }}
+  .bk-cs-txt {{ font-family: var(--font-body); font-size: 20px; font-weight: 600; color: var(--ink); line-height: 1.3; }}
+
+  /* Shared Explainer Cards scaled cleanly for 16:9 left panel (~1040x640) */
+  .exp-card {{ width: 100%; max-width: 1060px; background: var(--surface-glass); border: 2px solid var(--border-strong); border-radius: 20px; padding: 34px 38px; box-shadow: {card_shadow}; position: relative; }}
+  .exp-header {{ display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }}
+  .exp-tag {{ padding: 6px 14px; border-radius: 6px; background: var(--accent); color: {"#FFFFFF" if theme["is_light"] else "#0D1117"}; font-family: 'InterHF', sans-serif; font-size: 16px; font-weight: 800; letter-spacing: 1.6px; }}
+  .exp-title {{ font-family: 'InterHF', sans-serif; font-size: 20px; font-weight: 800; color: var(--ink); }}
+  .exp-big-title {{ font-family: var(--font-display); font-size: 40px; font-weight: 700; color: var(--ink); margin-bottom: 22px; line-height: 1.14; }}
+  .exp-foot {{ margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 19px; color: var(--ink-muted); }}
+  .fc-pips {{ display: flex; gap: 8px; }}
+  .fc-pip {{ width: 28px; height: 8px; border-radius: 999px; background: var(--border); }}
+  .fc-viewport {{ position: relative; height: 370px; overflow: hidden; }}
+  .fc-rail-track {{ position: relative; width: 100%; height: 100%; }}
+  .fc-node {{ position: absolute; inset: 22px 12px; display: flex; flex-direction: column; justify-content: center; gap: 18px; padding: 38px 42px; border-radius: 16px; background: var(--surface); border: 3px solid var(--accent); box-shadow: {card_shadow}; opacity: 0; visibility: hidden; }}
+  .fc-top-row {{ display: flex; align-items: center; gap: 18px; }}
+  .fc-idx {{ font-family: 'OswaldHF', sans-serif; font-size: 58px; font-weight: 700; color: var(--accent); line-height: 1; }}
+  .fc-lbl {{ font-family: var(--font-mono); font-size: 24px; font-weight: 800; letter-spacing: 2.2px; color: var(--accent-2); }}
+  .fc-state {{ margin-left: auto; width: 18px; height: 18px; border-radius: 999px; background: var(--accent); }}
+  .fc-val {{ font-family: var(--font-body); font-size: 44px; font-weight: 800; color: var(--ink); line-height: 1.2; }}
+  .cb-delta {{ padding: 6px 16px; border-radius: 999px; border: 2px solid var(--accent); color: var(--accent); font-family: 'OswaldHF', sans-serif; font-size: 26px; font-weight: 700; }}
+  .cb-list {{ display: flex; flex-direction: column; gap: 24px; }}
+  .cb-meta {{ display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }}
+  .cb-lbl {{ font-size: 28px; font-weight: 700; color: var(--ink); }}
+  .cb-num {{ font-family: 'OswaldHF', sans-serif; font-size: 46px; font-weight: 700; }}
+  .cb-track {{ width: 100%; height: 38px; border-radius: 10px; background: var(--border); overflow: hidden; }}
+  .cb-fill {{ height: 100%; border-radius: 10px; transform-origin: left center; }}
+  .an-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }}
+  .an-box {{ background: var(--surface); border: 2px solid var(--border); border-radius: 14px; padding: 28px 24px; }}
+  .an-left {{ border-top: 6px solid var(--risk); }}
+  .an-right {{ border-top: 6px solid var(--accent); }}
+  .an-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 800; letter-spacing: 1.6px; margin-bottom: 12px; }}
+  .an-txt {{ font-size: 28px; font-weight: 700; line-height: 1.3; color: var(--ink); }}
+  .an-take {{ margin-top: 20px; padding: 14px 18px; border-left: 5px solid var(--accent); background: var(--surface); font-size: 23px; font-weight: 700; color: var(--ink); }}
+  .sm-wrap {{ position: relative; width: 756px; height: 410px; margin: 0 auto; }}
+  .sm-svg {{ position: absolute; inset: 0; width: 756px; height: 410px; z-index: 1; }}
+  .sm-top {{ position: relative; z-index: 2; display: flex; justify-content: space-between; gap: 24px; }}
+  .sm-bottom {{ position: relative; z-index: 2; display: flex; justify-content: center; margin-top: 48px; }}
+  .sm-node {{ width: 356px; background: var(--surface); border: 2px solid var(--border); border-radius: 14px; padding: 18px 20px; }}
+  .sm-role {{ font-size: 15px; font-weight: 800; letter-spacing: 1.5px; margin-bottom: 6px; }}
+  .sm-actor {{ font-size: 25px; font-weight: 800; color: var(--ink); }}
+  .sm-desc {{ margin-top: 6px; font-size: 18px; color: var(--ink-muted); }}
+  .tl-wrap {{ position: relative; display: flex; flex-direction: column; gap: 14px; padding-left: 8px; }}
+  .tl-line-bg {{ position: absolute; left: 21px; top: 18px; bottom: 18px; width: 4px; background: var(--border); }}
+  .tl-line-fill {{ position: absolute; left: 21px; top: 18px; bottom: 18px; width: 4px; background: var(--accent); transform-origin: top center; }}
+  .tl-item {{ display: flex; align-items: flex-start; gap: 18px; }}
+  .tl-rail-col {{ width: 30px; display: flex; justify-content: center; padding-top: 10px; z-index: 2; }}
+  .tl-dot {{ width: 18px; height: 18px; border-radius: 999px; background: var(--accent-2); border: 3px solid var(--surface); }}
+  .tl-recent .tl-dot {{ width: 22px; height: 22px; background: var(--accent); }}
+  .tl-body {{ flex: 1; padding: 12px 18px; border-radius: 10px; background: var(--surface); border: 1.5px solid var(--border); }}
+  .tl-top {{ display: flex; justify-content: space-between; margin-bottom: 4px; }}
+  .tl-date {{ font-family: 'OswaldHF', sans-serif; font-size: 24px; font-weight: 700; color: var(--ink); }}
+  .tl-badge {{ font-size: 14px; font-weight: 800; color: var(--accent); }}
+  .tl-lbl {{ font-size: 22px; font-weight: 700; color: var(--ink); }}
+  .tl-src {{ font-family: var(--font-mono); font-size: 15px; color: var(--ink-muted); }}
+
+  /* Zoomed Quote / Source Note Card */
+  .zq-stage {{ width: 100%; display: flex; align-items: center; justify-content: center; }}
+  .zq-card {{ width: 100%; max-width: 1000px; background: var(--surface); border: 2px solid var(--border-strong); border-radius: 20px; padding: 40px 44px; box-shadow: {card_shadow}; position: relative; }}
+  .zq-clip {{ position: absolute; top: -11px; left: 50%; transform: translateX(-50%) rotate(-1.2deg); width: 112px; height: 22px; border-radius: 3px; background: {"rgba(197,150,36,0.52)" if theme["is_light"] else "rgba(212,175,55,0.44)"}; border: 1px solid var(--border-strong); }}
+  .zq-accent-bar {{ position: absolute; top: 0; left: 0; right: 0; height: 8px; border-radius: 18px 18px 0 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }}
+  .zq-masthead {{ display: flex; justify-content: space-between; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1.5px solid var(--border); }}
+  .zq-pub {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 10px; }}
+  .zq-kind {{ padding: 4px 10px; border-radius: 5px; background: var(--accent); color: {"#FFF" if theme["is_light"] else "#0D1310"}; font-size: 14px; font-weight: 800; }}
+  .zq-date {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--accent-2); }}
+  .zq-verified-tag {{ display: inline-block; margin-bottom: 14px; padding: 4px 10px; border-radius: 4px; border: 1.5px solid var(--accent-2); color: var(--accent-2); font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 1.5px; }}
+  .zq-quote {{ font-family: var(--font-display); font-size: 38px; font-weight: 600; line-height: 1.32; color: var(--ink); }}
+  .zq-hl {{
+    background: linear-gradient(to right, var(--hl-fill), var(--hl-fill)) no-repeat left center / 0% 100%;
+    color: var(--ink); padding: 3px 8px; margin: 0 -2px;
+    border-bottom: 4px solid var(--hl-bar); border-radius: 5px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }}
+  .zq-badge {{ margin-top: 22px; display: inline-flex; align-items: baseline; gap: 14px; padding: 12px 22px; border-radius: 12px; background: var(--surface-glass); border: 2px solid var(--accent); }}
+  .zq-fig {{ font-family: var(--font-display); font-size: 46px; font-weight: 800; color: var(--accent); }}
+  .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: var(--ink-muted); }}
+  .cutout-stage {{ position: relative; width: 100%; display: flex; align-items: center; justify-content: center; }}
+  .cutout-card {{ position: relative; border-radius: 14px; overflow: hidden; background: #FFF; border: 2.5px solid var(--border-strong); box-shadow: {card_shadow}; }}
+  .cutout-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }}
+  .cutout-stamp {{ position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 16px; background: rgba(12,16,20,0.88); color: #F4EFE6; font-family: 'InterHF', sans-serif; font-size: 16px; font-weight: 700; }}
+
+  /* Beat 5 Law Card + 24H MOVE */
+  .bk-law-panel {{ position: relative; background: var(--surface); border: 3px solid var(--accent); border-radius: 22px; padding: 48px 50px; box-shadow: {card_shadow}; min-height: 490px; display: flex; flex-direction: column; justify-content: center; }}
+  .law-corner-tl {{ position: absolute; top: 14px; left: 14px; width: 26px; height: 26px; border-top: 3px solid var(--accent); border-left: 3px solid var(--accent); }}
+  .law-corner-br {{ position: absolute; bottom: 14px; right: 14px; width: 26px; height: 26px; border-bottom: 3px solid var(--accent); border-right: 3px solid var(--accent); }}
+  .bk-law-name {{ font-family: var(--font-display); font-size: 62px; font-weight: 800; font-style: italic; line-height: 1.06; color: var(--ink); }}
+  .bk-law-div {{ width: 120px; height: 6px; background: var(--accent); border-radius: 3px; margin: 26px 0; transform-origin: left center; }}
+  .bk-law-rule {{ font-family: var(--font-body); font-size: 34px; font-weight: 700; line-height: 1.32; color: var(--ink); }}
+  .bk-move-panel {{ background: var(--surface-glass); border: 2.5px solid var(--accent-2); border-radius: 22px; padding: 44px 40px; box-shadow: {card_shadow}; min-height: 490px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }}
+  .bk-move-badge {{ align-self: flex-start; padding: 10px 18px; border-radius: 8px; background: var(--accent); color: {"#FFFFFF" if theme["is_light"] else "#0D1117"}; font-family: var(--font-mono); font-size: 20px; font-weight: 800; letter-spacing: 1.8px; }}
+  .bk-move-title {{ font-family: var(--font-display); font-size: 40px; font-weight: 700; color: var(--ink); }}
+  .bk-move-body {{ font-family: var(--font-body); font-size: 28px; font-weight: 600; line-height: 1.36; color: var(--ink); }}
+  .bk-move-foot {{ margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); font-family: var(--font-mono); font-size: 15px; font-weight: 700; letter-spacing: 1.4px; color: var(--ink-muted); }}
+
+  /* Beat 6 Re-Centered Widescreen End Card */
+  .bk-end-card {{
+    width: 100%; max-width: 1320px; padding: 42px 54px; text-align: center;
+    background: var(--surface-glass); border: 2.5px solid var(--border-strong); border-radius: 26px;
+    box-shadow: {card_shadow}; display: flex; flex-direction: column; align-items: center; gap: 22px;
+  }}
+  .bk-series-badge {{ padding: 7px 18px; border-radius: 999px; border: 2px solid var(--accent); font-family: var(--font-mono); font-size: 16px; font-weight: 800; letter-spacing: 2.4px; color: var(--accent); }}
+  .bk-end-headline {{ font-family: var(--font-display); font-size: 62px; font-weight: 800; line-height: 1.1; color: var(--ink); max-width: 1120px; text-wrap: balance; }}
+  .bk-cta-pills {{ display: flex; align-items: center; justify-content: center; gap: 24px; margin-top: 4px; }}
+  .bk-pill {{ padding: 14px 40px; border-radius: 14px; font-family: 'OswaldHF', sans-serif; font-size: 46px; font-weight: 700; letter-spacing: 2px; border: 3px solid var(--accent); background: var(--surface); color: var(--ink); }}
+  .bk-pill-a {{ background: var(--accent); color: {"#FFFFFF" if theme["is_light"] else "#0B1410"}; }}
+  .bk-pill-or {{ font-family: var(--font-mono); font-size: 20px; font-weight: 800; color: var(--ink-muted); letter-spacing: 2px; }}
+  .bk-end-cta-sub {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; letter-spacing: 2.2px; color: var(--accent-2); }}
+  .bk-next-teaser {{ display: inline-flex; align-items: center; gap: 14px; padding: 12px 24px; border-radius: 12px; background: var(--surface); border: 1.5px solid var(--border-strong); max-width: 1080px; }}
+  .bk-nt-lbl {{ font-family: var(--font-mono); font-size: 14px; font-weight: 800; letter-spacing: 1.5px; color: var(--accent); white-space: nowrap; }}
+  .bk-nt-txt {{ font-family: var(--font-body); font-size: 22px; font-weight: 600; color: var(--ink); }}
+  .bk-end-stamp {{ display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 4px; }}
+  .bk-es-line {{ width: 88px; height: 2px; background: var(--accent); }}
+  .bk-es-brand {{ font-family: var(--font-mono); font-size: 20px; font-weight: 700; letter-spacing: 1.8px; color: var(--ink); }}
+  .bk-es-handle {{ color: var(--accent); letter-spacing: 0.4px; }}
+
+  /* Lower-Third Dynamic Word-Synced Captions Y=860..990, X=160..1760 */
+  .caption-zone {{ position: absolute; top: 860px; left: 160px; width: 1600px; height: 130px; z-index: 32; display: flex; align-items: center; justify-content: center; pointer-events: none; }}
+  .cap-chunk {{ position: absolute; inset: 0; display: none; flex-wrap: wrap; align-content: center; justify-content: center; gap: 8px 14px; text-align: center; opacity: 0; }}
+  .cap-word {{
+    display: inline-block; font-family: var(--font-body); font-size: 44px; font-weight: 800;
+    line-height: 1.14; letter-spacing: -0.02em; color: var(--cap-ink);
+    text-shadow: {caption_shadow}; padding: 3px 8px; border-radius: 5px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }}
+  .cap-word.active {{
+    color: var(--cap-active);
+    background: var(--hl-fill);
+    padding: 3px 8px; border-radius: 5px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }}
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="{comp_id}" data-start="0" data-duration="{duration:.2f}" data-width="1920" data-height="1080">
+  <div class="bg-mover" id="bg-mover">{bg_html}</div>
+  <div class="bg-tint"></div>
+  <div class="texture-layer" id="tex-layer"></div>
+  <div class="grain-layer" id="grain-layer"></div>
+  <div class="lower-wash"></div>
+  {"".join(motes_html)}
+
+  <!-- Top Safe Header Y=44..92, X=96..1824 -->
+  <div class="bk-header" id="top-header">
+    <div class="arc-segs">{"".join(segs_html)}</div>
+    <div class="bk-hdr-row">
+      <div class="bk-hdr-left"><span class="ts-dot"></span><span class="bk-book-badge" id="book-top-left">{_esc(top_left_badge)}</span></div>
+      <div class="bk-hdr-mid">0{scene_index}/0{total_scenes} &middot; {beat_label}</div>
+      <div class="bk-brand-tr" id="book-top-right">{_esc(brand["handle"])}</div>
+    </div>
+  </div>
+
+  <!-- Widescreen Stage Y=120..830, X=96..1824 -->
+  <div class="bk-stage" id="primary-stage">{stage_html}</div>
+
+  <!-- Lower-Third Word-Synced Captions Y=860..990 -->
+  <div class="caption-zone" id="caption-zone" data-track-kind="captions"></div>
+</div>
+
+<script>
+(function() {{
+  window.__timelines = window.__timelines || {{}};
+  const DUR = {duration:.3f};
+  const CHUNKS = {_js_json(chunks)};
+  const STAGE_TYPE = {_js_json(stage_type)};
+  const HL_COUNT = {hl_lines_count};
+  const SCENE_DIR = {1 if scene_index % 2 == 1 else -1};
+
+  const capZone = document.getElementById('caption-zone');
+  const chunkEls = CHUNKS.map((ch, ci) => {{
+    const box = document.createElement('div');
+    box.className = 'cap-chunk';
+    box.id = 'cap-c-' + ci;
+    const wEls = ch.words.map((w, wi) => {{
+      const sp = document.createElement('span');
+      sp.className = 'cap-word';
+      sp.id = 'cap-w-' + ci + '-' + wi;
+      sp.textContent = w.word.toUpperCase();
+      box.appendChild(sp);
+      return sp;
+    }});
+    capZone.appendChild(box);
+    return {{ box, wEls, ch }};
+  }});
+
+  const tl = gsap.timeline({{ paused: true }});
+
+  // Continuous motion across full 1920x1080 (<1.0s rolling motion gate guaranteed)
+  tl.fromTo('#bg-mover', {{ scale: 1.04, x: SCENE_DIR * -36, y: -18 }}, {{ scale: 1.18, x: SCENE_DIR * 38, y: 20, duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#tex-layer', {{ backgroundPosition: '0px 0px' }}, {{ backgroundPosition: (SCENE_DIR * 120) + 'px 90px', duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#grain-layer', {{ x: -12, y: -10 }}, {{ x: 18, y: 16, duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#primary-stage', {{ scale: 0.992, y: 4 }}, {{ scale: 1.016, y: -4, duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#p-fill-active', {{ width: '0%' }}, {{ width: '100%', duration: DUR, ease: 'none' }}, 0);
+  for (let i = 0; i < 16; i++) {{
+    const el = document.getElementById('mote-' + i);
+    if (!el) continue;
+    tl.fromTo(el, {{ x: 0, y: 0, opacity: 0.14 }}, {{ x: (i % 3 === 0 ? 1 : -1) * (42 + (i * 11) % 60), y: (i % 2 === 0 ? -1 : 1) * (34 + (i * 7) % 48), opacity: 0.34, duration: DUR, ease: 'none' }}, 0);
+  }}
+
+  tl.fromTo('#bk-stage-card', {{ opacity: 0, y: 24 }}, {{ opacity: 1, y: 0, duration: 0.45, ease: 'power3.out' }}, 0.05);
+  const kRule = document.getElementById('bk-rule') || document.getElementById('law-divider');
+  if (kRule) tl.fromTo(kRule, {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.42, ease: 'power3.out' }}, 0.25);
+
+  if (STAGE_TYPE === 'hook') {{
+    tl.fromTo('.bk-ring-outer', {{ rotation: 0 }}, {{ rotation: 55, duration: DUR, ease: 'none' }}, 0);
+    tl.fromTo('.bk-ring-inner', {{ scale: 0.96 }}, {{ scale: 1.06, duration: DUR, ease: 'none' }}, 0);
+  }} else if (STAGE_TYPE === 'flowchart') {{
+    const nodes = Array.from(document.querySelectorAll('.fc-node'));
+    const pips = Array.from(document.querySelectorAll('.fc-pip'));
+    const beatLen = Math.max(1.8, DUR - 0.6) / Math.max(1, nodes.length);
+    nodes.forEach((n, i) => {{
+      const at = 0.25 + i * beatLen;
+      const out = at + beatLen - 0.16;
+      tl.set(n, {{ autoAlpha: 0, visibility: 'hidden' }}, 0);
+      if (i > 0) tl.set(nodes[i - 1], {{ autoAlpha: 0, visibility: 'hidden' }}, at);
+      tl.set(n, {{ autoAlpha: 1, visibility: 'visible' }}, at);
+      tl.fromTo(n, {{ opacity: 0, x: 48, scale: 0.94 }}, {{ opacity: 1, x: 0, scale: 1.02, duration: 0.36, ease: 'power4.out', immediateRender: false }}, at);
+      tl.to(n, {{ scale: 1.0, duration: Math.max(0.4, beatLen - 0.6), ease: 'power1.inOut' }}, at + 0.36);
+      if (pips[i]) tl.set(pips[i], {{ backgroundColor: 'var(--accent)' }}, at);
+      if (i < nodes.length - 1) {{
+        tl.to(n, {{ opacity: 0, x: -40, duration: 0.16, ease: 'power2.in' }}, out);
+        tl.set(n, {{ autoAlpha: 0, visibility: 'hidden' }}, out + 0.16);
+      }}
+    }});
+  }} else if (STAGE_TYPE === 'comparison_bars') {{
+    document.querySelectorAll('.cb-fill').forEach((f, i) => {{
+      tl.fromTo(f, {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.72, ease: 'power3.out' }}, 0.30 + i * 0.40);
+    }});
+  }} else if (STAGE_TYPE === 'case_timeline') {{
+    tl.fromTo('#tl-line-fill', {{ scaleY: 0 }}, {{ scaleY: 1, duration: Math.min(2.6, Math.max(0.9, DUR - 0.8)), ease: 'power2.out' }}, 0.25);
+    document.querySelectorAll('.tl-item').forEach((item, i) => {{
+      tl.fromTo(item, {{ opacity: 0, x: -20 }}, {{ opacity: 1, x: 0, duration: 0.36, ease: 'power3.out' }}, 0.3 + i * 0.45);
+    }});
+  }} else if (STAGE_TYPE === 'source_note') {{
+    for (let i = 0; i < Math.max(1, HL_COUNT); i++) {{
+      const hEl = document.getElementById('hl-line-' + i);
+      if (!hEl) continue;
+      if (hEl.tagName.toLowerCase() === 'mark') {{
+        tl.fromTo(hEl, {{ backgroundSize: '0% 100%' }}, {{ backgroundSize: '100% 100%', duration: 1.2, ease: 'power2.out' }}, 0.55);
+      }} else {{
+        tl.fromTo(hEl, {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.55, ease: 'power2.out' }}, 0.55 + i * 0.35);
+      }}
+    }}
+  }} else if (STAGE_TYPE === 'law_card') {{
+    tl.fromTo('#law-title', {{ opacity: 0, y: 18 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power4.out' }}, 0.18);
+    tl.fromTo('#law-rule', {{ opacity: 0, y: 14 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power3.out' }}, 0.52);
+    tl.fromTo('#law-move', {{ opacity: 0, x: 28, scale: 0.96 }}, {{ opacity: 1, x: 0, scale: 1.0, duration: 0.48, ease: 'back.out(1.25)' }}, 0.85);
+  }} else if (STAGE_TYPE === 'end_card') {{
+    tl.fromTo('#cta-pills', {{ opacity: 0, scale: 0.9, y: 16 }}, {{ opacity: 1, scale: 1.0, y: 0, duration: 0.45, ease: 'back.out(1.35)' }}, 0.35);
+    tl.fromTo('#bk-next-teaser', {{ opacity: 0, y: 16 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power3.out' }}, 0.72);
+    tl.fromTo('#end-stamp', {{ opacity: 0, y: 10 }}, {{ opacity: 1, y: 0, duration: 0.38, ease: 'power3.out' }}, Math.max(1.0, DUR - 1.1));
+  }}
+
+  // Word-synced dynamic captions (STRICT non-overlap across entire 1920x1080 video!)
+  chunkEls.forEach(({{ box }}) => {{ tl.set(box, {{ display: 'none', autoAlpha: 0, opacity: 0 }}, 0); }});
+  chunkEls.forEach(({{ box, wEls, ch }}, ci) => {{
+    const prevEnd = ci > 0 ? Math.max(0.05, chunkEls[ci - 1].ch.end) : 0.0;
+    const rawStart = Math.max(0.04, ch.start - 0.02);
+    const cStart = ci > 0 ? Math.max(rawStart, prevEnd + 0.02) : rawStart;
+    const nextRawStart = CHUNKS[ci + 1] ? Math.max(0.04, CHUNKS[ci + 1].start - 0.02) : DUR;
+    const cEnd = Math.min(DUR - 0.02, Math.min(nextRawStart - 0.02, Math.max(cStart + 0.20, ch.end + 0.12)));
+    if (cEnd <= cStart + 0.05) return;
+    if (ci > 0) tl.set(chunkEls[ci - 1].box, {{ display: 'none', autoAlpha: 0, opacity: 0 }}, cStart);
+    tl.set(box, {{ display: 'flex', autoAlpha: 1, opacity: 1 }}, cStart);
+    tl.fromTo(box, {{ y: 8, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.08, ease: 'power2.out', immediateRender: false }}, cStart);
+    ch.words.forEach((w, wi) => {{
+      const ws = Math.max(cStart, Math.min(cEnd - 0.05, w.start));
+      const we = Math.max(ws + 0.04, Math.min(cEnd - 0.01, w.end));
+      tl.set(wEls[wi], {{ className: 'cap-word active' }}, ws);
+      tl.fromTo(wEls[wi], {{ scale: 1.0 }}, {{ scale: 1.06, duration: 0.07, ease: 'power2.out', immediateRender: false }}, ws);
+      tl.to(wEls[wi], {{ scale: 1.0, duration: 0.08, ease: 'power2.inOut' }}, Math.max(ws + 0.05, we - 0.04));
+      tl.set(wEls[wi], {{ className: 'cap-word' }}, we);
+    }});
+    const fadeOutDur = Math.min(0.07, Math.max(0.03, (cEnd - cStart) * 0.16));
+    tl.to(box, {{ opacity: 0, duration: fadeOutDur, ease: 'power2.in' }}, cEnd - fadeOutDur);
+    tl.set(box, {{ display: 'none', autoAlpha: 0, opacity: 0 }}, cEnd);
+  }});
+
+  window.__timelines['{comp_id}'] = tl;
+  (async () => {{
+    if (document.fonts && document.fonts.load) {{
+      try {{
+        await Promise.race([
+          Promise.all([
+            document.fonts.ready,
+            document.fonts.load('700 40px NewsreaderHF'),
+            document.fonts.load('700 40px FrauncesHF'),
+            document.fonts.load('italic 700 40px FrauncesHF'),
+            document.fonts.load('700 40px SpaceGroteskHF'),
+            document.fonts.load('700 40px SourceSerif4HF'),
+            document.fonts.load('700 24px JetBrainsMonoHF'),
+            document.fonts.load('400 32px TiroDevHF'),
+          ]),
+          new Promise((r) => setTimeout(r, 2500)),
+        ]);
+      }} catch (e) {{}}
+    }}
+    window.__engine1Ready = true;
+  }})();
+}})();
+</script>
+</body>
+</html>
+"""
+    (project_dir / "index.html").write_text(page_html, encoding="utf-8")
+    return project_dir
+
+
 def prepare_scene_composition_dir(
     project_dir: Path,
     *,
@@ -583,7 +1378,25 @@ def prepare_scene_composition_dir(
     cap_meta: dict[str, Any] | None,
     voice_path: Path | None = None,
     is_closing: bool = False,
+    content_kind: str = "reel",
+    book_meta: dict[str, Any] | None = None,
 ) -> Path:
+    if str(content_kind).lower() == "book_chapter":
+        return _prepare_book_landscape_composition_dir(
+            project_dir,
+            scene=scene,
+            scene_index=scene_index,
+            total_scenes=total_scenes,
+            duration=duration,
+            theme=theme,
+            brand=brand,
+            timings=timings,
+            bg_path=bg_path,
+            is_video_bg=is_video_bg,
+            cap_meta=cap_meta,
+            is_closing=is_closing,
+            book_meta=book_meta or {},
+        )
     project_dir.mkdir(parents=True, exist_ok=True)
     assets_dir = project_dir / "assets"
     fonts_dir = assets_dir / "fonts"
@@ -1401,6 +2214,8 @@ def _render_via_playwright_gsap(
     comp_id: str,
     fps: int = 24,
     snapshot_times: dict[float, Path] | None = None,
+    canvas_w: int = WIDTH,
+    canvas_h: int = HEIGHT,
 ) -> None:
     from playwright.sync_api import sync_playwright  # type: ignore
 
@@ -1422,7 +2237,7 @@ def _render_via_playwright_gsap(
             raise last_err or RuntimeError("No Chromium executable available for playwright_gsap")
 
         try:
-            page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
+            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=1)
             page.goto(url, wait_until="load", timeout=25_000)
             page.wait_for_function("() => window.__engine1Ready === true && window.__timelines", timeout=15_000)
             page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
@@ -1485,7 +2300,15 @@ def _render_via_playwright_gsap(
             browser.close()
 
 
-def render_scene_snapshots_png(project_dir: Path, comp_id: str, duration: float, times: dict[float, Path]) -> None:
+def render_scene_snapshots_png(
+    project_dir: Path,
+    comp_id: str,
+    duration: float,
+    times: dict[float, Path],
+    *,
+    canvas_w: int = WIDTH,
+    canvas_h: int = HEIGHT,
+) -> None:
     from playwright.sync_api import sync_playwright  # type: ignore
 
     url = (project_dir / "index.html").resolve().as_uri()
@@ -1500,7 +2323,7 @@ def render_scene_snapshots_png(project_dir: Path, comp_id: str, duration: float,
         if browser is None:
             raise RuntimeError("No Chromium available for PNG snapshot capture.")
         try:
-            page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
+            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=1)
             page.goto(url, wait_until="load", timeout=25_000)
             page.wait_for_function("() => window.__engine1Ready === true", timeout=15_000)
             page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
@@ -1520,12 +2343,17 @@ def render_scene_visual_mp4(
     comp_id: str,
     fps: int = 24,
     snapshot_times: dict[float, Path] | None = None,
+    canvas_w: int = WIDTH,
+    canvas_h: int = HEIGHT,
 ) -> str:
     if _try_hyperframes_cli_render(project_dir, output_mp4, quality=os.getenv("HYPERFRAMES_QUALITY", "draft")):
         if snapshot_times:
-            render_scene_snapshots_png(project_dir, comp_id, duration, snapshot_times)
+            render_scene_snapshots_png(project_dir, comp_id, duration, snapshot_times, canvas_w=canvas_w, canvas_h=canvas_h)
         return "hyperframes"
-    _render_via_playwright_gsap(project_dir, output_mp4, duration=duration, comp_id=comp_id, fps=fps, snapshot_times=snapshot_times)
+    _render_via_playwright_gsap(
+        project_dir, output_mp4, duration=duration, comp_id=comp_id, fps=fps,
+        snapshot_times=snapshot_times, canvas_w=canvas_w, canvas_h=canvas_h,
+    )
     return "playwright_gsap"
 
 
@@ -1557,42 +2385,45 @@ def mux_scene_audio(
     explainer_type: str = "",
     flowchart_steps: int = 0,
     is_closing: bool = False,
+    audio_sample_rate: int = 44100,
+    target_lufs: float = -14.0,
 ) -> dict[str, Any]:
     """Mix voiceover + phone-audible -24 dB ambient bed + crisp micro-SFX (clean abrupt tail cut!)."""
     inputs = ["-i", str(visual_mp4)]
     filters: list[str] = []
     mix_inputs: list[str] = []
+    sr = int(audio_sample_rate)
 
     if voice_path and voice_path.exists():
         inputs += ["-i", str(voice_path)]
-        # Broadcast High-Energy Audio Chain: HPF 80Hz -> +2dB presence lift 3.2kHz -> light acompressor -> loudnorm I=-14 LUFS
+        # Broadcast High-Energy Audio Chain: HPF 80Hz -> +2dB presence lift 3.2kHz -> light acompressor -> loudnorm
         filters.append(
             f"[1:a]apad=pad_dur=0.65,atrim=0:{duration:.2f},"
             f"highpass=f=80,equalizer=f=3200:t=q:w=1.2:g=2,"
             f"acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=2,"
-            f"loudnorm=I=-14:TP=-1.5:LRA=7,aresample=44100,"
-            f"aformat=sample_rates=44100:channel_layouts=stereo[sp]"
+            f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7,aresample={sr},"
+            f"aformat=sample_rates={sr}:channel_layouts=stereo[sp]"
         )
         mix_inputs.append("[sp]")
     else:
-        filters.append(f"anullsrc=r=44100:cl=stereo:d={duration:.2f}[sp]")
+        filters.append(f"anullsrc=r={sr}:cl=stereo:d={duration:.2f}[sp]")
         mix_inputs.append("[sp]")
 
     sfx_count = 0
     # 0:00 soft punchy bass hit on Scene 1 (audible harmonic overtone for phone speakers!)
     if scene_index == 1:
         filters.append(
-            "aevalsrc='0.34*sin(2*PI*(95-38*t)*t)*exp(-8*t)+0.16*sin(2*PI*180*t)*exp(-22*t)':s=44100:d=0.45,"
-            "lowpass=f=360,volume=0.42,aformat=sample_rates=44100:channel_layouts=stereo[bass]"
+            f"aevalsrc='0.34*sin(2*PI*(95-38*t)*t)*exp(-8*t)+0.16*sin(2*PI*180*t)*exp(-22*t)':s={sr}:d=0.45,"
+            f"lowpass=f=360,volume=0.42,aformat=sample_rates={sr}:channel_layouts=stereo[bass]"
         )
         mix_inputs.append("[bass]")
         sfx_count += 1
     else:
         # Clean transition whoosh on scene cut
         filters.append(
-            "anoisesrc=c=pink:r=44100:d=0.30,bandpass=f=1350:w=900,"
-            "afade=t=in:st=0:d=0.04,afade=t=out:st=0.14:d=0.16,"
-            "volume=0.22,aformat=sample_rates=44100:channel_layouts=stereo[whoosh]"
+            f"anoisesrc=c=pink:r={sr}:d=0.30,bandpass=f=1350:w=900,"
+            f"afade=t=in:st=0:d=0.04,afade=t=out:st=0.14:d=0.16,"
+            f"volume=0.22,aformat=sample_rates={sr}:channel_layouts=stereo[whoosh]"
         )
         mix_inputs.append("[whoosh]")
         sfx_count += 1
@@ -1601,8 +2432,8 @@ def mux_scene_audio(
     if has_cutout or explainer_type in ("comparison_bars", "stakeholder_map", "case_timeline"):
         click_ms = 2480 if duration >= 5.8 else 650
         filters.append(
-            f"aevalsrc='0.28*sin(2*PI*980*t)*exp(-48*t)+0.14*sin(2*PI*1850*t)*exp(-85*t)':s=44100:d=0.10,"
-            f"adelay={click_ms}|{click_ms},volume=0.26,aformat=sample_rates=44100:channel_layouts=stereo[uiclick]"
+            f"aevalsrc='0.28*sin(2*PI*980*t)*exp(-48*t)+0.14*sin(2*PI*1850*t)*exp(-85*t)':s={sr}:d=0.10,"
+            f"adelay={click_ms}|{click_ms},volume=0.26,aformat=sample_rates={sr}:channel_layouts=stereo[uiclick]"
         )
         mix_inputs.append("[uiclick]")
         sfx_count += 1
@@ -1614,25 +2445,24 @@ def mux_scene_audio(
         for si in range(flowchart_steps):
             ms = int(round((exp_start + si * beat_len) * 1000))
             filters.append(
-                f"aevalsrc='0.30*sin(2*PI*(128-42*t)*t)*exp(-18*t)':s=44100:d=0.22,"
-                f"adelay={ms}|{ms},volume=0.30,aformat=sample_rates=44100:channel_layouts=stereo[fth{si}]"
+                f"aevalsrc='0.30*sin(2*PI*(128-42*t)*t)*exp(-18*t)':s={sr}:d=0.22,"
+                f"adelay={ms}|{ms},volume=0.30,aformat=sample_rates={sr}:channel_layouts=stereo[fth{si}]"
             )
             mix_inputs.append(f"[fth{si}]")
             sfx_count += 1
 
-    # Audible-on-phone minimalist ambient bed calibrated to -24 dB under normalized narration (~-15 LUFS -> ~-39 dB bed RMS)
+    # Audible-on-phone minimalist ambient bed calibrated to -24 dB under normalized narration
     bed_target_rel_db = -24.0
     if ambient_audio:
         freqs = theme.get("ambient_freq") or [110.0, 164.81, 220.0]
         f0 = max(100.0, float(freqs[0]))
         f1 = max(150.0, float(freqs[1]))
         f2 = max(200.0, float(freqs[2]))
-        # Warm harmonic pad (~0.10 raw amplitude -> ~-20 dB RMS) attenuated slightly to sit at -24 dB under speech
         tail_cut = "afade=t=in:st=0:d=0.18" if is_closing else f"afade=t=in:st=0:d=0.25,afade=t=out:st={max(0.2, duration - 0.12):.2f}:d=0.12"
         filters.append(
             f"aevalsrc='(0.32*sin(2*PI*{f0:.2f}*t)+0.28*sin(2*PI*{f1:.2f}*t)+0.22*sin(2*PI*{f2:.2f}*t)"
-            f"+0.12*sin(2*PI*{f1*2:.2f}*t))*(0.72+0.28*sin(2*PI*0.24*t))':s=44100:d={duration:.2f},"
-            f"lowpass=f=540,volume=0.14,{tail_cut},aformat=sample_rates=44100:channel_layouts=stereo[amb]"
+            f"+0.12*sin(2*PI*{f1*2:.2f}*t))*(0.72+0.28*sin(2*PI*0.24*t))':s={sr}:d={duration:.2f},"
+            f"lowpass=f=540,volume=0.14,{tail_cut},aformat=sample_rates={sr}:channel_layouts=stereo[amb]"
         )
         mix_inputs.append("[amb]")
 
@@ -1645,7 +2475,7 @@ def mux_scene_audio(
             "-map", "0:v", "-map", "[afinal]",
             "-t", f"{duration:.2f}", "-r", "30",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+            "-c:a", "aac", "-b:a", "128k", "-ar", str(sr), "-ac", "2",
             "-movflags", "+faststart",
             str(output_mp4),
         ],

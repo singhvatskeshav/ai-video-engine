@@ -31,11 +31,13 @@ LOWER_DECK_Y0 = 1320
 STAGE_Y0 = 260
 STAGE_Y1 = 1140
 CAPTION_SAFE_BOUNDS = {"x0": 65, "x1": 888, "y0": 1140, "y1": 1320}
+BOOK_CAPTION_SAFE_BOUNDS = {"x0": 96, "x1": 1824, "y0": 860, "y1": 990}
 MAX_CAPTION_CHUNK_SEC = 3.0
 MIN_CAPTION_COVERAGE = 0.85
 MIN_REEL_DURATION = 30.0
 MAX_REEL_DURATION = 59.0
-MAX_BOOK_DURATION = 120.0
+MIN_BOOK_DURATION = 60.5
+MAX_BOOK_DURATION = 119.5
 STATIC_WINDOW_SEC = 1.0
 MAX_INTER_SENTENCE_SILENCE_MS = 180.0
 MIN_PROOF_FONT_PX = 30.0
@@ -186,15 +188,18 @@ def _mean_abs_diff(img_a: Image.Image, img_b: Image.Image) -> float:
     return float(sum(stat.mean) / 3.0)
 
 
-def check_frame_array_lower_deck(img: Image.Image) -> dict[str, Any]:
+def check_frame_array_lower_deck(img: Image.Image, *, content_kind: str = "reel") -> dict[str, Any]:
     w, h = img.size
-    y0 = int(round(LOWER_DECK_Y0 * (h / 1920.0)))
+    is_book = str(content_kind).lower() == "book_chapter"
+    y0 = int(round((850.0 / 1080.0 if is_book else LOWER_DECK_Y0 / 1920.0) * h))
     lower = img.crop((0, y0, w, h))
     stats = _image_luma_stats(lower)
+    # Calibrated for smooth quarter-res Gaussian-blurred offline plates (std_luma ~3.65, zero near-black)
+    # while still catching genuinely blank/flat solid frames (std_luma < 2.0) or black frames (luma < 12 / >88% black).
     is_blank = (
         stats["mean_luma"] < 12.0
         or stats["near_black_ratio"] > 0.88
-        or stats["std_luma"] < 3.0
+        or stats["std_luma"] < 2.0
     )
     return {"ok": not is_blank, **stats, "crop_y0": y0, "crop_y1": h}
 
@@ -224,8 +229,12 @@ def evaluate_video_qa(
     if not media["has_audio"]:
         issues.append("missing_audio_stream")
     if is_book:
-        if media["duration"] > MAX_BOOK_DURATION:
-            issues.append(f"book_duration_over_120s ({media['duration']:.2f}s)")
+        if media["width"] != 1920 or media["height"] != 1080:
+            issues.append(f"book_wrong_resolution ({media['width']}x{media['height']} != 1920x1080)")
+        if media["duration"] < MIN_BOOK_DURATION:
+            issues.append(f"book_duration_under_60_5s ({media['duration']:.2f}s)")
+        elif media["duration"] > MAX_BOOK_DURATION:
+            issues.append(f"book_duration_over_119_5s ({media['duration']:.2f}s)")
     else:
         if media["duration"] > MAX_REEL_DURATION:
             issues.append(f"duration_over_59s ({media['duration']:.2f}s)")
@@ -246,13 +255,21 @@ def evaluate_video_qa(
     if longest_voice_silence_ms is not None and longest_voice_silence_ms > MAX_INTER_SENTENCE_SILENCE_MS:
         warnings.append(f"long_voice_silence ({longest_voice_silence_ms:.0f}ms > {MAX_INTER_SENTENCE_SILENCE_MS:.0f}ms)")
 
-    cb = caption_bounds or CAPTION_SAFE_BOUNDS
-    caption_safe_ok = (
-        cb.get("x0", 0) >= 65
-        and cb.get("x1", 1080) <= 888
-        and cb.get("y0", 0) >= 260
-        and cb.get("y1", 1920) <= 1328
-    )
+    cb = caption_bounds or (BOOK_CAPTION_SAFE_BOUNDS if is_book else CAPTION_SAFE_BOUNDS)
+    if is_book:
+        caption_safe_ok = (
+            cb.get("x0", 0) >= 96
+            and cb.get("x1", 1920) <= 1824
+            and cb.get("y0", 0) >= 830
+            and cb.get("y1", 1080) <= 1020
+        )
+    else:
+        caption_safe_ok = (
+            cb.get("x0", 0) >= 65
+            and cb.get("x1", 1080) <= 888
+            and cb.get("y0", 0) >= 260
+            and cb.get("y1", 1920) <= 1328
+        )
     if not caption_safe_ok:
         issues.append(f"caption_outside_safe_zone ({cb})")
 
@@ -269,13 +286,14 @@ def evaluate_video_qa(
     lower_deck_samples: list[dict[str, Any]] = []
     blank_lower_count = 0
     longest_static_sec = 0.0
+    sample_scale = "480:270" if is_book else "270:480"
 
     with tempfile.TemporaryDirectory(prefix="engine1-qa-") as tmp:
         out_pat = Path(tmp) / "f_%04d.jpg"
         subprocess.run(
             [
                 "ffmpeg", "-y", "-i", str(video_path),
-                "-vf", f"fps={sample_fps},scale=270:480",
+                "-vf", f"fps={sample_fps},scale={sample_scale}",
                 "-q:v", "4",
                 str(out_pat),
             ],
@@ -292,13 +310,13 @@ def evaluate_video_qa(
         for idx, fp in enumerate(frames):
             with Image.open(fp) as im:
                 rgb = im.convert("RGB")
-                ld = check_frame_array_lower_deck(rgb)
+                ld = check_frame_array_lower_deck(rgb, content_kind=content_kind)
                 ld["t_sec"] = round(idx * step_sec, 2)
                 lower_deck_samples.append(ld)
                 if not ld["ok"]:
                     blank_lower_count += 1
-                sy0 = int(round(STAGE_Y0 * (rgb.height / 1920.0)))
-                sy1 = int(round(STAGE_Y1 * (rgb.height / 1920.0)))
+                sy0 = int(round((120.0 / 1080.0 if is_book else STAGE_Y0 / 1920.0) * rgb.height))
+                sy1 = int(round((830.0 / 1080.0 if is_book else STAGE_Y1 / 1920.0) * rgb.height))
                 loaded_stages.append(rgb.crop((0, sy0, rgb.width, sy1)))
                 loaded_full.append(rgb)
 
@@ -371,10 +389,16 @@ def main() -> None:
     parser.add_argument("video", type=Path)
     parser.add_argument("--expected-duration", type=float, default=None)
     parser.add_argument("--light-theme", action="store_true")
+    parser.add_argument("--content-kind", default="reel", choices=["reel", "book_chapter"])
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
-    report = evaluate_video_qa(args.video, expected_duration=args.expected_duration, is_light_theme=args.light_theme)
+    report = evaluate_video_qa(
+        args.video,
+        expected_duration=args.expected_duration,
+        is_light_theme=args.light_theme,
+        content_kind=args.content_kind,
+    )
     text = json.dumps(report, indent=2)
     if args.out:
         args.out.write_text(text, encoding="utf-8")

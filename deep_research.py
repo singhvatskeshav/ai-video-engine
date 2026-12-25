@@ -1690,63 +1690,126 @@ def select_duration_tier(topic: str, instructions: str = "", source_count: int =
     return {"tier": tier, **DURATION_TIERS[tier]}
 
 
+ETHICAL_RETENTION_PRINCIPLES = [
+    "1. Curiosity gap — open a genuine unanswered question without clickbait",
+    "2. Pattern interruption — shatter a conventional assumption in the first 3 seconds",
+    "3. Cognitive fluency — plain, sharp language with zero academic jargon",
+    "4. Narrative transportation — pull the listener inside a concrete situation",
+    "5. Emotional contrast — juxtapose comfortable myth vs uncomfortable reality",
+    "6. Zeigarnik effect — open a truthful loop bridging to Chapter N+1",
+    "7. Self-relevance — make the mechanism immediately matter to the viewer's decisions",
+    "8. Memory encoding — compress the lesson into a memorable named Law Card",
+    "9. Verified social proof — cite only real institutional/historical context, never invented stats",
+    "10. Identity & community formation — speak to high-agency thinkers who value evidence",
+    "11. Concrete storytelling — replace abstractions with one vivid historical or business example",
+    "12. Anticipation — telegraph the counter-intuitive twist before revealing it",
+    "13. Clear information sequencing — Cause -> Mechanism -> Twist -> Principle -> Law Card + 24H Move",
+]
+
+BOOK_DOMAIN_DEFAULT_THEMES = {
+    "Business, entrepreneurship and company building": "markets_capital",
+    "Power, strategy, leadership and statecraft": "policy_power",
+    "Wealth, investing and financial intelligence": "markets_capital",
+    "Psychology and behavioural science": "mindset_agency",
+    "Science, technology and artificial intelligence": "infra_tech",
+    "Hidden Shelf — uncommon and high-leverage knowledge": "policy_power",
+}
+
+
 def run_book_chapter_pipeline(
     origin: str,
     token: str,
     job: dict[str, Any],
 ) -> dict[str, Any]:
-    """Knowledge Reel Studio (9:00 PM IST): 6-part 75-110s book chapter breakdown.
+    """Knowledge Reel Studio v5.2 (9:00 PM IST & on-demand): 16:9 6-beat 75-110s breakdown.
 
-    - Whole-Book-First Rule: synthesizes & caches `book_master_map:<book_id>` before Ch N.
-    - Runs at most 1 `basic` Tavily lookup (1 credit) per chapter to prevent hallucinated chapters.
-    - Zero fabricated quotes / zero full-chapter reproduction; original transformative analysis.
+    Clean 3-stage modular handoff:
+    - Stage A: Whole-Book Intelligence (`book_master_map:<book_id>`) — at most 1 basic Tavily lookup when unverified.
+    - Stage B: Chapter Deconstruction + Raw User Context Merge (strictly separates Author Claims vs Editorial Commentary).
+    - Stage C: Deep Logical & Psychological 6-Beat Episode Script (13 ethical principles, 190-255 words, 60.5-119.5s hard bounds).
     """
     book = job.get("book") or {}
     book_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(book.get("id") or "book"))
     chapter_num = max(1, int(job.get("chapter_number") or 1))
+    chapter_title_in = str(job.get("chapter_title") or "").strip()
     title = str(book.get("title") or "").strip()
     author = str(book.get("author") or "").strip()
+    edition = book.get("edition") or None
+    book_domain = str(book.get("domain") or "Business, entrepreneurship and company building").strip()
+    reading_seq = book.get("reading_sequence")
     if not title:
-        raise RuntimeError("No approved book found in book_syllabus. Add one via Telegram 'Add book: ...'.")
-    language = str(job.get("language") or "hinglish").strip().lower()
-    if language not in ("hinglish", "english"):
-        language = "hinglish"
+        raise RuntimeError("No approved book found in book_syllabus. Add one via Telegram or free-form prompt.")
+
+    raw_context = str(job.get("raw_context") or "").strip()[:3200]
+    visual_look_override = str(job.get("visual_look_override") or "").strip()[:180]
+    special_instructions = str(job.get("special_instructions") or "").strip()[:1200]
+    combine_active = bool(job.get("combine_with_active_draft"))
+    active_draft_ctx = job.get("active_draft_context") if combine_active else None
+
+    default_theme = str(book.get("default_theme") or BOOK_DOMAIN_DEFAULT_THEMES.get(book_domain) or "mindset_agency")
+    resolved_theme = str(job.get("resolved_theme") or default_theme).strip()
+    if resolved_theme not in VALID_THEMES:
+        resolved_theme = default_theme if default_theme in VALID_THEMES else "mindset_agency"
+
+    lang_raw = str(job.get("language_override") or job.get("language") or "hinglish").strip().lower()
+    language = "english" if lang_raw == "english" else "hinglish"
 
     tavily_credits = 0
-    routing_log: list[str] = ["deterministic:book_lookup(0)"]
-    # Max 1 basic Tavily lookup (1 credit) to verify real chapter title/concepts
-    chapter_sources: list[dict[str, Any]] = []
-    try:
-        sr = call_worker(origin, token, "tavily-search", {
-            "query": f'"{title}" "{author}" chapter {chapter_num} summary key ideas',
-            "max_results": 4,
-            "search_depth": "basic",
-            "topic": "general",
-        })
-        tavily_credits += 1
-        chapter_sources = sr.get("results") or []
-    except Exception as exc:
-        print(f"Book chapter Tavily lookup skipped ({exc.__class__.__name__})")
+    routing_log: list[str] = ["deterministic:book_isolation_guard(0)"]
 
-    # Whole-Book-First: synthesize or reuse cached book_master_map:<book_id>
+    # Check if chapter title is already verified in syllabus or cached master map
+    known_chapters = list(book.get("chapters") or [])
+    matched_ch = next((c for c in known_chapters if int(c.get("number") or 0) == chapter_num and c.get("title")), None)
     master_map = job.get("book_master_map")
-    if not isinstance(master_map, dict) or not master_map.get("core_thesis"):
-        print(f"Synthesizing Whole-Book Master Map for '{title}' ({author}) on deep_chain...")
+    has_cached_map = isinstance(master_map, dict) and bool(master_map.get("core_thesis"))
+    need_toc_lookup = (not matched_ch) or (not has_cached_map)
+
+    chapter_sources: list[dict[str, Any]] = []
+    if need_toc_lookup:
+        try:
+            sr = call_worker(origin, token, "tavily-search", {
+                "query": f'"{title}" "{author}" table of contents chapter {chapter_num} summary',
+                "max_results": 4,
+                "search_depth": "basic",
+                "topic": "general",
+            })
+            tavily_credits += 1
+            chapter_sources = sr.get("results") or []
+            routing_log.append("tavily_basic:toc_verify(1)")
+        except Exception as exc:
+            print(f"Book chapter Tavily lookup skipped ({exc.__class__.__name__})")
+    else:
+        routing_log.append("cache:verified_chapter(0)")
+
+    # ------------------------------------------------------------------
+    # STAGE A — Whole-Book Intelligence (`book_master_map:<book_id>`)
+    # ------------------------------------------------------------------
+    if not has_cached_map:
+        print(f"Stage A: Synthesizing Whole-Book Master Map for '{title}' ({author})...")
         map_prompt = f"""{CREATOR_PERSONA_PROMPT}
-You are building a Whole-Book Master Map for Knowledge Reel Studio (zero fabricated quotes, original analytical synthesis).
-BOOK: "{title}" by {author} (Edition: {book.get('edition') or 'standard'}, Domain: {book.get('domain') or 'Business'})
-DECLARED CHAPTER COUNT: {book.get('chapter_count') or 'unknown'}
-WEB SNIPPETS (verify real chapter structure, flag uncertainty plainly): {json.dumps(chapter_sources[:4], ensure_ascii=False)}
+You are Stage A (Whole-Book Intelligence) for Knowledge Reel Studio v5.2.
+Zero fabricated quotes, zero invented chapter titles — label any uncertain TOC detail plainly.
+
+BOOK: "{title}" by {author}
+EDITION: {edition or "Unverified / standard"}
+DOMAIN: {book_domain}
+DECLARED CHAPTER COUNT: {book.get('chapter_count') or "unverified"}
+KNOWN CHAPTERS: {json.dumps(known_chapters[:20], ensure_ascii=False)}
+WEB SNIPPETS (1 basic lookup): {json.dumps(chapter_sources[:4], ensure_ascii=False)}
 
 Return STRICT JSON only:
 {{
   "book_id": "{book_id}",
   "title": "{title}",
   "author": "{author}",
+  "domain": "{book_domain}",
   "core_thesis": "1-2 sentence complete thesis of the entire book",
+  "argument_arc": "How the book builds from opening premise to conclusion",
+  "core_frameworks": ["3-6 named mental models or frameworks"],
+  "recurring_examples": ["2-5 recurring historical/business cases used in the book"],
   "core_concepts": ["5-8 core concepts across the book"],
-  "chapter_map": [{{"number": 1, "title": "real or labeled uncertain title", "summary": "1 line"}}],
-  "uncertainty_note": "State plainly if chapter numbering needs verification"
+  "chapter_map": [{{"number": 1, "title": "verified title or labeled uncertain", "summary": "1 line", "connects_to_next": "1 line logic bridge"}}],
+  "uncertainty_note": "State plainly if edition/chapter numbering needs verification"
 }}"""
         master_map = call_worker(origin, token, "gemini", {
             "prompt": map_prompt,
@@ -1754,46 +1817,138 @@ Return STRICT JSON only:
             "response_json": True,
             "max_output_tokens": 4096,
         }, timeout=120).get("parsed") or {}
-        routing_log.append("deep_chain:book_master_map")
+        routing_log.append("deep_chain:stage_a_book_master_map")
     else:
-        routing_log.append("cache:book_master_map(0)")
+        routing_log.append("cache:stage_a_book_master_map(0)")
 
-    # Chapter 6-part episode arc (75-110s ideal, hard ceiling 120.0s, 6 scenes)
+    # Resolve verified chapter title if available
+    ch_title = chapter_title_in or (str(matched_ch.get("title") or "") if matched_ch else "")
+    if not ch_title:
+        for cm in (master_map.get("chapter_map") or []):
+            if int(cm.get("number") or 0) == chapter_num and cm.get("title"):
+                ch_title = str(cm["title"]).strip()
+                break
+
+    # ------------------------------------------------------------------
+    # STAGE B — Chapter Deconstruction + Raw User Context Merge
+    # ------------------------------------------------------------------
+    print(f"Stage B: Deconstructing '{title}' Ch {chapter_num} ({ch_title or 'unverified title'})...")
+    decon_prompt = f"""{CREATOR_PERSONA_PROMPT}
+You are Stage B (Chapter Deconstruction & Context Merge) for Knowledge Reel Studio v5.2.
+Strictly separate the AUTHOR'S CORE ARGUMENTS from KESHAV'S EDITORIAL COMMENTARY.
+Flag uncertain/disputed historical or scientific claims plainly. Zero full-chapter reproduction, zero fabricated verbatim quotes.
+
+BOOK: "{title}" by {author} | CHAPTER {chapter_num}{f': {ch_title}' if ch_title else ''}
+DOMAIN: {book_domain}
+WHOLE-BOOK MASTER MAP (Stage A): {json.dumps(master_map, ensure_ascii=False)}
+USER RAW CONTEXT / NOTES (integrate faithfully if present): {raw_context or "None supplied"}
+USER SPECIAL INSTRUCTIONS: {special_instructions or "None supplied"}
+USER VISUAL LOOK OVERRIDE: {visual_look_override or "None supplied"}
+EXPLICIT ACTIVE NEWS MERGE (ONLY when owner asked): {json.dumps(active_draft_ctx, ensure_ascii=False) if active_draft_ctx else "ISOLATED — DO NOT REFERENCE ANY NEWS DRAFT"}
+WEB SNIPPETS: {json.dumps(chapter_sources[:4], ensure_ascii=False)}
+
+Return STRICT JSON only:
+{{
+  "chapter_title": "{ch_title}",
+  "prior_chapter_callback": "1 line callback if Chapter > 1, else empty string",
+  "next_chapter_bridge": "Truthful Zeigarnik teaser leading to Chapter {chapter_num + 1}",
+  "logical_spine": {{
+    "cause": "",
+    "mechanism": "",
+    "counter_intuitive_twist": "",
+    "psychological_principle": ""
+  }},
+  "author_arguments": ["3-5 distilled arguments made by {author}, non-verbatim"],
+  "editorial_commentary": ["2-4 independent observations, modern limits, or India/global parallels"],
+  "narrative_trap": "Common misreading or belief challenged by this chapter",
+  "key_concepts": ["3-6 crisp concepts"],
+  "transformative_examples": ["1-2 concrete historical or business illustrations (paraphrased, never fabricated quotes)"],
+  "tactical_teaching": {{"name": "Memorable named law/rule", "rule": "1 crisp actionable sentence"}},
+  "execution_move_24h": "One concrete action a listener can run within 24 hours",
+  "disputed_or_uncertain_claims": ["List any disputed empirical claims, survivorship bias, or unverified chapter numbering"]
+}}"""
+    deconstruction = call_worker(origin, token, "gemini", {
+        "prompt": decon_prompt,
+        "mode": "deep",
+        "response_json": True,
+        "max_output_tokens": 4096,
+    }, timeout=120).get("parsed") or {}
+    routing_log.append("deep_chain:stage_b_chapter_deconstruction")
+    resolved_ch_title = str(deconstruction.get("chapter_title") or ch_title or "").strip()
+
+    # ------------------------------------------------------------------
+    # STAGE C — Deep Logical & Psychological 6-Beat Episode Script (16:9, 75-110s)
+    # ------------------------------------------------------------------
+    print(f"Stage C: Writing 6-beat 16:9 script (75-110s, 190-255w, 13 retention principles)...")
+    principles_block = "\n".join(ETHICAL_RETENTION_PRINCIPLES)
     ch_prompt = f"""{CREATOR_PERSONA_PROMPT}
 {format_voice_card_prompt(load_voice_style_card(), language)}
 
-You are writing a 75-110 second (hard ceiling 120s, ~185-245 spoken words across EXACTLY 6 scenes) transformative Book Chapter Breakdown for Knowledge Reel Studio.
-BOOK: "{title}" by {author} — CHAPTER {chapter_num}
-WHOLE-BOOK MASTER MAP: {json.dumps(master_map, ensure_ascii=False)}
-WEB VERIFICATION SNIPPETS: {json.dumps(chapter_sources[:4], ensure_ascii=False)}
-LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari/English `tts_script` if hinglish; crisp English otherwise).
+You are Stage C (Episode Scriptwriter & Widescreen 16:9 Visual Director) for Knowledge Reel Studio v5.2.
+Write a dense, zero-fluff transformative Book Chapter Breakdown for **1920x1080 (16:9 Landscape)** video.
+TARGET DURATION: **75-110 seconds** (HARD BOUNDS: strictly >=60.5s AND <=119.5s).
+TARGET SPOKEN WORDS: **190-255 words** total across EXACTLY 6 beats (sized for ~75-110s after silenceremove + brisk pace).
 
-MANDATORY COPYRIGHT & TRUTHFULNESS GUARD:
-- Original transformative analysis ONLY — zero full-chapter reproduction, zero fabricated verbatim quotes.
-- Clearly separate author's argument ("{author} ka claim hai...") vs editorial commentary ("Real-world caveat...").
-- Flag uncertain chapter numbering or disputed claims plainly.
+BOOK: "{title}" by {author} — CHAPTER {chapter_num}{f': {resolved_ch_title}' if resolved_ch_title else ''}
+DOMAIN: {book_domain}
+VISUAL THEME TO APPLY: {resolved_theme} (User override: {visual_look_override or "domain default"})
+USER SPECIAL INSTRUCTIONS (MUST OBEY): {special_instructions or "None"}
+USER RAW CONTEXT TO RESPECT: {raw_context[:1800] or "None"}
+LANGUAGE: {language} (dual-script Hinglish: Roman Hinglish `spoken_display` + Devanagari/English `tts_script` when hinglish; crisp natural English when english).
 
-MANDATORY 6-SCENE ARC:
-- Scene 1 (0:00-0:05): Hook — shatter a common assumption related to Chapter {chapter_num}.
-- Scene 2 (0:05-0:15): Mystery / Opening question + callback to prior chapter if N>1.
-- Scene 3 (0:15-0:35): Core Concept explained clearly (visual flowchart/comparison explainer).
-- Scene 4 (0:35-0:60): Story / Real-world Example (analogy or stakeholder map).
-- Scene 5 (0:60-0:82): Practical Application — Tactical Law Card (`law_card`) + concrete 24H MOVE.
-- Scene 6 (0:82-1:48): Takeaway + Next-Chapter Bridge (Chapter {chapter_num + 1}) + 1-word binary CTA.
+STAGE B DECONSTRUCTION (use faithfully; keep Author Claims vs Editorial Commentary distinct):
+{json.dumps(deconstruction, ensure_ascii=False)}
+
+13 ETHICAL RETENTION PSYCHOLOGY PRINCIPLES (weave natively into the 6 beats):
+{principles_block}
+
+LOGICAL SPINE: Cause -> Mechanism -> Counter-Intuitive Twist -> Psychological Principle -> Law Card + 24H MOVE.
+
+COPYRIGHT & TRUTHFULNESS GUARDRAILS:
+- Transformative educational analysis ONLY — ZERO full-chapter reproduction, ZERO fabricated verbatim quotes, ZERO false scarcity, ZERO fake authority.
+- Flag uncertain claims plainly.
+- Zero AI clichés ({", ".join(BANNED_CLICHES[:12])}).
+
+EXACT 6 VISUAL BEATS (01/06 .. 06/06):
+- Beat 1 (0:00-0:05) HOOK: Contrarian belief/trap challenged immediately (~18-24 words). Zero academic throat-clearing.
+- Beat 2 (0:05-0:15) MYSTERY & CHAPTER INTRO: Central puzzle + Book/Author/Chapter anchor + callback to prior chapter if Ch > 1 (~28-36 words).
+- Beat 3 (0:15-0:35) CORE CONCEPT: Include `explainer` (`type`: "flowchart", "comparison_bars", "case_timeline", or "stakeholder_map") rendered on 16:9 widescreen split-screen (~40-52 words).
+- Beat 4 (0:35-1:00) STORY / EXAMPLE: Concrete historical or practical illustration; use `explainer` (`analogy_card` or `case_timeline`) OR `article_cutout` only if real source snippet exists (~42-56 words).
+- Beat 5 (1:00-1:22) PRACTICAL APPLICATION: Signature `law_card` explainer (`name` + `rule` + `execution_move_24h`) (~34-46 words).
+- Beat 6 (1:22-1:50) TAKEAWAY & NEXT-CHAPTER BRIDGE: Memorable insight, Zeigarnik teaser for Chapter {chapter_num + 1}, and 1-word binary choice CTA (e.g. Comment 'ZERO' ya 'ONE'!) (~28-40 words).
 
 Return STRICT JSON only:
 {{
   "content_kind": "book_chapter",
-  "pillar_id": 2,
   "book_id": "{book_id}",
+  "book_title": "{title}",
+  "book_author": "{author}",
   "chapter_number": {chapter_num},
-  "visual_theme": "mindset_agency|markets_capital|policy_power|infra_tech|editorial_news",
+  "chapter_title": "{resolved_ch_title}",
+  "domain": "{book_domain}",
+  "visual_theme": "{resolved_theme}",
   "editorial": {{"headline": "", "summary": "", "why_it_matters": "", "limitations": []}},
+  "narrative_trap": "",
+  "signal": "",
+  "untangled_reality": "",
   "tactical_teaching": {{"name": "", "rule": ""}},
   "execution_move_24h": "",
   "self_assessment_cta": "",
-  "cover_config": {{"title": "2-4 WORD BOLD TITLE", "accent_word": "", "tone_badge": "gold", "flux_prompt": ""}},
-  "video_config": {{"format": "reel_1080p", "language": "{language}", "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}", "voice_rate": "+10%", "voice_pitch": "+1Hz", "ambient_audio": true, "brand_handle": "@keshavats.in"}},
+  "cover_config": {{
+    "title": "2-4 WORD BOLD TITLE",
+    "accent_word": "",
+    "tone_badge": "gold",
+    "flux_prompt": "widescreen 16:9 documentary thumbnail background, cinematic lighting, zero text, zero letters, negative space for title"
+  }},
+  "video_config": {{
+    "format": "landscape_1080p",
+    "language": "{language}",
+    "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}",
+    "voice_rate": "+10%",
+    "voice_pitch": "+1Hz",
+    "ambient_audio": true,
+    "brand_handle": "@keshavats.in"
+  }},
   "video_script": [
     {{
       "scene": 1, "time_range": "0:00-0:05",
@@ -1811,30 +1966,53 @@ Return STRICT JSON only:
         "response_json": True,
         "max_output_tokens": 8192,
     }, timeout=180).get("parsed") or {}
-    routing_log.append("deep_chain:chapter_script_6scene")
+    routing_log.append("deep_chain:stage_c_6beat_script")
 
+    # Enforce strict Book Studio metadata & isolation fields
     draft["content_kind"] = "book_chapter"
+    draft["pillar_id"] = None
+    draft["category"] = "book_chapter"
     draft["book_id"] = book_id
+    draft["book_title"] = title
+    draft["book_author"] = author
+    draft["book_edition"] = edition
+    draft["reading_sequence"] = reading_seq
+    draft["domain"] = book_domain
     draft["chapter_number"] = chapter_num
+    draft["chapter_title"] = resolved_ch_title
+    draft["visual_theme"] = resolved_theme
+    draft["raw_context"] = raw_context[:1200]
+    draft["visual_look_override"] = visual_look_override
+    draft["special_instructions"] = special_instructions[:800]
+    draft["author_arguments"] = deconstruction.get("author_arguments") or []
+    draft["editorial_commentary"] = deconstruction.get("editorial_commentary") or []
+    draft["key_concepts"] = deconstruction.get("key_concepts") or master_map.get("core_concepts") or []
+    draft["psychological_principles"] = [p.split(" — ")[0] for p in ETHICAL_RETENTION_PRINCIPLES]
+    draft["transformative_examples"] = deconstruction.get("transformative_examples") or []
+    draft["disputed_claims"] = deconstruction.get("disputed_or_uncertain_claims") or []
+    draft["narrative_trap"] = draft.get("narrative_trap") or deconstruction.get("narrative_trap") or ""
+    if not isinstance(draft.get("tactical_teaching"), dict) or not draft["tactical_teaching"].get("name"):
+        draft["tactical_teaching"] = deconstruction.get("tactical_teaching") or {}
+    draft["execution_move_24h"] = draft.get("execution_move_24h") or deconstruction.get("execution_move_24h") or ""
     draft["book_master_map"] = master_map
     draft["routing_receipt"] = routing_log
     draft["tavily_credits_est"] = tavily_credits
-    print(f"Book Chapter routing receipt: {routing_log} | Tavily credits: ~{tavily_credits}")
+    print(f"Book Chapter v5.2 routing receipt: {routing_log} | Tavily credits: ~{tavily_credits}")
 
     delivered = call_worker(origin, token, "deliver", {
         "draft": draft,
         "sources": chapter_sources,
-        "pillar_id": int(draft.get("pillar_id") or 2),
+        "pillar_id": None,
         "creation_mode": "book_chapter",
         "content_kind": "book_chapter",
         "book_id": book_id,
         "chapter_number": chapter_num,
         "book_master_map": master_map,
         "recency_mode": "deep_research",
-        "recency_label": f"Knowledge Reel Studio · {title} · Ch {chapter_num}",
-        "visual_theme": draft.get("visual_theme", "mindset_agency"),
+        "recency_label": f"Knowledge Book Studio · {title} · Ch {chapter_num}",
+        "visual_theme": resolved_theme,
         "language": language,
-        "runner": "github_book_studio_v5.0",
+        "runner": "github_book_studio_v5.2",
     }, timeout=120)
     return delivered
 
