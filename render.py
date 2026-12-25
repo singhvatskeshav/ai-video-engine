@@ -56,7 +56,7 @@ from html_compositor import (
     render_scene_visual_mp4,
     resolve_theme,
 )
-from qa_gate import evaluate_video_qa, measure_longest_silence_ms
+from qa_gate import evaluate_video_qa, measure_avg_silence_ms, measure_longest_silence_ms
 
 # ---------------------------------------------------------------------------
 # Canvas, Palette (kept for FROZEN cover renderer) & Branding Constants
@@ -80,6 +80,9 @@ GOLD_RGB = (212, 175, 55)
 CRIMSON = (178, 58, 58, 255)
 CRIMSON_RGB = (178, 58, 58)
 
+SPEC_VERSION = "2026-12-25-engine1-v5.3"
+TARGET_ENCODE_MB = 42.0
+TARGET_ENCODE_BYTES = int(TARGET_ENCODE_MB * 1024 * 1024)
 MAX_REEL_SECONDS = 58.5
 MAX_BOOK_SECONDS = 118.5
 END_STAMP_TAIL_SEC = 0.8
@@ -94,8 +97,13 @@ SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
 SARVAM_DEFAULT_MODEL = "bulbul:v4-flash"
 SARVAM_DEFAULT_SPEAKER = "shubh_enhi_banking"
 SARVAM_MAX_CHUNK_CHARS = 2400
-DEFAULT_EDGE_TTS_RATE = "+10%"
-DEFAULT_EDGE_TTS_PITCH = "+1Hz"
+SARVAM_DEFAULT_PACE_REEL = 1.10
+SARVAM_DEFAULT_PACE_BOOK = 1.05
+SARVAM_TEMPERATURE = 0.75
+DEFAULT_EDGE_TTS_RATE_REEL = "+7%"
+DEFAULT_EDGE_TTS_RATE_BOOK = "+4%"
+DEFAULT_EDGE_TTS_RATE = DEFAULT_EDGE_TTS_RATE_REEL
+DEFAULT_EDGE_TTS_PITCH = "+0Hz"
 
 FONT_CACHE: dict[tuple[str, int, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
 
@@ -512,8 +520,14 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
     img = Image.alpha_composite(canvas, scrim)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    pillar_names = {1: "HIDDEN SHIFTS", 2: "LEVERAGE & STRATEGY", 3: "PSYCHOLOGY & HABITS"}
-    eyebrow = pillar_names.get(int(draft.get("pillar_id") or 1), "INTELLIGENCE BRIEF")
+    niche_eyebrows = {
+        "automation_edge": "AUTOMATION EDGE",
+        "capital_code": "CAPITAL CODE",
+        "hidden_library": "HIDDEN LIBRARY",
+    }
+    pillar_names = {1: "AUTOMATION EDGE", 2: "CAPITAL CODE", 3: "HIDDEN LIBRARY"}
+    niche_key = str(draft.get("niche") or "").strip().lower()
+    eyebrow = niche_eyebrows.get(niche_key) or pillar_names.get(int(draft.get("pillar_id") or 1), "INTELLIGENCE BRIEF")
     brand = str((draft.get("video_config") or {}).get("brand_handle") or "").strip().upper()
     eyebrow_text = f"{brand}  ·  {eyebrow}" if brand else eyebrow
 
@@ -559,7 +573,85 @@ BROLL_STOP_WORDS = {
     "subtle", "soft", "rich", "style", "theme", "gold", "brass", "crimson", "slate",
     "parchment", "espresso", "ochre", "blueprint", "light", "bright", "ultra", "4k", "hd",
 }
-BROLL_GENERIC_FALLBACKS = ("finance", "office", "business", "city", "technology")
+BROLL_GENERIC_FALLBACKS = ("architecture", "office", "business", "city", "technology")
+
+NICHE_BROLL_DEFAULTS: dict[str, list[str]] = {
+    "automation_edge": [
+        "dark server room",
+        "terminal code",
+        "abstract blueprint",
+        "robotics",
+    ],
+    "capital_code": [
+        "financial district skyline",
+        "dark trading glass",
+        "city architecture",
+        "corporate boardroom",
+    ],
+    "hidden_library": [
+        "candlelit library",
+        "antique books",
+        "chess pieces",
+        "architectural shadows",
+        "parchment",
+    ],
+}
+
+BROLL_NEGATIVE_KEYWORDS: set[str] = {
+    "fruit", "fruits", "apple", "apples", "kiwi", "orange", "banana", "mango", "berry",
+    "berries", "strawberry", "pineapple", "lemon", "grape", "melon", "food", "cooking",
+    "kitchen", "recipe", "chef", "salad", "pizza", "burger", "cake", "dessert", "vegetable",
+    "beach", "vacation", "resort", "party", "club", "dance", "dancing", "pet", "pets",
+    "dog", "dogs", "cat", "cats", "puppy", "kitten", "wedding", "makeup", "fashion",
+    "toddler", "cartoon", "meme", "funny", "prank", "icecream", "smoothie",
+}
+_BROLL_NEG_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(k) for k in sorted(BROLL_NEGATIVE_KEYWORDS)) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_broll_hit_allowed(title: str = "", tags: Any = None, description: str = "", url: str = "") -> bool:
+    """Reject off-topic or novelty stock clips (fruit/apple/kiwi/food/beach/pets/party)."""
+    tag_str = " ".join(str(t) for t in tags) if isinstance(tags, (list, tuple, set)) else str(tags or "")
+    blob = f"{title} {tag_str} {description} {url}"
+    return _BROLL_NEG_RE.search(blob) is None
+
+
+def build_broll_queries(query: str, niche: str = "") -> list[str]:
+    """Combine cleaned scene query with niche-matched editorial atmospheric fallbacks."""
+    base = _simplify_query(query)
+    niche_key = str(niche or "").strip().lower()
+    if niche_key in NICHE_BROLL_DEFAULTS:
+        # Filter out any query term that trips the negative-keyword filter
+        cleaned = [q for q in base if is_broll_hit_allowed(q)]
+        merged = cleaned[:3] + NICHE_BROLL_DEFAULTS[niche_key]
+        return list(dict.fromkeys(q.strip() for q in merged if q.strip()))
+    return [q for q in base if is_broll_hit_allowed(q)] or ["city architecture"]
+
+
+def enhance_broll_layer(src_path: Path, dst_path: Path, *, is_video: bool) -> Path:
+    """Apply subtle unsharp + cinematic film grain + yuv420p strictly on background B-roll layers ONLY."""
+    try:
+        vf = "unsharp=3:3:0.28:3:3:0.0,noise=alls=4:allf=t+u,format=yuv420p"
+        if is_video:
+            run([
+                "ffmpeg", "-y", "-i", str(src_path),
+                "-vf", vf,
+                "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(dst_path),
+            ], timeout=90)
+        else:
+            run([
+                "ffmpeg", "-y", "-i", str(src_path),
+                "-vf", "unsharp=3:3:0.28:3:3:0.0,noise=alls=4:allf=t+u",
+                str(dst_path),
+            ], timeout=45)
+        if dst_path.exists() and dst_path.stat().st_size > 10_000:
+            return dst_path
+    except Exception as exc:
+        print(f"B-roll enhance skipped ({exc.__class__.__name__}) — using raw layer.")
+    return src_path
 
 
 def _simplify_query(query: str) -> list[str]:
@@ -589,14 +681,23 @@ def _simplify_query(query: str) -> list[str]:
     return list(dict.fromkeys(c.strip() for c in candidates if c.strip()))
 
 
-def coverr_background(query: str, destination: Path, clip_offset: int = 0, used_ids: set[str] | None = None) -> bool:
+def coverr_background(
+    query: str,
+    destination: Path,
+    clip_offset: int = 0,
+    used_ids: set[str] | None = None,
+    *,
+    niche: str = "",
+    is_landscape: bool = False,
+) -> bool:
     api_key = os.getenv("COVERR_API_KEY", "").strip()
     if not api_key:
         print("B-roll [Coverr]: skipped (COVERR_API_KEY unset)")
         return False
 
-    for q in _simplify_query(query):
-        params = {"query": q[:140], "page_size": 8, "urls": "true", "filter": "is_premium:false,is_vertical:true"}
+    orient_filter = "is_vertical:false" if is_landscape else "is_vertical:true"
+    for q in build_broll_queries(query, niche=niche):
+        params = {"query": q[:140], "page_size": 10, "urls": "true", "filter": f"is_premium:false,{orient_filter}"}
         try:
             resp = requests.get("https://api.coverr.co/videos", params=params, headers={"x-api-key": api_key}, timeout=18)
             if not resp.ok:
@@ -612,11 +713,17 @@ def coverr_background(query: str, destination: Path, clip_offset: int = 0, used_
                 continue
             ordered = hits[clip_offset % len(hits):] + hits[:clip_offset % len(hits)]
             for video in ordered:
-                vid_id = str(video.get("id") or video.get("title") or "")
-                if used_ids is not None and vid_id and vid_id in used_ids and len(hits) > 1:
-                    continue
+                vid_title = str(video.get("title") or "")
+                vid_desc = str(video.get("description") or "")
+                vid_tags = video.get("tags") or []
+                vid_id = str(video.get("id") or vid_title or "")
                 url = (video.get("urls") or {}).get("mp4_download") or (video.get("urls") or {}).get("mp4")
                 if not url:
+                    continue
+                if not is_broll_hit_allowed(vid_title, vid_tags, vid_desc, str(url)):
+                    print(f"B-roll [Coverr]: rejected off-topic clip '{vid_title}' (negative-keyword guard)")
+                    continue
+                if used_ids is not None and vid_id and vid_id in used_ids and len(hits) > 1:
                     continue
                 with requests.get(url, stream=True, timeout=45) as dl:
                     dl.raise_for_status()
@@ -627,34 +734,35 @@ def coverr_background(query: str, destination: Path, clip_offset: int = 0, used_
                 if destination.exists() and destination.stat().st_size > 80_000:
                     if used_ids is not None and vid_id:
                         used_ids.add(vid_id)
-                    print(f"B-roll [Coverr]: selected '{video.get('title', 'stock')}'")
+                    print(f"B-roll [Coverr]: selected '{vid_title or 'stock'}'")
                     return True
         except requests.RequestException as exc:
             print(f"B-roll [Coverr]: query='{q}' failed ({exc.__class__.__name__})")
     return False
 
 
-def pexels_background(query: str, destination: Path, clip_offset: int = 0) -> bool:
+def pexels_background(query: str, destination: Path, clip_offset: int = 0, *, niche: str = "", is_landscape: bool = False) -> bool:
     api_key = os.getenv("PEXELS_API_KEY", "").strip()
     if not api_key:
         return False
     try:
+        q = build_broll_queries(query, niche=niche)[0]
         resp = requests.get(
             "https://api.pexels.com/videos/search",
-            params={"query": query[:80], "orientation": "portrait", "per_page": 6},
+            params={"query": q[:80], "orientation": "landscape" if is_landscape else "portrait", "per_page": 8},
             headers={"Authorization": api_key},
             timeout=15,
         )
         if not resp.ok:
             print(f"B-roll [Pexels]: HTTP {resp.status_code}")
             return False
-        videos = resp.json().get("videos") or []
+        videos = [v for v in (resp.json().get("videos") or []) if is_broll_hit_allowed(str(v.get("url") or ""))]
         if not videos:
             return False
         vid = videos[clip_offset % len(videos)]
         files = sorted(
-            [f for f in (vid.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("height", 0) >= 960],
-            key=lambda x: abs(int(x.get("width") or 1080) - 1080),
+            [f for f in (vid.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("height", 0) >= 720],
+            key=lambda x: abs(int(x.get("width") or (1920 if is_landscape else 1080)) - (1920 if is_landscape else 1080)),
         )
         if not files:
             return False
@@ -668,19 +776,20 @@ def pexels_background(query: str, destination: Path, clip_offset: int = 0) -> bo
     return False
 
 
-def pixabay_background(query: str, destination: Path, clip_offset: int = 0) -> tuple[bool, bool]:
+def pixabay_background(query: str, destination: Path, clip_offset: int = 0, *, niche: str = "") -> tuple[bool, bool]:
     """Optional Pixabay video/photo fallback. Returns (ok, is_video)."""
     api_key = os.getenv("PIXABAY_API_KEY", "").strip()
     if not api_key:
         return False, False
     try:
+        q = build_broll_queries(query, niche=niche)[0]
         resp = requests.get(
             "https://pixabay.com/api/videos/",
-            params={"key": api_key, "q": query[:80], "per_page": 5, "safesearch": "true"},
+            params={"key": api_key, "q": q[:80], "per_page": 8, "safesearch": "true"},
             timeout=15,
         )
         if resp.ok:
-            hits = resp.json().get("hits") or []
+            hits = [h for h in (resp.json().get("hits") or []) if is_broll_hit_allowed(tags=h.get("tags"), url=str(h.get("pageURL") or ""))]
             if hits:
                 v = hits[clip_offset % len(hits)]
                 link = ((v.get("videos") or {}).get("medium") or {}).get("url") or ((v.get("videos") or {}).get("large") or {}).get("url")
@@ -695,8 +804,8 @@ def pixabay_background(query: str, destination: Path, clip_offset: int = 0) -> t
     return False, False
 
 
-def wikimedia_archival_image(query: str, destination: Path) -> bool:
-    for q in _simplify_query(query):
+def wikimedia_archival_image(query: str, destination: Path, *, niche: str = "") -> bool:
+    for q in build_broll_queries(query, niche=niche):
         try:
             resp = requests.get(
                 "https://commons.wikimedia.org/w/api.php",
@@ -711,7 +820,7 @@ def wikimedia_archival_image(query: str, destination: Path) -> bool:
                     "iiprop": "url|size|mime",
                     "iiurlwidth": 1600,
                 },
-                headers={"User-Agent": "AIVideoEngine1/4.0 (editorial documentary fallback)"},
+                headers={"User-Agent": "AIVideoEngine1/5.3 (editorial documentary fallback)"},
                 timeout=12,
             )
             if not resp.ok:
@@ -723,6 +832,8 @@ def wikimedia_archival_image(query: str, destination: Path) -> bool:
                 mime = str(info.get("mime") or "")
                 w, h = int(info.get("width") or 0), int(info.get("height") or 0)
                 img_url = str(info.get("thumburl") or info.get("url") or "")
+                if not is_broll_hit_allowed(str(page.get("title") or ""), url=img_url):
+                    continue
                 if not img_url or ("jpeg" not in mime and "png" not in mime) or w < 900 or h < 600:
                     continue
                 r = requests.get(img_url, headers={"User-Agent": DESKTOP_UA}, timeout=15)
@@ -1534,11 +1645,11 @@ def trim_internal_silences(
     src_mp3: Path,
     dst_mp3: Path,
     *,
-    max_silence_sec: float = 0.06,
-    keep_breath_sec: float = 0.06,
+    max_silence_sec: float = 0.14,
+    keep_breath_sec: float = 0.12,
 ) -> tuple[Path, list[tuple[float, float]]]:
-    """Aggressively strip edge + internal dead-air pauses down to crisp 0.08-0.12s micro-beats with 8ms fades."""
-    spans = detect_silence_intervals(src_mp3, noise_db="-38dB", min_dur=0.10)
+    """Mode-specific natural breathing trim with 8ms fades (Reels: 0.10-0.14s · Books: 0.22-0.32s, never <180ms)."""
+    spans = detect_silence_intervals(src_mp3, noise_db="-38dB", min_dur=max(0.10, keep_breath_sec))
     try:
         raw_d = probe_duration(src_mp3)
         af = (
@@ -1653,17 +1764,19 @@ def chunk_text_sentence_safe(text: str, max_chars: int = SARVAM_MAX_CHUNK_CHARS)
     return chunks
 
 
-def build_sarvam_payload(text: str, language: str) -> dict[str, Any]:
-    """Exact Sarvam AI bulbul:v4-flash REST payload contract (no SSML, real bool enable_preprocessing)."""
+def build_sarvam_payload(text: str, language: str, *, is_book: bool = False) -> dict[str, Any]:
+    """Exact Sarvam AI bulbul:v4-flash REST payload contract (no SSML, real bool enable_preprocessing, humanized cadence)."""
     lang_code = "en-IN" if language == "english" else "hi-IN"
     speaker = os.getenv("SARVAM_SPEAKER", SARVAM_DEFAULT_SPEAKER).strip() or SARVAM_DEFAULT_SPEAKER
     # Reject legacy v3 short speaker names that trigger HTTP 400 on bulbul:v4-flash
     if "_enhi_" not in speaker and "_hi_" not in speaker and "_en_" not in speaker and speaker.count("_") < 2:
         speaker = SARVAM_DEFAULT_SPEAKER
+    default_pace = SARVAM_DEFAULT_PACE_BOOK if is_book else SARVAM_DEFAULT_PACE_REEL
     try:
-        pace = max(0.5, min(2.0, float(os.getenv("SARVAM_PACE", "1.10").strip() or "1.10")))
+        env_pace = os.getenv("SARVAM_PACE", "").strip()
+        pace = max(0.5, min(2.0, float(env_pace) if env_pace else default_pace))
     except ValueError:
-        pace = 1.10
+        pace = default_pace
     try:
         pitch = max(-1.0, min(1.0, float(os.getenv("SARVAM_PITCH", "0.0").strip() or "0.0")))
     except ValueError:
@@ -1677,7 +1790,7 @@ def build_sarvam_payload(text: str, language: str) -> dict[str, Any]:
         "enable_preprocessing": True,
         "pace": round(pace, 2),
         "pitch": round(pitch, 2),
-        "temperature": 0.70,
+        "temperature": SARVAM_TEMPERATURE,
     }
     dict_id = os.getenv("SARVAM_DICT_ID", "").strip()
     if re.fullmatch(r"p_[0-9a-fA-F]{8}", dict_id):
@@ -1685,7 +1798,7 @@ def build_sarvam_payload(text: str, language: str) -> dict[str, Any]:
     return payload
 
 
-def synthesize_sarvam_tts(text: str, language: str, destination: Path) -> tuple[bool, str]:
+def synthesize_sarvam_tts(text: str, language: str, destination: Path, *, is_book: bool = False) -> tuple[bool, str]:
     """Primary Hinglish TTS when SARVAM_API_KEY env var is set (Bulbul v4 Flash, <=2400-char chunking)."""
     api_key = os.getenv("SARVAM_API_KEY", "").strip()
     if not api_key:
@@ -1695,11 +1808,11 @@ def synthesize_sarvam_tts(text: str, language: str, destination: Path) -> tuple[
     if not chunks:
         return False, "empty"
 
-    speaker = build_sarvam_payload("x", language)["speaker"]
+    speaker = build_sarvam_payload("x", language, is_book=is_book)["speaker"]
     wav_parts: list[Path] = []
     try:
         for ci, chunk in enumerate(chunks):
-            payload = build_sarvam_payload(chunk, language)
+            payload = build_sarvam_payload(chunk, language, is_book=is_book)
             resp = requests.post(
                 SARVAM_TTS_URL,
                 json=payload,
@@ -1741,10 +1854,12 @@ async def make_voice_with_timings(
     pitch: str,
     language: str,
     destination: Path,
+    *,
+    is_book: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Synthesize speech using Sarvam (if key set) -> edge-tts (₹0 default) -> gTTS."""
+    """Synthesize speech using Sarvam (if key set) -> edge-tts (₹0 default, +4% book / +7% reel) -> gTTS."""
     prepared_tts = preprocess_tts_script(tts_text)
-    ok, sarvam_label = synthesize_sarvam_tts(prepared_tts, language, destination)
+    ok, sarvam_label = synthesize_sarvam_tts(prepared_tts, language, destination, is_book=is_book)
     if ok:
         dur = probe_duration(destination)
         return sarvam_label, estimate_word_timings(display_text or tts_text, dur)
@@ -1801,59 +1916,78 @@ async def make_voice_with_timings(
 # 5. Concat, Compression & Patch Bundle Cache (retention-days: 3 GitHub Artifact)
 # ---------------------------------------------------------------------------
 
-def compute_safe_video_bitrate_kbps(duration: float, *, target_bytes: int = MAX_TELEGRAM_BYTES, audio_kbps: int = 128) -> int:
-    """Dynamically cap H.264 bitrate so even 120s 1080x1920 Book Chapters stay <=44 MB."""
+def compute_safe_video_bitrate_kbps(
+    duration: float,
+    *,
+    target_bytes: int = TARGET_ENCODE_BYTES,
+    audio_kbps: int = 192,
+    is_book: bool = False,
+) -> int:
+    """v5.3 duration-aware video maxrate targeting <=42.0 MB (2 MB buffer under 44.0 MB Telegram cap).
+
+    Formula: max_video_kbps = floor((target_mb * 8192) / duration_sec) - audio_kbps
+    - 9:16 Reels (30-59s): clamped to [3500, 7000] kbps
+    - 16:9 Book Videos (60.5-119.5s): clamped to [2800, 4800] kbps
+    """
     safe_dur = max(1.0, float(duration))
-    total_kbps = int((target_bytes * 8 * 0.94) / safe_dur / 1000)
-    return max(700, min(2600, total_kbps - audio_kbps))
+    target_mb = float(target_bytes) / (1024.0 * 1024.0)
+    raw_max = int(math.floor((target_mb * 8192.0) / safe_dur)) - int(audio_kbps)
+    if is_book:
+        return max(2800, min(4800, raw_max)) if safe_dur <= 120.0 else max(1800, raw_max)
+    return max(3500, min(7000, raw_max)) if safe_dur <= 62.0 else max(1800, raw_max)
 
 
 def concatenate_scenes(scenes: list[Path], output: Path, work_dir: Path, *, is_book: bool = False) -> int:
     list_file = work_dir / "concat.txt"
     list_file.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in scenes), encoding="utf-8")
     est_dur = sum(probe_duration(p) for p in scenes)
-    target_v_kbps = compute_safe_video_bitrate_kbps(est_dur, target_bytes=MAX_TELEGRAM_BYTES, audio_kbps=128)
+    max_v_kbps = compute_safe_video_bitrate_kbps(est_dur, target_bytes=TARGET_ENCODE_BYTES, audio_kbps=192, is_book=is_book)
     if is_book:
-        # 16:9 Book Studio contract: H.264 High Profile, yuv420p, BT.709, +faststart, AAC-LC 48 kHz stereo
+        # 16:9 Book Studio broadcast contract: CRF 18, medium, High@4.2, strict yuv420p TV range, BT.709, +faststart, AAC-LC 48 kHz 192k
         v_flags = [
-            "-vf", "format=yuv420p",
-            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.1",
-            "-crf", "21", "-pix_fmt", "yuv420p",
+            "-vf", "scale=in_range=auto:out_range=tv,format=yuv420p",
             "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-            "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.18)}k", "-bufsize", f"{target_v_kbps * 2}k",
+            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.2",
+            "-crf", "18", "-pix_fmt", "yuv420p",
+            "-maxrate", f"{max_v_kbps}k", "-bufsize", f"{max_v_kbps * 2}k",
         ]
-        a_flags = ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
+        a_flags = ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
     else:
+        # 9:16 Reels broadcast contract: CRF 18, medium, High@4.2, strict yuv420p TV range, +faststart, AAC 44.1 kHz 192k
         v_flags = [
-            "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p",
-            "-b:v", f"{target_v_kbps}k", "-maxrate", f"{int(target_v_kbps * 1.18)}k", "-bufsize", f"{target_v_kbps * 2}k",
+            "-vf", "scale=in_range=auto:out_range=tv,format=yuv420p",
+            "-color_range", "tv",
+            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.2",
+            "-crf", "18", "-pix_fmt", "yuv420p",
+            "-maxrate", f"{max_v_kbps}k", "-bufsize", f"{max_v_kbps * 2}k",
         ]
-        a_flags = ["-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2"]
+        a_flags = ["-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2"]
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
         *v_flags, *a_flags, "-movflags", "+faststart", str(output),
-    ], timeout=300)
+    ], timeout=360)
     if output.stat().st_size > MAX_TELEGRAM_BYTES:
         duration = probe_duration(output)
-        tight_kbps = compute_safe_video_bitrate_kbps(duration, target_bytes=MAX_TELEGRAM_BYTES, audio_kbps=96)
+        tight_mb = float(TARGET_ENCODE_BYTES) / (1024.0 * 1024.0)
+        tight_kbps = max(1400, int(math.floor((tight_mb * 8192.0) / max(1.0, duration))) - 128)
         reencoded = work_dir / "video-compressed.mp4"
         ar = "48000" if is_book else "44100"
         prof_flags = (
-            ["-profile:v", "high", "-level", "4.1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
-            if is_book else []
+            ["-profile:v", "high", "-level", "4.2", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
+            if is_book else ["-profile:v", "high", "-level", "4.2"]
         )
         run([
             "ffmpeg", "-y", "-i", str(output),
             "-c:v", "libx264", "-preset", "medium", *prof_flags,
             "-b:v", f"{tight_kbps}k",
-            "-maxrate", f"{int(tight_kbps * 1.12)}k",
+            "-maxrate", f"{int(tight_kbps * 1.08)}k",
             "-bufsize", f"{tight_kbps * 2}k",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ar", ar, "-ac", "2",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ar", ar, "-ac", "2",
             "-movflags", "+faststart", str(reencoded),
-        ], timeout=300)
+        ], timeout=360)
         shutil.move(str(reencoded), str(output))
         return tight_kbps
-    return target_v_kbps
+    return max_v_kbps
 
 
 def parse_patch_scene_indices(patch_scenes: str | None, patch_range: str | None, scene_durations: list[float]) -> set[int]:
@@ -1881,8 +2015,18 @@ def parse_patch_scene_indices(patch_scenes: str | None, patch_range: str | None,
 # 6. FROZEN: Clean 3-Part Telegram Delivery Pack (DO NOT MODIFY structure)
 # ---------------------------------------------------------------------------
 
+def _strip_banned_cta_text(text: str) -> str:
+    s = str(text or "")
+    for pat in (
+        r"\bfollow\s+me\b", r"\bfollow\s+for\s+more\b", r"\blike\s+and\s+subscribe\b",
+        r"\bsubscribe\s+karo\b", r"\blike\s+karo\b", r"\bshare\s+karo\b",
+    ):
+        s = re.sub(pat, "", s, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
-    """Dedicated Book Studio Message 3/3 Publishing Pack (zero news/recency tags; Pillar pack untouched)."""
+    """Dedicated Hidden Library 16:9 Book Publishing Pack (zero news tags, clean PINNED COMMENT block)."""
     editorial = draft.get("editorial") or {}
     meta = draft.get("social_metadata") or {}
     book_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "Book").strip()
@@ -1890,28 +2034,29 @@ def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
     ch_num = int(draft.get("chapter_number") or 1)
     ch_title = str(draft.get("chapter_title") or editorial.get("headline") or f"Chapter {ch_num}").strip()
     series_title = f"Ch {ch_num}: {ch_title} | {book_title}"
-    summary = str(meta.get("caption") or editorial.get("summary") or "").strip()
+    summary = _strip_banned_cta_text(str(meta.get("caption") or editorial.get("summary") or ""))
     next_hook = str(
         draft.get("next_chapter_teaser")
         or (draft.get("book_master_map") or {}).get("next_chapter_teaser")
         or f"Next episode: Chapter {ch_num + 1} of {book_title} — how the framework scales into real execution."
     ).strip()
 
-    # Extract 1-word binary CTA from Beat 6 if present
+    # Extract topic-specific 1-word binary CTA from Beat 6 if present
     last_spoken = str((draft.get("video_script") or [{}])[-1].get("spoken_display") or "")
     cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", last_spoken)
     cta_line = (
         f"Comment 1 word below: '{cta_pair[0]}' or '{cta_pair[1]}'."
         if len(cta_pair) >= 2
-        else str(draft.get("self_assessment_cta") or "Comment 1 word with your biggest takeaway from this chapter.").strip()
+        else _strip_banned_cta_text(str(draft.get("self_assessment_cta") or "Comment 1 word with your biggest takeaway from this chapter."))
     )
+    pinned = _strip_banned_cta_text(str(meta.get("pinned_comment") or f"{cta_line} Why would you pick that side?"))
 
     news_tag_ban = {"breakingnews", "latestnews", "dailynews", "news", "indianews", "trendingnews", "currentaffairs", "today"}
     raw_tags = [re.sub(r"[^A-Za-z0-9_]", "", str(t).lstrip("#")) for t in (meta.get("tags") or [])]
     tags = [t for t in raw_tags if t and t.lower() not in news_tag_ban][:7]
     if not tags:
         book_tag = re.sub(r"[^A-Za-z0-9]", "", book_title)[:24] or "BookSummary"
-        tags = [book_tag, "BookBreakdown", "MentalModels", "StrategyBooks", "NonFiction", "DeepLearning"]
+        tags = [book_tag, "HiddenLibrary", "BookBreakdown", "MentalModels", "StrategyBooks", "NonFiction"]
     hashtags = " ".join(f"#{t}" for t in tags[:7])
 
     caption_parts = [
@@ -1928,7 +2073,7 @@ def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
     caption_full = "\n".join(x for x in caption_parts if x is not None).strip()
 
     lines = [
-        "COPY-READY BOOK PUBLISHING PACK (16:9 SERIES)",
+        "COPY-READY BOOK PUBLISHING PACK (THE HIDDEN LIBRARY · 16:9)",
         "",
         f"SERIES EPISODE TITLE:\n{series_title}",
         "",
@@ -1938,7 +2083,7 @@ def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
         "",
         f"BOOK-SERIES HASHTAGS:\n{hashtags}",
         "",
-        f"PINNED COMMENT (BINARY CTA):\n{meta.get('pinned_comment') or cta_line}",
+        f"PINNED COMMENT:\n{pinned}",
     ]
     return "\n".join(lines)[:3900]
 
@@ -1948,12 +2093,20 @@ def build_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
         return build_book_publishing_pack(draft, coverr_used)
     editorial = draft.get("editorial") or {}
     meta = draft.get("social_metadata") or {}
+    niche_label = str(draft.get("niche_label") or draft.get("niche") or "INTELLIGENCE REEL").upper()
     title = str(meta.get("youtube_title") or editorial.get("headline") or "Intelligence Reel").strip()
-    caption = str(meta.get("caption") or editorial.get("summary") or "").strip()
+    caption = _strip_banned_cta_text(str(meta.get("caption") or editorial.get("summary") or ""))
     tags = [re.sub(r"[^A-Za-z0-9_]", "", str(t).lstrip("#")) for t in (meta.get("tags") or [])]
     tags = [t for t in tags if t][:7]
-    hashtags = " ".join(f"#{t}" for t in tags) if tags else "#Strategy #SystemsThinking #India #AI #Mindset"
-    pinned = str(meta.get("pinned_comment") or "Which link in this chain matters most right now? Share sources below.").strip()
+    hashtags = " ".join(f"#{t}" for t in tags) if tags else "#AutomationEdge #CapitalCode #SystemsThinking #India #AI"
+    last_spoken = str((draft.get("video_script") or [{}])[-1].get("spoken_display") or "")
+    cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", last_spoken)
+    fallback_pinned = (
+        f"Honest poll: '{cta_pair[0]}' or '{cta_pair[1]}'? Reply with 1 word and your biggest reason."
+        if len(cta_pair) >= 2
+        else "What is the one point here you disagree with? Drop 1 line below."
+    )
+    pinned = _strip_banned_cta_text(str(meta.get("pinned_comment") or fallback_pinned))
 
     sources = (draft.get("verification") or {}).get("sources") or []
     source_credit = ""
@@ -1973,7 +2126,7 @@ def build_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
     )
 
     lines = [
-        "COPY-READY PUBLISHING PACK",
+        f"COPY-READY PUBLISHING PACK ({niche_label})",
         "",
         f"SHORTS TITLE:\n{title}",
         "",
@@ -2127,8 +2280,13 @@ def render(
     voice_id = str(video_cfg.get("voice_id") or default_voice).strip()
     if language == "hinglish" and voice_id == "en-US-AndrewMultilingualNeural":
         voice_id = "hi-IN-MadhurNeural"
-    rate = sanitize_rate(video_cfg.get("voice_rate"))
-    pitch = sanitize_pitch(video_cfg.get("voice_pitch"))
+    niche_id = str(draft.get("niche") or ("hidden_library" if is_book else ("capital_code" if pillar_id == 2 else "automation_edge"))).strip().lower()
+    raw_rate = str(video_cfg.get("voice_rate") or "").strip()
+    if not raw_rate or (is_book and raw_rate == "+10%") or (not is_book and raw_rate == "+2%"):
+        rate = DEFAULT_EDGE_TTS_RATE_BOOK if is_book else DEFAULT_EDGE_TTS_RATE_REEL
+    else:
+        rate = sanitize_rate(raw_rate)
+    pitch = sanitize_pitch(video_cfg.get("voice_pitch") or DEFAULT_EDGE_TTS_PITCH)
     ambient_audio = bool(video_cfg.get("ambient_audio", True))
 
     fallback_log: list[str] = []
@@ -2229,16 +2387,19 @@ def render(
                 tts_engines_used.append(f"s{idx}:cached")
                 print(f"Scene {idx} TTS [cached]: {dur:.2f}s | {len(timings)} marks")
             else:
-                backend, timings = asyncio.run(make_voice_with_timings(tts_txt, display_txt, voice_id, rate, pitch, language, vp_untrimmed))
+                backend, timings = asyncio.run(make_voice_with_timings(tts_txt, display_txt, voice_id, rate, pitch, language, vp_untrimmed, is_book=is_book))
                 raw_untrim_dur = probe_duration(vp_untrimmed)
-                _, removed_spans = trim_internal_silences(vp_untrimmed, vp, max_silence_sec=0.06, keep_breath_sec=0.06)
+                # Mode-specific natural human breathing pauses (Reels: 0.10-0.14s · Books: 0.22-0.32s, never <180ms!)
+                max_sil = 0.32 if is_book else 0.14
+                keep_br = 0.24 if is_book else 0.12
+                _, removed_spans = trim_internal_silences(vp_untrimmed, vp, max_silence_sec=max_sil, keep_breath_sec=keep_br)
                 dur = probe_duration(vp)
                 if raw_untrim_dur > 0.4 and abs(dur - raw_untrim_dur) > 0.03:
-                    timings = remap_timings_after_trim(timings, removed_spans, keep_breath_sec=0.06, new_duration=dur)
+                    timings = remap_timings_after_trim(timings, removed_spans, keep_breath_sec=keep_br, new_duration=dur)
                     if len(timings) < max(3, int(len(re.findall(r"\S+", display_txt)) * 0.6)):
                         timings = estimate_word_timings(display_txt, dur)
                 tts_engines_used.append(f"s{idx}:{backend}")
-                print(f"Scene {idx} TTS [{backend}]: {raw_untrim_dur:.2f}s -> {dur:.2f}s trimmed ({len(removed_spans)} gaps) | {len(timings)} aligned words")
+                print(f"Scene {idx} TTS [{backend}]: {raw_untrim_dur:.2f}s -> {dur:.2f}s trimmed (keep={keep_br:.2f}s, {len(removed_spans)} gaps) | {len(timings)} aligned words")
             scene_audio_raw.append((vp, dur, timings))
             tail = END_STAMP_TAIL_SEC if idx == n_scenes else 0.14
             total_raw_dur += dur + tail
@@ -2253,6 +2414,7 @@ def render(
         per_scene_timings: dict[str, list[dict[str, Any]]] = {}
         final_voice_paths: list[Path] = []
         longest_voice_silence_ms = 0.0
+        avg_pause_samples: list[float] = []
         for idx in range(1, n_scenes + 1):
             raw_vp, raw_dur, raw_t = scene_audio_raw[idx - 1]
             tail = END_STAMP_TAIL_SEC if idx == n_scenes else 0.12
@@ -2267,11 +2429,15 @@ def render(
                 dur = max(3.0, raw_dur + tail)
                 t_adj = raw_t
             gap_ms = measure_longest_silence_ms(vp_use, noise_db="-38dB", min_dur=0.08)
+            avg_ms = measure_avg_silence_ms(vp_use, noise_db="-38dB", min_dur=0.08)
+            if avg_ms > 0:
+                avg_pause_samples.append(avg_ms)
             if gap_ms > longest_voice_silence_ms:
                 longest_voice_silence_ms = gap_ms
             scene_durations.append(round(dur, 3))
             per_scene_timings[f"scene_{idx}"] = t_adj
             final_voice_paths.append(vp_use)
+        avg_sentence_pause_ms = round(sum(avg_pause_samples) / len(avg_pause_samples), 1) if avg_pause_samples else 0.0
 
         # Compute cumulative shifted offsets (crucial for single-scene --patch audio splice!)
         cumulative_offsets: list[float] = []
@@ -2313,19 +2479,19 @@ def render(
 
             if not offline_mode:
                 cand_mp4 = work / f"bg-{idx}.mp4"
-                if coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids):
-                    bg_path, is_video_bg = cand_mp4, True
+                if coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids, niche=niche_id, is_landscape=is_book):
+                    bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
                     any_coverr_used = True
-                elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1):
-                    bg_path, is_video_bg = cand_mp4, True
+                elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book):
+                    bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
                 else:
-                    ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1)
+                    ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id)
                     if ok_pb:
-                        bg_path, is_video_bg = cand_mp4, pb_vid
+                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=pb_vid), pb_vid
                     else:
                         cand_img = work / f"archival-{idx}.jpg"
-                        if wikimedia_archival_image(raw_query, cand_img):
-                            bg_path, is_video_bg = cand_img, False
+                        if wikimedia_archival_image(raw_query, cand_img, niche=niche_id):
+                            bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
             if bg_path is None:
                 bg_path = make_themed_backdrop_plate(theme, work / f"backdrop-{idx}.png", seed_offset=idx, width=canvas_w, height=canvas_h)
                 is_video_bg = False
@@ -2350,7 +2516,7 @@ def render(
                 (save_bundle / "cutouts" / f"cutout-{idx}.json").write_text(json.dumps(meta_copy, ensure_ascii=False), encoding="utf-8")
 
             # Auto-attach Tactical Teaching Law Card in Beat 5 (Book Studio 16:9) or Scene 4 (9:16 Reels)
-            scene_for_comp = {**scene, "pillar_id": pillar_id}
+            scene_for_comp = {**scene, "pillar_id": pillar_id, "niche": niche_id}
             law_attach_idx = 5 if is_book else 4
             if idx == law_attach_idx and not scene_for_comp.get("explainer") and isinstance(draft.get("tactical_teaching"), dict):
                 tt = draft["tactical_teaching"]
@@ -2401,15 +2567,15 @@ def render(
                         snap_map = {max(0.8, dur - 0.45): export_qa / "qa_book_06_next_ch_cta.png"}
                 else:
                     if idx == 1:
-                        snap_map = {min(dur * 0.45, 1.4): export_qa / "qa_01_hook.png"}
+                        snap_map = {min(dur * 0.45, 1.4): export_qa / "qa_v53_01_hook.png"}
                     elif idx == 2:
-                        snap_map = {min(dur * 0.56, 3.8): export_qa / "qa_02_zoomed_proof_card.png"}
+                        snap_map = {min(dur * 0.56, 3.8): export_qa / "qa_v53_03_card.png"}
                     elif idx == 3:
                         snap_map = {min(dur * 0.58, 4.6): export_qa / "qa_03_active_flowchart_node.png"}
                     elif idx == 4 and expl_type == "law_card":
                         snap_map = {min(dur * 0.65, 4.8): export_qa / "qa_04_law_card.png"}
                     elif idx == n_scenes:
-                        snap_map = {max(0.5, dur - 0.35): export_qa / "qa_05_binary_cta_end_card.png"}
+                        snap_map = {max(0.5, dur - 0.35): export_qa / "qa_v53_05_comment_cta.png"}
 
             raw_vis_mp4 = work / f"vis-{idx}.mp4"
             backend_used = render_scene_visual_mp4(
@@ -2425,7 +2591,7 @@ def render(
                 explainer_type=expl_type, flowchart_steps=fc_steps,
                 is_closing=(idx == n_scenes),
                 audio_sample_rate=(48000 if is_book else 44100),
-                target_lufs=(-14.5 if is_book else -14.0),
+                target_lufs=-14.5,
             )
             scene_audio_telemetry.append({"scene": idx, **audio_info})
             rendered_scenes.append(scene_mp4)
@@ -2460,16 +2626,21 @@ def render(
             (save_bundle / "video_spec.json").write_text(
                 json.dumps(
                     {
-                        "spec_version": "2026-12-24-engine1-v5.2",
+                        "spec_version": SPEC_VERSION,
+                        "niche": niche_id,
                         "content_kind": content_kind,
                         "canvas": [canvas_w, canvas_h],
                         "news_id": draft.get("news_id"),
                         "visual_theme": theme["id"],
                         "language": language,
                         "voice_id": voice_id,
+                        "tts_provider": tts_engines_used[0].split(":", 1)[1] if tts_engines_used else "unknown",
+                        "tts_rate": rate,
+                        "avg_sentence_pause_ms": avg_sentence_pause_ms,
                         "tts_engines": tts_engines_used,
                         "bitrate_cap_kbps": bitrate_cap_kbps,
                         "coverr_used": any_coverr_used,
+                        "broll_negative_filter_active": True,
                         "compositor_backends": sorted(compositor_backends),
                         "scene_durations": scene_durations,
                         "cumulative_offsets": cumulative_offsets,
@@ -2493,14 +2664,26 @@ def render(
         min_proof_font_px=40.0,
         longest_voice_silence_ms=longest_voice_silence_ms,
     )
+    qa_report["spec_version"] = SPEC_VERSION
+    qa_report["niche"] = niche_id
     qa_report["theme"] = theme["id"]
     qa_report["language"] = language
+    qa_report["crf"] = 18
+    qa_report["preset"] = "medium"
+    qa_report["size_mb"] = qa_report["media"].get("size_mb", 0.0)
+    qa_report["video_bitrate_kbps"] = qa_report["media"].get("video_bitrate_kbps", 0.0)
     qa_report["bitrate_cap_kbps"] = bitrate_cap_kbps
     qa_report["spoken_words"] = len(re.findall(r"\S+", spoken_joined))
+    primary_tts = tts_engines_used[0].split(":", 1)[1] if tts_engines_used else "unknown"
+    qa_report["tts_provider"] = primary_tts
+    qa_report["tts_rate"] = f"pace={SARVAM_DEFAULT_PACE_BOOK if is_book else SARVAM_DEFAULT_PACE_REEL}" if primary_tts.startswith("sarvam(") else rate
+    qa_report["avg_sentence_pause_ms"] = avg_sentence_pause_ms
     qa_report["tts_engines"] = tts_engines_used
     qa_report["scene_audio_telemetry"] = scene_audio_telemetry
     qa_report["compositor_backends"] = sorted(compositor_backends)
     qa_report["coverr_used"] = any_coverr_used
+    qa_report["broll_negative_filter_active"] = True
+    qa_report["plain_hinglish_audit"] = draft.get("plain_hinglish_audit")
     qa_report["cutout_fallbacks"] = fallback_log
 
     if export_qa:

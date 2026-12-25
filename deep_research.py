@@ -39,42 +39,252 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
+NICHES = {
+    "automation_edge": {
+        "id": "automation_edge",
+        "pillar_id": 1,
+        "name": "THE AUTOMATION EDGE",
+        "short_name": "Niche 1 · Automation Edge",
+        "default_theme": "infra_tech",
+        "default_voice_rate": "+7%",
+        "structure_hint": (
+            "0-2s surprising outcome -> 2-8s recognizable manual pain -> "
+            "8-25s practical mechanism/demo -> 25-38s real result & honest limits -> "
+            "38-50s usable takeaway + topic-specific 1-word comment trigger."
+        ),
+        "broll_cue": "dark server room, terminal code screen, abstract blueprint, robotics lab",
+    },
+    "capital_code": {
+        "id": "capital_code",
+        "pillar_id": 2,
+        "name": "THE CAPITAL CODE",
+        "short_name": "Niche 2 · Capital Code",
+        "default_theme": "markets_capital",
+        "default_voice_rate": "+7%",
+        "structure_hint": (
+            "0-3s financial contradiction/question -> 3-10s stakes -> "
+            "10-28s hidden mechanism underneath -> 28-42s verified proof & business implication -> "
+            "42-55s mindset shift + topic-specific 1-word comment trigger."
+        ),
+        "broll_cue": "financial district skyline, dark trading glass, city architecture, corporate boardroom",
+    },
+    "hidden_library": {
+        "id": "hidden_library",
+        "pillar_id": 3,
+        "name": "THE HIDDEN LIBRARY",
+        "short_name": "Niche 3 · Hidden Library",
+        "default_theme": "mindset_agency",
+        "default_voice_rate": "+4%",
+        "structure_hint": (
+            "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> "
+            "15-35s core diagram -> 35-60s story/source note -> 60-82s Law Card + 24H MOVE -> "
+            "82-110s mindset shift + next-chapter teaser + topic-specific 1-word comment trigger."
+        ),
+        "broll_cue": "candlelit library, antique books, chess pieces dark, architectural shadows, parchment",
+    },
+}
+
 PILLARS = {
     1: {
         "id": 1,
-        "name": "Hidden Shifts & Power Structures",
-        "short_name": "Pillar 1 · Hidden Shifts",
+        "niche": "automation_edge",
+        "name": "THE AUTOMATION EDGE",
+        "short_name": "Niche 1 · Automation Edge",
         "focus": (
-            "Hidden structural shifts, power structures, capital flows, policy incentives, "
-            "supply chains, AI bottlenecks, and second-order global/India consequences — "
-            "grounded strictly in primary evidence, never conspiracy claims."
+            "AI tools & practical demos, AI agents & autonomous workflows, automation replacing repetitive work, "
+            "cloud/open-source/zero-cost tools, robotics & AI business opportunities."
         ),
-        "search_seed": "AI infrastructure energy supply chain policy shift primary report dataset institutional analysis",
-        "tone_hint": "Calm investigative observatory documentary — reveal the hidden mechanism with cold clarity.",
+        "search_seed": "AI agents workflow automation open source developer tools robotics practical benchmark",
+        "tone_hint": "Crisp mechanical builder explaining how to save real hours — zero hype, show real limits honestly.",
     },
     2: {
         "id": 2,
-        "name": "Leverage, Business & Future-Proof Strategy",
-        "short_name": "Pillar 2 · Leverage & Strategy",
+        "niche": "capital_code",
+        "name": "THE CAPITAL CODE",
+        "short_name": "Niche 2 · Capital Code",
         "focus": (
-            "Asymmetric opportunities, boring high-margin industries, business moats, pricing tactics, "
-            "career positioning, and concrete future-proof strategy built for the next 10 years."
+            "Indian & global economics, RBI/SEBI/policy shifts, corporate strategy, billion-dollar decisions, "
+            "unit economics & margins, M&A, wealth & capital allocation."
         ),
-        "search_seed": "business moat pricing power emerging industry talent shortage economic report study",
-        "tone_hint": "Sharp strategic advisor — turn awareness of shifts into grounded, realistic leverage.",
+        "search_seed": "RBI SEBI policy economics corporate earnings margins M&A strategy primary filing report",
+        "tone_hint": "Calm strategic analyst decoding how money and incentives really move — plain words, sharp proof.",
     },
     3: {
         "id": 3,
-        "name": "High-Agency Psychology & Execution Habits",
-        "short_name": "Pillar 3 · Psychology & Habits",
+        "niche": "hidden_library",
+        "name": "THE HIDDEN LIBRARY",
+        "short_name": "Niche 3 · Hidden Library",
         "focus": (
-            "Anti-fluff cognitive biases, decision frameworks, deep focus systems, mental models, "
-            "inversion, second-order thinking, and execution habits grounded in behavioral science and real case studies."
+            "50-Book Candidate Syllabus, chapter-by-chapter episodes, psychology, power, strategy, philosophy & mental models."
         ),
-        "search_seed": "cognitive bias behavioral economics decision making research study focus psychology",
-        "tone_hint": "Quiet, piercing mental clarity — expose the trap and give one crisp operating principle.",
+        "search_seed": "classic strategy psychology philosophy book thesis mental model primary analysis",
+        "tone_hint": "Quiet, human, authoritative storyteller — natural breathing pauses, zero textbook tone.",
     },
 }
+
+PLAIN_HINGLISH_BANNED_JARGON = [
+    "corpus",
+    "sovereign allocation",
+    "asymmetric leverage",
+    "cognitive friction",
+    "regulatory arbitrage",
+    "arbitrage",
+    "complexity aversion",
+    "liquidity fencing",
+    "macro tailwind",
+    "unit economics",
+    "paradigm shift",
+    "task homogenization",
+    "structural bifurcation",
+    "wage premium command",
+    "significant wage premium",
+    "fiduciary accountability",
+    "exogenous shock",
+    "leverage paradigm",
+]
+
+JARGON_SIMPLIFICATION_MAP: list[tuple[str, str]] = [
+    (r"\bsovereign allocation\b", "sarkari paisa lagana"),
+    (r"\basymmetric leverage\b", "chhota risk, bada fayda"),
+    (r"\bcognitive friction\b", "dimag ka bojh"),
+    (r"\bcomplexity aversion\b", "dimag ka aalas"),
+    (r"\bliquidity fencing\b", "market ka safety locker"),
+    (r"\bregulatory arbitrage\b", "rules ka loophole"),
+    (r"\bmacro tailwind\b", "bade market ka support"),
+    (r"\bunit economics\b", "har ek order pe bachat"),
+    (r"\bparadigm shift\b", "bada badlav"),
+    (r"\btask homogenization\b", "sabka routine kaam ek jaisa hona"),
+    (r"\bstructural bifurcation\b", "kaam do hisson mein batna"),
+    (r"\bwage premium command\b", "zyada salary lena"),
+    (r"\bsignificant wage premium\b", "kaafi zyada salary"),
+    (r"\bfiduciary accountability\b", "kagaz pe zimmedari"),
+    (r"\bexogenous shock\b", "bahari jhatka"),
+    (r"\bleverage paradigm\b", "fayda uthane ka tareeka"),
+    (r"\barbitrage\b", "price gap se pakka fayda"),
+    (r"\bcorpus\b", "jama paisa"),
+]
+
+WEAK_OPENER_PATTERNS = [
+    r"^\s*sebi\s+ne\s+circular",
+    r"^\s*rbi\s+ne\b",
+    r"^\s*aaj\s+hum\s+baat\s+karenge",
+    r"^\s*globalization\s+aur\s+technology",
+    r"^\s*is\s+chapter\s+mein",
+    r"^\s*in\s+this\s+video",
+    r"^\s*today\s+we\s+will\s+discuss",
+    r"^\s*welcome\s+back",
+    r"^\s*hello\s+guys",
+]
+
+BANNED_CTA_PATTERNS = [
+    r"\bfollow\s+me\b",
+    r"\bfollow\s+for\s+more\b",
+    r"\blike\s+and\s+subscribe\b",
+    r"\bsubscribe\s+karo\b",
+    r"\blike\s+karo\b",
+    r"\bshare\s+karo\b",
+    r"\bhit\s+the\s+bell\b",
+    r"\bbell\s+icon\b",
+]
+
+
+def classify_niche_prompt(text: str) -> dict[str, Any]:
+    """Deterministic One-Topic-One-Niche classifier shared with worker.js."""
+    t = str(text or "").strip()
+    low = t.lower()
+    if re.search(r"\b(?:automation\s+edge|the\s+automation\s+edge|niche\s*1)\b", low):
+        return {"niche": "automation_edge", "explicit": True}
+    if re.search(r"\b(?:capital\s+code|the\s+capital\s+code|niche\s*2)\b", low):
+        return {"niche": "capital_code", "explicit": True}
+    if re.search(r"\b(?:hidden\s+library|the\s+hidden\s+library|niche\s*3|book\s+studio|book\s+video|book\s+chapter|book\s+summary)\b", low):
+        return {"niche": "hidden_library", "explicit": True}
+    if re.search(r"\b(?:chapter\s+\d+|ch\.?\s*\d+|from\s+(?:the\s+)?book|raw\s+book\s+notes|book\s+breakdown|machiavelli|sun\s+tzu|kahneman|peter\s+thiel|charlie\s+munger|kautilya|clausewitz|stoicism|mental\s+model|cognitive\s+bias|psychology\s+of|robert\s+greene|morgan\s+housel|zero\s+to\s+one)\b", low):
+        return {"niche": "hidden_library", "explicit": False}
+    if re.search(r"\b(?:makes?\s+money|business\s+model|monetiz|revenue|margin|unit\s+economics|valuation|rbi\b|sebi\b|fed\b|sec\b|m&a\b|merger|acquisition|ipo\b|tariff|inflation|bond|yield|gdp|fiscal|monetary|policy\s+shift|interest\s+rate|capital\s+allocation|earnings|profit|crore|lakh|billion[- ]dollar|stock\s+market|wealth|pricing\s+power|economics|economy|bank\s+rate|rupee|dollar)\b", low):
+        return {"niche": "capital_code", "explicit": False}
+    if re.search(r"\b(?:ai\s+tool|ai\s+agent|agentic|workflow|automate|automation|n8n|zapier|make\.com|open[- ]?source|self[- ]?host|mcp\b|prompt|coding\s+tool|copilot|cursor\b|claude\b|llm\b|api\b|cli\b|python\s+script|no[- ]?code|robotics|robot\b|local\s+model|free\s+tool|zero[- ]?cost|cloud\s+tool|browser\s+agent|voice\s+agent|saas\s+demo|productivity\s+hack)\b", low):
+        return {"niche": "automation_edge", "explicit": False}
+    return {"niche": "capital_code", "explicit": False}
+
+
+def _split_long_spoken_sentence(sentence: str, max_words: int = 14) -> str:
+    words = sentence.split()
+    if len(words) <= max_words:
+        return sentence
+    parts = re.split(r"(?:,\s+|\s+(?:aur|lekin|par|magar|kyunki|isliye|but|and|because)\s+|—\s*)", sentence, maxsplit=1, flags=re.IGNORECASE)
+    if len(parts) == 2 and len(parts[0].split()) >= 4 and len(parts[1].split()) >= 4:
+        return f"{parts[0].rstrip('.,;:')}. {parts[1].lstrip('.,;:').capitalize()}"
+    mid = min(max_words, max(6, len(words) // 2))
+    return " ".join(words[:mid]).rstrip(",;:") + ". " + " ".join(words[mid:])
+
+
+def simplify_plain_hinglish_text(text: str, *, split_long: bool = True) -> tuple[str, list[str], bool]:
+    out = str(text or "")
+    replaced: list[str] = []
+    for pat, repl in JARGON_SIMPLIFICATION_MAP:
+        if re.search(pat, out, flags=re.IGNORECASE):
+            replaced.append(repl)
+            out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    cta_removed = False
+    for pat in BANNED_CTA_PATTERNS:
+        if re.search(pat, out, flags=re.IGNORECASE):
+            cta_removed = True
+            out = re.sub(pat, "", out, flags=re.IGNORECASE)
+    out = re.sub(r"\s{2,}", " ", out)
+    out = re.sub(r"\s+([,.;?!])", r"\1", out).strip()
+    if split_long and out:
+        sents = re.split(r"(?<=[.!?])\s+", out)
+        fixed = [_split_long_spoken_sentence(s.strip()) for s in sents if s.strip()]
+        out = " ".join(fixed)
+    return out, replaced, cta_removed
+
+
+def audit_and_simplify_plain_hinglish(draft: dict[str, Any], *, script_mode: str = "") -> dict[str, Any]:
+    """Deterministic Chai-Tapri Plain Hinglish jargon + sentence-length + opener + CTA audit."""
+    scenes = draft.get("video_script") or []
+    is_verbatim = str(script_mode or "").lower() in ("verbatim", "script_verbatim")
+    jargon_found_before: list[str] = []
+    jargon_replaced: list[str] = []
+    cta_removed = False
+    max_sent_words = 0
+
+    for sc in scenes:
+        disp = str(sc.get("spoken_display") or sc.get("spoken_text") or "")
+        low = disp.lower()
+        for term in PLAIN_HINGLISH_BANNED_JARGON:
+            if re.search(rf"\b{re.escape(term)}\b", low):
+                jargon_found_before.append(term)
+        if not is_verbatim:
+            simp_disp, rep, cta_hit = simplify_plain_hinglish_text(disp, split_long=True)
+            jargon_replaced.extend(rep)
+            cta_removed = cta_removed or cta_hit
+            sc["spoken_display"] = simp_disp
+            sc["spoken_text"] = simp_disp
+            if sc.get("tts_script"):
+                simp_tts, _, _ = simplify_plain_hinglish_text(str(sc["tts_script"]), split_long=False)
+                sc["tts_script"] = simp_tts
+        for sent in re.split(r"[.!?]+", str(sc.get("spoken_display") or sc.get("spoken_text") or "")):
+            wc = len(sent.split())
+            if wc > max_sent_words:
+                max_sent_words = wc
+
+    hook = str((scenes[0].get("spoken_display") or scenes[0].get("spoken_text") or "") if scenes else "")
+    weak_opener = any(re.search(p, hook, flags=re.IGNORECASE) for p in WEAK_OPENER_PATTERNS)
+    remaining_jargon = [
+        term for term in PLAIN_HINGLISH_BANNED_JARGON
+        if any(re.search(rf"\b{re.escape(term)}\b", str(sc.get("spoken_display") or "").lower()) for sc in scenes)
+    ]
+    report = {
+        "jargon_detected_before": sorted(set(jargon_found_before)),
+        "jargon_replaced": sorted(set(jargon_replaced)),
+        "remaining_jargon": sorted(set(remaining_jargon)),
+        "max_sentence_words": max_sent_words,
+        "weak_opener": weak_opener,
+        "banned_cta_removed": cta_removed,
+        "ok": (len(remaining_jargon) == 0 and not weak_opener and not cta_removed),
+    }
+    draft["plain_hinglish_audit"] = report
+    return report
 
 CREATOR_PERSONA_PROMPT = """
 CREATOR PERSONA & EDITORIAL STANDARD (NON-NEGOTIABLE):
@@ -605,7 +815,7 @@ def classify_recency_mode(job: dict[str, Any], pillar: dict[str, Any]) -> dict[s
             "filter_by_published_date": False,
             "label": "Recency mode: Deep Research — foundational dates allowed",
         }
-    if news_signals or (creation_mode == "pillar" and int(pillar.get("id") or 1) in (1, 2)):
+    if news_signals or (creation_mode in ("pillar", "niche") and int(pillar.get("id") or 1) in (1, 2)):
         tr = "week" if week_signal else "month"
         return {
             "mode": "news",
@@ -1422,27 +1632,33 @@ USER SCRIPT: \"\"\"{custom_script}\"\"\""""
             f"(tier=`{dtier['tier']}`, **STRICTLY {dtier['min_words']}-{dtier['max_words']} spoken words** across EXACTLY 5 scenes)."
         )
 
+    niche_id = str(job.get("niche") or pillar.get("niche") or "automation_edge").strip().lower()
+    niche_cfg = NICHES.get(niche_id, NICHES["automation_edge"])
+
     flow_prompt = f"""{CREATOR_PERSONA_PROMPT}
 {voice_card_block}
 
-You are a world-class investigative documentary scriptwriter (calm Nitish Rajput clarity + editorial restraint).
+You are a sharp, conversational Hinglish scriptwriter (Chai-Tapri clarity — simple words, smart ideas).
+NICHE: {niche_cfg['name']} ({niche_id})
 TONE: {pillar['tone_hint']}
+NICHE STRUCTURE: {niche_cfg['structure_hint']}
 RECENCY CONTEXT: {recency['label']} (current date: {CURRENT_MONTH_YEAR}). Prefer {NOW_UTC.year - 1}-{NOW_UTC.year} primary sources; if citing a 2024 landmark study, state its year explicitly as baseline.
-BANNED AI CLICHES & JARGON (ZERO tolerance): {", ".join(BANNED_CLICHES)}.
+BANNED AI CLICHES & JARGON (ZERO tolerance): {", ".join(BANNED_CLICHES + PLAIN_HINGLISH_BANNED_JARGON)}.
 
 {lang_directive}
 
-v5.0 SOVEREIGN MATRIX, RETENTION & HONESTY RULES (NON-NEGOTIABLE):
+v5.3 CHAI-TAPRI PLAIN HINGLISH, AUDIENCE PSYCHOLOGY & COMMENT-FIRST RULES (NON-NEGOTIABLE):
 - Include Matrix fields in JSON: `narrative_trap`, `signal`, `untangled_reality`, `tactical_teaching`: {{"name": "...", "rule": "..."}}, `execution_move_24h`, `self_assessment_cta`.
-- NO academic opening jargon (ban "task homogenization", "structural bifurcation").
-- NO stiff English-Hindi hybrids (write "zyada salary le rahe hain", NOT "wage premium command").
-- India bridge: when citing a US regulator (like SEC), include 1 crisp honest line noting the SEBI/RBI parallel without fabricating facts.
-- Rule A10/A11 truthfulness: sharp tension WITHOUT fake fear-bait (never claim "salary zero" or fake jail threats!).
-- Scene 1: `narrative_trap` Zeigarnik contradiction hook.
-- Scene 2: `signal` verified proof anchored to primary report/filing.
-- Scene 3: `untangled_reality` node-by-node Chain-of-Consequence.
-- Scene 4: `tactical_teaching` Law Card + `execution_move_24h` + India bridge.
-- Scene 5: `self_assessment_cta` **1-word binary choice CTA** (e.g., Comment mein ek word likho: 'SHEET' ya 'SIGN'!).
+- 8th-grade Plain Hinglish: ZERO unexplained finance/corporate/legal/AI jargon (no raw 'corpus', 'sovereign allocation', 'asymmetric leverage', 'cognitive friction', 'arbitrage', 'complexity aversion', 'liquidity fencing', 'macro tailwind', 'unit economics', 'paradigm shift', 'regulatory arbitrage'). Translate essential terms in next 4-6 words with everyday Indian analogies ('market ka safety locker', 'chhota risk, bada fayda', 'dimag ka aalas').
+- Keep exact official terms/circular numbers inside the A4 Dossier PDF, NOT cluttering spoken dialogue.
+- Short conversational sentences: **6-12 words per clause (hard cap 14 words)**. Use natural pauses via `—`, `,`, `?` and micro-beats ('Socho ek second...', 'Asli khel yahan hai...').
+- BAN weak bulletin/textbook openers ('SEBI ne circular nikala...', 'RBI ne...', 'Aaj hum baat karenge...', 'Globalization aur technology...', 'Is chapter mein...').
+- Scene 1 (0-3s): Viewer-first pattern-interrupt hook tied directly to the viewer's own money, work, time, or mindset.
+- Scene 2: Relatable everyday tension ("ye aapke saath bhi hota hai") + verified proof anchored to primary report/filing.
+- Scene 3: Hidden mechanism underneath in plain cause -> effect steps.
+- Scene 4: Real result, honest limits, Law Card + `execution_move_24h` + honest India parallel when citing US regulators.
+- Scene 5 (final 5-7s): **Topic-specific 1-word debate or self-test comment trigger** (e.g. 'SAFE' ya 'BUILD' — invent words specific to THIS story!). Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
+- `social_metadata.pinned_comment`: provocative short follow-up question ready to pin right after posting to spark reply threads.
 
 {script_directive}
 USER GUIDANCE: {instructions or "None"}
@@ -1510,7 +1726,9 @@ Choose the single best topic-matched `visual_theme`:
 - `policy_power` (stone parchment dossier, vermilion + steel blue — RBI/SEBI circulars, regulation, law, courts)
 - `mindset_agency` (warm smoked-espresso ochre, terracotta + gold — psychology, habits, biases, decision frameworks)
 
-Assign strong stock-friendly `visual_query` prompts for every scene (2-4 concrete visual nouns).
+Assign strong atmospheric, niche-matched `visual_query` prompts for every scene (2-4 concrete visual nouns).
+Recommended visual domain cues for {niche_cfg['name']}: {niche_cfg['broll_cue']}.
+NEVER use fruit, food, beach, vacation, party, or pet stock keywords.
 Attach `article_cutout.show: true` on 2 scenes (using REAL `source_id` values with verified dates when available).
 Attach crisp HTML/SVG `explainer` cards on 2-3 scenes choosing from these 5 templates:
 1. `{{"type": "flowchart", "kicker": "MECHANISM", "title": "...", "steps": [{{"label": "Trigger", "detail": "..."}}, {{"label": "Constraint", "detail": "..."}}, {{"label": "Shift", "detail": "..."}}, {{"label": "Outcome", "detail": "..."}}]}}`
@@ -1558,10 +1776,10 @@ Return STRICT JSON only:
   "video_config": {{
     "format": "reel_1080p",
     "language": "{language}",
-    "visual_theme": "matching visual_theme above",
+    "visual_theme": "{job.get('visual_theme') or niche_cfg['default_theme']}",
     "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}",
-    "voice_rate": "+2%",
-    "voice_pitch": "-2Hz",
+    "voice_rate": "{niche_cfg['default_voice_rate']}",
+    "voice_pitch": "-1Hz",
     "ambient_audio": true,
     "brand_handle": "@keshavats.in"
   }},
@@ -1615,15 +1833,21 @@ Return STRICT JSON only:
 
     final_draft = rewrite_cliches_if_needed(origin, token, final_draft, script_mode)
     final_draft = run_editorial_audit_pass(origin, token, final_draft, sources, script_mode, language)
+    hinglish_audit = audit_and_simplify_plain_hinglish(final_draft, script_mode=script_mode)
+    print(f"Plain-Hinglish audit v5.3: {json.dumps(hinglish_audit, ensure_ascii=False)}")
 
-    # Validate theme & language defaults
-    chosen_theme = str(final_draft.get("visual_theme") or audit.get("recommended_theme") or "editorial_news").strip()
+    # Lock niche & default theme when explicitly provided
+    forced_theme = str(job.get("visual_theme") or "").strip()
+    chosen_theme = str(forced_theme or final_draft.get("visual_theme") or niche_cfg["default_theme"]).strip()
     if chosen_theme not in VALID_THEMES:
-        chosen_theme = "editorial_news"
+        chosen_theme = niche_cfg["default_theme"]
+    final_draft["niche"] = niche_id
+    final_draft["niche_label"] = niche_cfg["name"]
     final_draft["visual_theme"] = chosen_theme
     vcfg = final_draft.setdefault("video_config", {})
     vcfg["visual_theme"] = chosen_theme
     vcfg["language"] = language
+    vcfg["voice_rate"] = niche_cfg["default_voice_rate"]
     vcfg.setdefault("brand_handle", "@keshavats.in")
     meta = final_draft.setdefault("metadata", {})
     meta["language"] = language
@@ -1884,10 +2108,16 @@ Return STRICT JSON only:
     ch_prompt = f"""{CREATOR_PERSONA_PROMPT}
 {format_voice_card_prompt(load_voice_style_card(), language)}
 
-You are Stage C (Episode Scriptwriter & Widescreen 16:9 Visual Director) for Knowledge Reel Studio v5.2.
-Write a dense, zero-fluff transformative Book Chapter Breakdown for **1920x1080 (16:9 Landscape)** video.
+You are Stage C (Episode Scriptwriter & Widescreen 16:9 Visual Director) for THE HIDDEN LIBRARY (v5.3).
+Write a dense, zero-fluff, conversational Hinglish Book Chapter Breakdown for **1920x1080 (16:9 Landscape)** video.
 TARGET DURATION: **75-110 seconds** (HARD BOUNDS: strictly >=60.5s AND <=119.5s).
-TARGET SPOKEN WORDS: **190-255 words** total across EXACTLY 6 beats (sized for ~75-110s after silenceremove + brisk pace).
+TARGET SPOKEN WORDS: **185-245 words** total across EXACTLY 6 beats (calm storytelling pace, natural 0.22-0.32s breathing pauses!).
+PLAIN HINGLISH & HUMAN VOICE:
+- Simple words, smart ideas (8th-grade Chai-Tapri Hinglish). ZERO unexplained jargon ({", ".join(PLAIN_HINGLISH_BANNED_JARGON[:12])}).
+- Short conversational clauses (6-12 words; hard cap 14 words), natural pause punctuation (`—`, `,`, `?`), rhetorical micro-beats ('Socho ek second...', 'Asli khel yahan hai...').
+- BAN weak textbook openers ('Is chapter mein...', 'Aaj hum baat karenge...', 'Globalization aur technology...').
+- Beat 6 ending (final 5-7s): ZERO 'Follow me', 'Follow for more', 'Like and subscribe', 'Share karo'. Use a topic-specific 1-word debate/self-test comment trigger + matching `social_metadata.pinned_comment`!
+- Atmospheric B-roll cues: candlelit library, antique books, chess pieces dark, architectural shadows, parchment (NEVER fruit/food/beach/pets).
 
 BOOK: "{title}" by {author} — CHAPTER {chapter_num}{f': {resolved_ch_title}' if resolved_ch_title else ''}
 DOMAIN: {book_domain}
@@ -1944,8 +2174,8 @@ Return STRICT JSON only:
     "format": "landscape_1080p",
     "language": "{language}",
     "voice_id": "{'hi-IN-MadhurNeural' if language == 'hinglish' else 'en-IN-PrabhatNeural'}",
-    "voice_rate": "+10%",
-    "voice_pitch": "+1Hz",
+    "voice_rate": "+4%",
+    "voice_pitch": "+0Hz",
     "ambient_audio": true,
     "brand_handle": "@keshavats.in"
   }},
@@ -1970,6 +2200,8 @@ Return STRICT JSON only:
 
     # Enforce strict Book Studio metadata & isolation fields
     draft["content_kind"] = "book_chapter"
+    draft["niche"] = "hidden_library"
+    draft["niche_label"] = NICHES["hidden_library"]["name"]
     draft["pillar_id"] = None
     draft["category"] = "book_chapter"
     draft["book_id"] = book_id
@@ -1997,11 +2229,14 @@ Return STRICT JSON only:
     draft["book_master_map"] = master_map
     draft["routing_receipt"] = routing_log
     draft["tavily_credits_est"] = tavily_credits
-    print(f"Book Chapter v5.2 routing receipt: {routing_log} | Tavily credits: ~{tavily_credits}")
+    book_audit = audit_and_simplify_plain_hinglish(draft, script_mode="")
+    print(f"Book Chapter v5.3 plain Hinglish audit: {json.dumps(book_audit, ensure_ascii=False)}")
+    print(f"Book Chapter v5.3 routing receipt: {routing_log} | Tavily credits: ~{tavily_credits}")
 
     delivered = call_worker(origin, token, "deliver", {
         "draft": draft,
         "sources": chapter_sources,
+        "niche": "hidden_library",
         "pillar_id": None,
         "creation_mode": "book_chapter",
         "content_kind": "book_chapter",
@@ -2009,10 +2244,10 @@ Return STRICT JSON only:
         "chapter_number": chapter_num,
         "book_master_map": master_map,
         "recency_mode": "deep_research",
-        "recency_label": f"Knowledge Book Studio · {title} · Ch {chapter_num}",
+        "recency_label": f"THE HIDDEN LIBRARY · {title} · Ch {chapter_num}",
         "visual_theme": resolved_theme,
         "language": language,
-        "runner": "github_book_studio_v5.2",
+        "runner": "github_book_studio_v5.3",
     }, timeout=120)
     return delivered
 
@@ -2091,14 +2326,15 @@ def main() -> None:
         delivered = call_worker(origin, token, "deliver", {
             "draft": draft,
             "sources": sources,
+            "niche": draft.get("niche") or pillar.get("niche") or "automation_edge",
             "pillar_id": pillar["id"],
             "creation_mode": job.get("creation_mode") or "topic",
             "content_kind": "reel",
             "recency_mode": recency["mode"],
             "recency_label": recency["label"],
-            "visual_theme": draft.get("visual_theme", "editorial_news"),
+            "visual_theme": draft.get("visual_theme", NICHES.get(pillar.get("niche") or "automation_edge", NICHES["automation_edge"])["default_theme"]),
             "language": (draft.get("metadata") or {}).get("language", "hinglish"),
-            "runner": "github_deep_research_v5.0",
+            "runner": "github_deep_research_v5.3",
         }, timeout=120)
         if delivered.get("news_id"):
             draft["news_id"] = delivered["news_id"]

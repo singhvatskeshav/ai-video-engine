@@ -444,7 +444,7 @@ def _build_zoomed_quote_card_html(cap_meta: dict[str, Any], scene: dict[str, Any
         f'    <div class="zq-clip"></div>'
         f'    <div class="zq-accent-bar"></div>'
         f'    <div class="zq-masthead">'
-        f'      <div class="zq-pub"><span class="zq-kind">{kind}</span> {pub[:22]}</div>'
+        f'      <div class="zq-pub"><span class="zq-kind">{kind}</span> {_esc(re.sub(r"\\s*\\([^)]*\\)\\s*$", "", str(cutout.get("publisher") or cap_meta.get("publisher") or "SOURCE")).strip().upper()[:26])}</div>'
         f'      <div class="zq-date">{pub_date}</div>'
         f'    </div>'
         f'    <div class="zq-verified-tag">VERIFIED EXCERPT</div>'
@@ -526,11 +526,16 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
         return pat.sub(r'<span class="accent-word">\1</span>', safe, count=1)
 
     if is_closing:
-        # Detect binary choice CTA like "'SHEET' ya 'SIGN'" and render crisp 2-pill choice card!
+        # Detect topic-specific 1-word binary choice CTA (e.g. 'SAFE' ya 'BUILD') and render crisp 2-pill choice card!
         cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", spoken)
         if len(cta_pair) >= 2:
             opt_a, opt_b = _esc(cta_pair[0]), _esc(cta_pair[1])
-            q_lead = re.sub(r"comment\s+mein.*$", "", spoken, flags=re.IGNORECASE).strip() or headline
+            q_lead = re.sub(r"(?:comment\s+mein|neeche\s+(?:sirf\s+)?(?:1|ek)\s+word|neeche\s+sirf|comment\s+1\s+word).*$", "", spoken, flags=re.IGNORECASE).strip()
+            if not q_lead:
+                q_lead = headline
+            elif len(q_lead) > 95:
+                q_m = re.findall(r"[^.?!]+\?", q_lead)
+                q_lead = q_m[-1].strip() if q_m else _trim_word_boundary(q_lead, 92)
             return (
                 f'<div class="kinetic-wrap closing-wrap" id="kinetic-wrap">'
                 f'  <div class="k-kicker" id="k-kicker">YOUR CALL</div>'
@@ -540,7 +545,7 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
                 f'    <span class="cta-or">YA</span>'
                 f'    <span class="cta-pill cta-b">{opt_b}</span>'
                 f'  </div>'
-                f'  <div class="k-sub-cta">Comment 1 word below</div>'
+                f'  <div class="k-sub-cta">COMMENT 1 WORD BELOW</div>'
                 f'  <div class="end-stamp" id="end-stamp">'
                 f'    <div class="es-line"></div>'
                 f'    <div class="es-name">{_esc(brand["name"])} &middot; <span class="es-handle">{_esc(brand["handle"])}</span></div>'
@@ -553,9 +558,10 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
             display_q = " ".join(display_q.split()[:20]) + "…"
         return (
             f'<div class="kinetic-wrap closing-wrap" id="kinetic-wrap">'
-            f'  <div class="k-kicker" id="k-kicker">CONSIDER THIS</div>'
+            f'  <div class="k-kicker" id="k-kicker">YOUR TAKE</div>'
             f'  <div class="k-rule" id="k-rule"></div>'
             f'  <div class="k-question" id="k-main">{_esc(display_q)}</div>'
+            f'  <div class="k-sub-cta">COMMENT 1 WORD BELOW</div>'
             f'  <div class="end-stamp" id="end-stamp">'
             f'    <div class="es-line"></div>'
             f'    <div class="es-name">{_esc(brand["name"])} &middot; <span class="es-handle">{_esc(brand["handle"])}</span></div>'
@@ -956,9 +962,13 @@ def _prepare_book_landscape_composition_dir(
   }}
   .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.90; {tex_css} }}
   .grain-layer {{
-    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.055;
     background-image: url("{grain_svg}"); background-size: 220px 220px;
     mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
+  }}
+  .vignette-layer {{
+    position: absolute; inset: 0; z-index: 4; pointer-events: none;
+    background: {"radial-gradient(ellipse 84% 78% at 50% 48%, transparent 56%, rgba(42,30,18,0.22) 100%)" if theme["is_light"] else "radial-gradient(ellipse 84% 78% at 50% 46%, transparent 50%, rgba(18,12,8,0.48) 100%)"};
   }}
   .lower-wash {{
     position: absolute; left: 0; right: 0; top: 760px; bottom: 0; z-index: 5; pointer-events: none;
@@ -1192,6 +1202,7 @@ def _prepare_book_landscape_composition_dir(
   <div class="bg-tint"></div>
   <div class="texture-layer" id="tex-layer"></div>
   <div class="grain-layer" id="grain-layer"></div>
+  <div class="vignette-layer"></div>
   <div class="lower-wash"></div>
   {"".join(motes_html)}
 
@@ -1240,8 +1251,8 @@ def _prepare_book_landscape_composition_dir(
 
   const tl = gsap.timeline({{ paused: true }});
 
-  // Continuous motion across full 1920x1080 (<1.0s rolling motion gate guaranteed)
-  tl.fromTo('#bg-mover', {{ scale: 1.04, x: SCENE_DIR * -36, y: -18 }}, {{ scale: 1.18, x: SCENE_DIR * 38, y: 20, duration: DUR, ease: 'none' }}, 0);
+  // Continuous smooth Ken Burns drift (1.00 -> 1.06) across full 1920x1080 (<1.0s rolling motion gate guaranteed)
+  tl.fromTo('#bg-mover', {{ scale: 1.00, x: SCENE_DIR * -26, y: -14 }}, {{ scale: 1.06, x: SCENE_DIR * 28, y: 16, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#tex-layer', {{ backgroundPosition: '0px 0px' }}, {{ backgroundPosition: (SCENE_DIR * 120) + 'px 90px', duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#grain-layer', {{ x: -12, y: -10 }}, {{ x: 18, y: 16, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#primary-stage', {{ scale: 0.992, y: 4 }}, {{ scale: 1.016, y: -4, duration: DUR, ease: 'none' }}, 0);
@@ -1446,13 +1457,37 @@ def prepare_scene_composition_dir(
     has_cutout = bool(cutout_html)
     has_explainer = bool(explainer_html)
 
-    pillar_tags = {1: "HIDDEN SHIFTS", 2: "LEVERAGE & STRATEGY", 3: "PSYCHOLOGY & HABITS"}
+    niche_labels = {
+        "automation_edge": "THE AUTOMATION EDGE",
+        "capital_code": "THE CAPITAL CODE",
+        "hidden_library": "THE HIDDEN LIBRARY",
+    }
+    pillar_tags = {1: "THE AUTOMATION EDGE", 2: "THE CAPITAL CODE", 3: "THE HIDDEN LIBRARY"}
+    scene_niche = str(scene.get("niche") or "").strip().lower()
     if cap_meta:
-        pub = str(cap_meta.get("publisher") or "SOURCE").upper()[:20]
+        raw_pub = str(cap_meta.get("publisher") or "SOURCE").strip()
+        raw_pub_clean = re.sub(r"\s*\([^)]*\)\s*$", "", raw_pub).strip() or raw_pub
+        pub = raw_pub_clean.upper()[:26]
         pub_date = str(cap_meta.get("published_date") or "Date unverified").upper()
         eyebrow_left = f"{pub} &middot; {pub_date}"
     else:
-        eyebrow_left = pillar_tags.get(int(scene.get("pillar_id") or 1), "INTELLIGENCE BRIEF")
+        eyebrow_left = niche_labels.get(scene_niche) or pillar_tags.get(int(scene.get("pillar_id") or 1), "INTELLIGENCE BRIEF")
+
+    # Shot framing variety across consecutive beats (kills sterile "slide-deck" look!)
+    if is_closing or scene_index == total_scenes:
+        shot_framing = "comment_endcard"
+    elif scene_index == 1:
+        shot_framing = "kinetic_fullbleed"
+    elif cap_meta and scene_index == 2:
+        shot_framing = "archival_zoom"
+    elif explainer_type == "law_card":
+        shot_framing = "law_panel"
+    elif explainer_type in ("flowchart", "comparison_bars", "stakeholder_map", "case_timeline", "analogy_card"):
+        shot_framing = "split_diagram"
+    elif str(scene.get("metric_badge") or "").strip() and any(ch.isdigit() for ch in str(scene.get("metric_badge"))):
+        shot_framing = "bold_stat"
+    else:
+        shot_framing = "kinetic_fullbleed"
 
     # Strictly spoken_display time-synced captions (never on_screen_text!)
     chunks = build_caption_chunks(timings, max_words=4, max_chunk_sec=CAPTION_MAX_CHUNK_SEC)
@@ -1570,9 +1605,13 @@ def prepare_scene_composition_dir(
   }}
   .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.94; {tex_css} }}
   .grain-layer {{
-    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.055;
     background-image: url("{grain_svg}"); background-size: 220px 220px;
     mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
+  }}
+  .vignette-layer {{
+    position: absolute; inset: 0; z-index: 4; pointer-events: none;
+    background: {"radial-gradient(ellipse 84% 78% at 50% 48%, transparent 56%, rgba(42,30,18,0.22) 100%)" if theme["is_light"] else "radial-gradient(ellipse 84% 78% at 50% 46%, transparent 50%, rgba(18,12,8,0.48) 100%)"};
   }}
   .lower-wash {{
     position: absolute; left: 0; right: 0; top: 1120px; bottom: 0;
@@ -1665,15 +1704,16 @@ def prepare_scene_composition_dir(
   .cta-a {{ background: var(--accent); color: {"#FFFFFF" if theme["is_light"] else "#0B1410"}; }}
   .cta-or {{ font-family: 'InterHF', sans-serif; font-size: 24px; font-weight: 800; color: var(--ink-muted); letter-spacing: 2px; }}
   .k-sub-cta {{ font-family: 'InterHF', sans-serif; font-size: 21px; font-weight: 700; color: var(--accent-2); letter-spacing: 2px; text-transform: uppercase; }}
-  .end-stamp {{ margin-top: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; }}
+  .end-stamp {{ margin-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 10px; opacity: 0; }}
   .es-line {{ width: 64px; height: 2px; background: var(--accent); }}
   .es-name {{ font-family: var(--font-mono); font-size: 20px; font-weight: 700; letter-spacing: 1.8px; color: var(--ink); }}
   .es-handle {{ color: var(--accent); text-transform: none; letter-spacing: 0.4px; }}
 
   /* Zoomed Mobile-Readable Proof Quote Card (>=38px text!) */
   .zq-stage {{ width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
+  /* Crisp razor-sharp foreground cards (1px high-contrast border, ZERO blur over text!) */
   .zq-card {{
-    width: 812px; background: var(--surface); border: 2px solid var(--border-strong);
+    width: 812px; background: var(--surface); border: 1px solid var(--border-strong);
     border-radius: 18px; padding: 38px 40px 36px; box-shadow: {card_shadow}; position: relative; overflow: visible;
   }}
   .zq-clip {{
@@ -1741,7 +1781,7 @@ def prepare_scene_composition_dir(
 
   /* Shared Explainer Card (strictly fits 823x716!) */
   .exp-card {{
-    width: 816px; background: var(--surface-glass); border: 2px solid var(--border-strong);
+    width: 816px; background: var(--surface); border: 1px solid var(--border-strong);
     border-radius: 18px; padding: 28px 30px; box-shadow: {card_shadow}; position: relative;
   }}
   .exp-header {{
@@ -1848,20 +1888,24 @@ def prepare_scene_composition_dir(
     display: inline-block; font-family: var(--font-body); font-size: 50px; font-weight: 800;
     font-variant-numeric: tabular-nums;
     line-height: 1.14; letter-spacing: -0.02em; color: var(--cap-ink);
-    text-shadow: {caption_shadow}; transform-origin: center center; padding: 2px 6px; border-radius: 8px;
+    text-shadow: {caption_shadow}; transform-origin: center center; padding: 3px 8px; border-radius: 5px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }}
   .cap-word.active {{
     color: var(--cap-active);
-    background: {"rgba(184,41,47,0.11)" if theme["is_light"] else "rgba(255,255,255,0.10)"};
+    background: var(--hl-fill);
+    padding: 3px 8px; border-radius: 5px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }}
 </style>
 </head>
 <body>
-<div id="root" data-composition-id="{comp_id}" data-start="0" data-duration="{duration:.2f}" data-width="1080" data-height="1920">
+<div id="root" data-composition-id="{comp_id}" data-shot-framing="{shot_framing}" data-start="0" data-duration="{duration:.2f}" data-width="1080" data-height="1920">
   <div class="bg-mover" id="bg-mover">{bg_html}</div>
   <div class="bg-tint"></div>
   <div class="texture-layer" id="tex-layer"></div>
   <div class="grain-layer" id="grain-layer"></div>
+  <div class="vignette-layer"></div>
   <div class="lower-wash"></div>
   {"".join(motes_html)}
 
@@ -1922,10 +1966,10 @@ def prepare_scene_composition_dir(
 
   const tl = gsap.timeline({{ paused: true }});
 
-  // 1. Continuous 3-layer full-bleed motion + analog grain + drift (ZERO static 1.0s windows!)
+  // 1. Continuous smooth Ken Burns drift (1.00 -> 1.06) + subtle grain + parallax (ZERO static 1.0s windows!)
   tl.fromTo('#bg-mover',
-    {{ scale: 1.04, x: SCENE_DIR * -28, y: -22 }},
-    {{ scale: 1.18, x: SCENE_DIR * 32, y: 26, duration: DUR, ease: 'none' }}, 0);
+    {{ scale: 1.00, x: SCENE_DIR * -22, y: -16 }},
+    {{ scale: 1.06, x: SCENE_DIR * 24, y: 18, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#tex-layer',
     {{ backgroundPosition: '0px 0px' }},
     {{ backgroundPosition: (SCENE_DIR * 96) + 'px 128px', duration: DUR, ease: 'none' }}, 0);
@@ -2237,12 +2281,14 @@ def _render_via_playwright_gsap(
             raise last_err or RuntimeError("No Chromium executable available for playwright_gsap")
 
         try:
-            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=1)
+            # v5.3 Razor-Sharp Foreground Lock: capture at 2x DPI, downsample cleanly via Lanczos to exact canvas size!
+            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=2)
             page.goto(url, wait_until="load", timeout=25_000)
             page.wait_for_function("() => window.__engine1Ready === true && window.__timelines", timeout=15_000)
             page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
 
             if snapshot_times:
+                from PIL import Image as _PILImage
                 for t_val, png_path in snapshot_times.items():
                     png_path.parent.mkdir(parents=True, exist_ok=True)
                     page.evaluate(
@@ -2256,7 +2302,11 @@ def _render_via_playwright_gsap(
                         }""",
                         [comp_id, max(0.0, min(duration - 0.01, t_val))],
                     )
-                    page.screenshot(path=str(png_path), type="png", timeout=30_000)
+                    tmp_2x = png_path.with_suffix(".2x.png")
+                    page.screenshot(path=str(tmp_2x), type="png", timeout=30_000)
+                    with _PILImage.open(tmp_2x) as _im:
+                        _im.resize((canvas_w, canvas_h), _PILImage.Resampling.LANCZOS).save(png_path, format="PNG", optimize=True)
+                    tmp_2x.unlink(missing_ok=True)
 
             ffmpeg_err_path = output_mp4.with_suffix(".ffmpeg.log")
             with ffmpeg_err_path.open("wb") as err_fh:
@@ -2265,7 +2315,10 @@ def _render_via_playwright_gsap(
                         "ffmpeg", "-y", "-loglevel", "error",
                         "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps),
                         "-i", "-",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+                        "-vf", f"scale={canvas_w}:{canvas_h}:flags=lanczos:in_range=full:out_range=tv,format=yuv420p",
+                        "-color_range", "tv",
+                        "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.2",
+                        "-crf", "18", "-pix_fmt", "yuv420p",
                         "-movflags", "+faststart",
                         str(output_mp4),
                     ],
@@ -2286,7 +2339,7 @@ def _render_via_playwright_gsap(
                             }""",
                             [comp_id, t],
                         )
-                        proc.stdin.write(page.screenshot(type="jpeg", quality=92, timeout=30_000))
+                        proc.stdin.write(page.screenshot(type="jpeg", quality=95, timeout=30_000))
                     proc.stdin.close()
                     rc = proc.wait(timeout=180)
                     if rc != 0:
@@ -2323,14 +2376,19 @@ def render_scene_snapshots_png(
         if browser is None:
             raise RuntimeError("No Chromium available for PNG snapshot capture.")
         try:
-            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=1)
+            from PIL import Image as _PILImage
+            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=2)
             page.goto(url, wait_until="load", timeout=25_000)
             page.wait_for_function("() => window.__engine1Ready === true", timeout=15_000)
             page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
             for t_val, out_png in times.items():
                 out_png.parent.mkdir(parents=True, exist_ok=True)
                 page.evaluate("([cid, t]) => { const tl = window.__timelines[cid]; if (tl) tl.seek(t, true); }", [comp_id, max(0.0, min(duration - 0.01, t_val))])
-                page.screenshot(path=str(out_png), type="png", timeout=30_000)
+                tmp_2x = out_png.with_suffix(".2x.png")
+                page.screenshot(path=str(tmp_2x), type="png", timeout=30_000)
+                with _PILImage.open(tmp_2x) as _im:
+                    _im.resize((canvas_w, canvas_h), _PILImage.Resampling.LANCZOS).save(out_png, format="PNG", optimize=True)
+                tmp_2x.unlink(missing_ok=True)
         finally:
             browser.close()
 
@@ -2473,9 +2531,12 @@ def mux_scene_audio(
             "ffmpeg", "-y", *inputs,
             "-filter_complex", ";".join(filters),
             "-map", "0:v", "-map", "[afinal]",
+            "-vf", "scale=in_range=auto:out_range=tv,format=yuv420p",
+            "-color_range", "tv",
             "-t", f"{duration:.2f}", "-r", "30",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k", "-ar", str(sr), "-ac", "2",
+            "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.2",
+            "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", str(sr), "-ac", "2",
             "-movflags", "+faststart",
             str(output_mp4),
         ],

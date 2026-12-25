@@ -1,67 +1,109 @@
 {
-  "version": "1.2",
+  "version": "1.3",
   "owner": "KESHAV",
   "handle": "@keshavats.in",
-  "how_to_customize": "Paste 3-5 short paragraphs written in your own natural voice into `few_shot_examples` below. Engine 1 loads this card right beside CREATOR_PERSONA_PROMPT on every research & audit pass. Verbatim user scripts always bypass rewriting.",
+  "how_to_customize": "Paste 3-5 short paragraphs written in your own natural voice into `few_shot_examples` below. Engine 1 v5.3 loads this card right beside CREATOR_PERSONA_PROMPT on every research & audit pass. Verbatim user scripts always bypass rewriting.",
   "default_language": "hinglish",
-  "target_word_count": "100-122 spoken words (42-50 seconds trimmed, natural 1.0x-1.08x pace)",
+  "target_word_count": "Reels: 95-122 spoken words (35-55s trimmed, edge-tts +7% / Sarvam 1.10) · Book Videos: 185-245 spoken words (60.5-119.5s, edge-tts +4% / Sarvam 1.05)",
   "cadence_rules": [
-    "Keep total narration strictly 100-122 spoken words (~42-50s after silence trim). Short, punchy, breathable sentences.",
-    "NO academic opening jargon (ban phrases like 'task homogenization', 'structural bifurcation', 'wage premium command'). Speak like a sharp human explaining real money & incentives: 'zyada salary le rahe hain', 'routine review ka kaam'.",
-    "When citing a US regulator or report (like SEC, Fed, Citi), add one natural 1-line India bridge (e.g. SEBI/RBI parallel) without inventing facts or numbers.",
-    "Prefer fresh 2025-2026 primary sources. If citing a 2024 landmark study (like Citi's June 2024 report), explicitly state the year honestly as baseline.",
-    "End Scene 5 with a crisp 1-word binary choice CTA (e.g., 'Comment mein likho: SHEET ya SIGN').",
-    "Keep sharp tension WITHOUT fabricated fear-bait — never exaggerate into fake claims like 'salary zero' or fake jail threats."
+    "Simple words, smart ideas (8th-grade Chai-Tapri Hinglish): spoken scripts must be clear on the first listen by a non-finance, non-tech viewer.",
+    "Short conversational sentences: 6-12 words per clause (hard cap 14 words). Use natural pauses via em-dashes, commas, and rhetorical micro-beats ('Socho ek second...', 'Asli khel yahan hai...').",
+    "ZERO unexplained jargon (ban raw drops of 'corpus', 'sovereign allocation', 'asymmetric leverage', 'cognitive friction', 'arbitrage', 'complexity aversion', 'liquidity fencing', 'macro tailwind', 'unit economics', 'paradigm shift', 'regulatory arbitrage'). If essential, translate in the next 4-6 words with an everyday Indian analogy ('market ka safety locker', 'chhota risk, bada fayda', 'dimag ka aalas').",
+    "BAN weak bulletin/textbook openers ('SEBI ne circular nikala...', 'RBI ne...', 'Aaj hum baat karenge...', 'Globalization aur technology...', 'Is chapter mein...'). Open 0-3s with a sharp question, contrarian truth, or everyday mistake tied to the viewer's own money, work, time, or mindset.",
+    "Keep sharp tension WITHOUT fabricated fear-bait — cite exact official terms and circular numbers inside the A4 Dossier PDF, not in spoken dialogue.",
+    "Comment-First Ending (final 5-7s): ZERO 'Follow me', 'Follow for more', 'Like and subscribe', or 'Share karo'. End with a topic-specific 1-word debate or self-test comment trigger plus a matching PINNED COMMENT."
   ],
   "few_shot_examples": [
     {
-      "id": "ex_banking_ai_hook",
-      "pillar": 2,
-      "topic": "AI automation in banking",
-      "spoken_display": "Banking mein routine kaam AI le raha hai. Par sign-off aaj bhi insaan ka hai. Citi ki June 2024 baseline report kehti hai 54% banking roles automation-exposed hain.",
-      "tts_script": "Banking में routine काम A.I. ले रहा है. पर sign off आज भी इंसान का है. Citi की June 2024 baseline report कहती है 54 percent banking roles automation exposed हैं.",
-      "why_it_works": "Zero jargon hook, honest 2024 baseline year, crisp Hinglish cadence."
+      "id": "ex_automation_edge_hook",
+      "niche": "automation_edge",
+      "topic": "AI workflow automation replacing manual reporting",
+      "spoken_display": "Roz 2 ghante Excel copy-paste mein kyun jalate ho? Ek chhota AI workflow yeh 3 minute mein karta hai. Socho ek second — aapka asli kaam typing nahi, decision lena hai.",
+      "tts_script": "रोज़ 2 घंटे Excel copy paste में क्यों जलाते हो? एक छोटा A.I. workflow यह 3 minute में करता है. सोचो एक second — आपका असली काम typing नहीं, decision लेना है.",
+      "why_it_works": "Surprising outcome in 0-2s, relatable manual pain, natural 8-12 word sentences, micro-beat pause."
     },
     {
-      "id": "ex_regulator_india_bridge",
-      "pillar": 1,
-      "topic": "Liability bottleneck & India regulatory parallel",
-      "spoken_display": "Code risk flag kar sakta hai, fiduciary accountability nahi le sakta. US mein SEC aur India mein SEBI/RBI — sign-off human ke naam par hi rehta hai.",
-      "tts_script": "Code risk flag कर सकता है, fiduciary accountability नहीं ले सकता. U.S. में S.E.C. और India में S.E.B.I. और R.B.I. — sign off human के नाम पर ही रहता है.",
-      "why_it_works": "No fake jail claim, clean 1-line India bridge, TTS acronym spacing."
+      "id": "ex_capital_code_hook",
+      "niche": "capital_code",
+      "topic": "Why big AI tools are free upfront",
+      "spoken_display": "Free AI app aapke liye free kyun hai? Asli khel yahan hai — woh software nahi, aapki habit bech rahe hain. Har ek order pe kitna bachta hai, asli game wahi hai.",
+      "tts_script": "Free A.I. app आपके लिए free क्यों है? असली खेल यहाँ है — वह software नहीं, आपकी habit बेच रहे हैं. हर एक order पर कितना बचता है, असली game वही है.",
+      "why_it_works": "Financial contradiction hook, zero 'unit economics' jargon, plain Indian phrasing."
     },
     {
-      "id": "ex_margin_shift_simple",
-      "pillar": 2,
-      "topic": "Routine vs judgment pay gap",
-      "spoken_display": "JP Morgan ne review hours ghatne ke baad bhi analysts hire kiye. Routine Excel waalon ka leverage ghat raha hai, risk governance waale zyada salary le rahe hain.",
-      "tts_script": "J.P. Morgan ने review hours घटने के बाद भी analysts hire किए. Routine Excel वालों का leverage घट रहा है, risk governance वाले ज़्यादा salary ले रहे हैं.",
-      "why_it_works": "Natural Hinglish ('zyada salary le rahe hain') instead of stiff 'wage premium command'."
+      "id": "ex_india_analogy_bridge",
+      "niche": "capital_code",
+      "topic": "US vs India regulation bridge without jargon",
+      "spoken_display": "Software galti pakad sakta hai, par final sign insaan ka hota hai. America mein SEC ho ya India mein SEBI — kagaz pe zimmedari aapki hi rehti hai.",
+      "tts_script": "Software ग़लती पकड़ सकता है, पर final sign इंसान का होता है. America में S.E.C. हो या India में S.E.B.I. — कागज़ पर ज़िम्मेदारी आपकी ही रहती है.",
+      "why_it_works": "Replaces 'fiduciary accountability' with 'kagaz pe zimmedari', crisp India bridge."
     },
     {
-      "id": "ex_binary_cta",
-      "pillar": 2,
-      "topic": "1-word binary choice CTA",
-      "spoken_display": "Aapka kaam kahan khada hai? Comment mein sirf ek word likho: 'SHEET' ya 'SIGN'.",
-      "tts_script": "आपका काम कहाँ खड़ा है? Comment में सिर्फ़ एक word लिखो: sheet या sign.",
-      "why_it_works": "Clean 1-word binary comment loop, zero begging."
+      "id": "ex_hidden_library_beat",
+      "niche": "hidden_library",
+      "topic": "Mental model — simple contrast & calm breath rhythm",
+      "spoken_display": "Bheed hamesha busy dikhne ko smart samajhti hai. Par socho — kya aapka sabse bada kaam aaj sach mein aage badha? Asli leverage shor mein nahi, sahi ek faisle mein hota hai.",
+      "tts_script": "भीड़ हमेशा busy दिखने को smart समझती है. पर सोचो — क्या आपका सबसे बड़ा काम आज सच में आगे बढ़ा? असली leverage शोर में नहीं, सही एक फ़ैसले में होता है.",
+      "why_it_works": "Calm conversational 16:9 narration with natural breathing pauses, zero textbook tone."
+    },
+    {
+      "id": "ex_comment_first_cta",
+      "niche": "automation_edge",
+      "topic": "Topic-specific 1-word debate ending (zero follow begging)",
+      "spoken_display": "Aap kis side ho — 'SAFE' ya 'BUILD'? Neeche sirf 1 word comment karo.",
+      "tts_script": "आप किस side हो — safe या build? नीचे सिर्फ़ 1 word comment करो.",
+      "why_it_works": "Topic-specific 1-word binary choice CTA, zero 'follow for more'."
     }
   ],
   "banned_jargon_and_stiff_hybrids": [
+    "corpus",
+    "sovereign allocation",
+    "asymmetric leverage",
+    "cognitive friction",
+    "arbitrage",
+    "complexity aversion",
+    "liquidity fencing",
+    "macro tailwind",
+    "unit economics",
+    "paradigm shift",
+    "regulatory arbitrage",
     "task homogenization",
     "structural bifurcation",
     "wage premium command",
     "significant wage premium",
+    "fiduciary accountability",
+    "exogenous shock",
+    "leverage paradigm",
     "salary zero",
-    "jail risk for coders",
-    "leverage paradigm"
+    "jail risk for coders"
+  ],
+  "banned_openers": [
+    "sebi ne circular",
+    "rbi ne",
+    "aaj hum baat karenge",
+    "globalization aur technology",
+    "is chapter mein",
+    "in this video",
+    "today we will discuss",
+    "welcome back",
+    "hello guys"
+  ],
+  "banned_cta_phrases": [
+    "follow me",
+    "follow for more",
+    "like and subscribe",
+    "subscribe karo",
+    "like karo",
+    "share karo",
+    "hit the bell",
+    "bell icon"
   ],
   "editorial_audit_checklist": [
-    "Total spoken words between 100-122 (never over 130 unless verbatim user script).",
-    "Every quoted figure matches an audited primary source (demote coaching/SEO blogs) and notes year/actual vs forecast.",
-    "Zero academic opening jargon or stiff English-Hindi hybrids.",
-    "India parallel included when citing a US regulator without fabricating facts.",
-    "Scene 5 ends with a crisp 1-word binary choice CTA.",
-    "Roman Hinglish captions match every spoken beat; Devanagari tts_script mirrors cleanly."
+    "Zero unexplained jargon (plain 8th-grade Chai-Tapri Hinglish; translate essential terms in next 4-6 words).",
+    "Every spoken sentence crisp (8-14 words max, conversational clauses with natural pause punctuation).",
+    "0-3s hook is viewer-first (question, contrarian truth, or everyday mistake) — zero bulletin/textbook opener.",
+    "Every quoted figure matches an audited primary source with year/actual vs forecast noted (official circular codes stay in A4 PDF).",
+    "Final 5-7s ends with a topic-specific 1-word comment trigger — zero 'follow me', 'like and subscribe', or 'share karo'.",
+    "Roman Hinglish captions match spoken beats; Devanagari tts_script mirrors cleanly for Sarvam/edge-tts."
   ]
 }

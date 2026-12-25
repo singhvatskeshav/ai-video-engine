@@ -39,7 +39,9 @@ MAX_REEL_DURATION = 59.0
 MIN_BOOK_DURATION = 60.5
 MAX_BOOK_DURATION = 119.5
 STATIC_WINDOW_SEC = 1.0
-MAX_INTER_SENTENCE_SILENCE_MS = 180.0
+MAX_INTER_SENTENCE_SILENCE_MS = 200.0
+MAX_BOOK_INTER_SENTENCE_SILENCE_MS = 380.0
+MAX_TELEGRAM_MB = 44.0
 MIN_PROOF_FONT_PX = 30.0
 
 
@@ -47,7 +49,7 @@ def probe_media(video_path: Path) -> dict[str, Any]:
     proc = subprocess.run(
         [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate",
+            "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,bit_rate",
             "-of", "json",
             str(video_path),
         ],
@@ -61,15 +63,24 @@ def probe_media(video_path: Path) -> dict[str, Any]:
     vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
     astream = next((s for s in streams if s.get("codec_type") == "audio"), None)
     fmt = data.get("format") or {}
+    size_bytes = int(fmt.get("size") or 0)
+    duration = float(fmt.get("duration") or 0.0)
+    raw_v_bps = int(vstream.get("bit_rate") or 0) if vstream else 0
+    if raw_v_bps <= 0 and duration > 0 and size_bytes > 0:
+        a_bps = int(astream.get("bit_rate") or 192_000) if astream else 0
+        raw_v_bps = max(0, int((size_bytes * 8) / duration) - a_bps)
     return {
-        "duration": float(fmt.get("duration") or 0.0),
-        "size_bytes": int(fmt.get("size") or 0),
+        "duration": duration,
+        "size_bytes": size_bytes,
+        "size_mb": round(size_bytes / (1024.0 * 1024.0), 2),
         "has_video": vstream is not None,
         "has_audio": astream is not None,
         "width": int(vstream.get("width") or 0) if vstream else 0,
         "height": int(vstream.get("height") or 0) if vstream else 0,
         "video_codec": vstream.get("codec_name") if vstream else None,
         "audio_codec": astream.get("codec_name") if astream else None,
+        "pix_fmt": vstream.get("pix_fmt") if vstream else None,
+        "video_bitrate_kbps": round(raw_v_bps / 1000.0, 1) if raw_v_bps > 0 else 0.0,
     }
 
 
@@ -114,6 +125,25 @@ def measure_longest_silence_ms(audio_or_video_path: Path, *, noise_db: str = "-3
         )
         durs = [float(m.group(1)) for m in re.finditer(r"silence_duration:\s*([\d.]+)", proc.stderr or "")]
         return round(max(durs) * 1000.0, 1) if durs else 0.0
+    except Exception:
+        return 0.0
+
+
+def measure_avg_silence_ms(audio_or_video_path: Path, *, noise_db: str = "-38dB", min_dur: float = 0.08) -> float:
+    """Measure average inter-sentence pause duration in ms via FFmpeg silencedetect."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-v", "info", "-i", str(audio_or_video_path),
+                "-af", f"silencedetect=noise={noise_db}:d={min_dur:.2f}",
+                "-f", "null", "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        durs = [float(m.group(1)) for m in re.finditer(r"silence_duration:\s*([\d.]+)", proc.stderr or "")]
+        return round((sum(durs) / len(durs)) * 1000.0, 1) if durs else 0.0
     except Exception:
         return 0.0
 
@@ -245,6 +275,11 @@ def evaluate_video_qa(
     if expected_duration is not None and abs(media["duration"] - expected_duration) > 1.8:
         warnings.append(f"duration_drift (actual={media['duration']:.2f}s vs expected={expected_duration:.2f}s)")
 
+    if media["size_mb"] > MAX_TELEGRAM_MB:
+        issues.append(f"size_over_44mb ({media['size_mb']:.2f} MB > {MAX_TELEGRAM_MB:.1f} MB)")
+    if media.get("pix_fmt") and media["pix_fmt"] != "yuv420p":
+        issues.append(f"non_yuv420p_pix_fmt ({media['pix_fmt']})")
+
     audio_levels = measure_audio_levels(video_path) if media["has_audio"] else {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0, "integrated_lufs": -99.0}
     if media["has_audio"] and not audio_levels["ok"]:
         issues.append(f"audio_too_quiet_or_silent (mean={audio_levels['mean_volume_db']}dB, max={audio_levels['max_volume_db']}dB)")
@@ -252,8 +287,9 @@ def evaluate_video_qa(
     if min_proof_font_px is not None and min_proof_font_px < MIN_PROOF_FONT_PX:
         warnings.append(f"proof_font_below_30px ({min_proof_font_px:.1f}px)")
 
-    if longest_voice_silence_ms is not None and longest_voice_silence_ms > MAX_INTER_SENTENCE_SILENCE_MS:
-        warnings.append(f"long_voice_silence ({longest_voice_silence_ms:.0f}ms > {MAX_INTER_SENTENCE_SILENCE_MS:.0f}ms)")
+    max_silence_allowed = MAX_BOOK_INTER_SENTENCE_SILENCE_MS if is_book else MAX_INTER_SENTENCE_SILENCE_MS
+    if longest_voice_silence_ms is not None and longest_voice_silence_ms > max_silence_allowed:
+        warnings.append(f"long_voice_silence ({longest_voice_silence_ms:.0f}ms > {max_silence_allowed:.0f}ms)")
 
     cb = caption_bounds or (BOOK_CAPTION_SAFE_BOUNDS if is_book else CAPTION_SAFE_BOUNDS)
     if is_book:

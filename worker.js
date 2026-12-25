@@ -1,40 +1,165 @@
-// AI Video Intelligence Engine — Engine 1 v5.2
-// Dual-Mode: 9:16 Pillar Reels (1080x1920, 30-59s) + 16:9 Knowledge Book Studio (1920x1080, 60.5-119.5s)
-// Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM / 3 PM (Pillars) & 9 PM IST (Book Studio)
+// AI Video Intelligence Engine — Engine 1 v5.3
+// 3-Niche Media Ecosystem: Automation Edge (9:16) + Capital Code (9:16) + Hidden Library Book Studio (16:9, 60.5-119.5s)
+// Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
+
+const SPEC_VERSION = "2026-12-25-engine1-v5.3";
+
+const NICHES = {
+  automation_edge: {
+    id: "automation_edge",
+    key: "automation_edge",
+    pillar_id: 1,
+    slot_ist: "9:00 AM IST",
+    utc_hour: 3,
+    name: "THE AUTOMATION EDGE",
+    short_name: "Niche 1 · Automation Edge",
+    core_question: "How can I do more?",
+    content_kind: "reel",
+    format: "reel_1080p",
+    aspect: "9:16",
+    resolution: "1080x1920",
+    min_duration_sec: 30.0,
+    max_duration_sec: 59.0,
+    target_duration_label: "45-55s",
+    default_theme: "infra_tech",
+    default_voice_rate: "+7%",
+    default_sarvam_pace: 1.10,
+    focus: "AI tools & practical demos, AI agents & autonomous workflows, automation replacing repetitive work, cloud/open-source/zero-cost tools, robotics & AI business opportunities.",
+    search_seed: "AI agents workflow automation open source developer tools robotics practical benchmark",
+    tone_hint: "Crisp mechanical builder explaining how to save real hours — zero hype, show real limits honestly.",
+    structure_hint: "0-2s surprising outcome -> 2-8s recognizable manual pain -> 8-25s practical mechanism/demo -> 25-38s real result & honest limits -> 38-50s usable takeaway + 1-word comment trigger.",
+  },
+  capital_code: {
+    id: "capital_code",
+    key: "capital_code",
+    pillar_id: 2,
+    slot_ist: "3:00 PM IST",
+    utc_hour: 9,
+    name: "THE CAPITAL CODE",
+    short_name: "Niche 2 · Capital Code",
+    core_question: "How does the world work?",
+    content_kind: "reel",
+    format: "reel_1080p",
+    aspect: "9:16",
+    resolution: "1080x1920",
+    min_duration_sec: 35.0,
+    max_duration_sec: 59.0,
+    target_duration_label: "45-55s",
+    default_theme: "markets_capital",
+    default_voice_rate: "+7%",
+    default_sarvam_pace: 1.10,
+    focus: "Indian & global economics, RBI/SEBI/policy shifts, corporate strategy, billion-dollar decisions, unit economics & margins, M&A, wealth & capital allocation.",
+    search_seed: "RBI SEBI policy economics corporate earnings margins M&A strategy primary filing report",
+    tone_hint: "Calm strategic analyst decoding how money and incentives really move — plain words, sharp proof.",
+    structure_hint: "0-3s financial contradiction/question -> 3-10s stakes -> 10-28s hidden mechanism underneath -> 28-42s verified proof & business implication -> 42-55s mindset shift + 1-word comment trigger.",
+  },
+  hidden_library: {
+    id: "hidden_library",
+    key: "hidden_library",
+    pillar_id: 3,
+    slot_ist: "9:00 PM IST",
+    utc_hour: 15,
+    name: "THE HIDDEN LIBRARY",
+    short_name: "Niche 3 · Hidden Library",
+    core_question: "How should I think?",
+    content_kind: "book_chapter",
+    format: "landscape_1080p",
+    aspect: "16:9",
+    resolution: "1920x1080",
+    min_duration_sec: 60.5,
+    max_duration_sec: 119.5,
+    target_duration_label: "75-110s",
+    default_theme: "mindset_agency",
+    default_voice_rate: "+4%",
+    default_sarvam_pace: 1.05,
+    focus: "50-Book Candidate Syllabus, chapter-by-chapter episodes, psychology, power, strategy, philosophy & mental models.",
+    search_seed: "classic strategy psychology philosophy book thesis mental model primary analysis",
+    tone_hint: "Quiet, human, authoritative storyteller — natural breathing pauses, zero textbook tone.",
+    structure_hint: "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> 15-35s core diagram -> 35-60s story/source note -> 60-82s Law Card + 24H MOVE -> 82-110s mindset shift + next chapter teaser + 1-word comment trigger.",
+  },
+};
+const NICHE_IDS = ["automation_edge", "capital_code", "hidden_library"];
+
+function resolveNicheForUtcHour(utcHour) {
+  if (utcHour === 3) return NICHES.automation_edge;
+  if (utcHour === 9) return NICHES.capital_code;
+  if (utcHour === 15) return NICHES.hidden_library;
+  return NICHES.automation_edge;
+}
+
+function resolveNicheById(rawNiche, fallbackPillarId = 1, contentKind = "reel") {
+  const low = String(rawNiche || "").trim().toLowerCase().replace(/[\s\-]+/g, "_");
+  if (low && NICHES[low]) return NICHES[low];
+  if (String(contentKind || "").toLowerCase() === "book_chapter" || low.includes("hidden") || low.includes("library") || low.includes("book")) {
+    return NICHES.hidden_library;
+  }
+  if (low.includes("automation") || low.includes("edge") || Number(fallbackPillarId) === 1) return NICHES.automation_edge;
+  if (low.includes("capital") || low.includes("code") || Number(fallbackPillarId) === 2) return NICHES.capital_code;
+  return NICHES.hidden_library;
+}
+
+function resolveNicheFromDraft(draft) {
+  if (!draft || typeof draft !== "object") return "automation_edge";
+  if (String(draft.content_kind || "").toLowerCase() === "book_chapter") return "hidden_library";
+  const explicit = String(draft.niche || "").trim().toLowerCase();
+  if (NICHES[explicit]) return explicit;
+  return Number(draft.pillar_id) === 2 ? "capital_code" : "automation_edge";
+}
+
+function formatDurationMMSS(totalSeconds) {
+  const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function normalizeTimeRangeMMSS(rangeStr) {
+  const raw = String(rangeStr || "").trim();
+  const m = raw.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)\s*[-–—]+\s*(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (!m) return raw;
+  const sMin = Number.parseInt(m[1] || "0", 10);
+  const sSec = Math.round(Number.parseFloat(m[2]));
+  const eMin = Number.parseInt(m[3] || "0", 10);
+  const eSec = Math.round(Number.parseFloat(m[4]));
+  return `${formatDurationMMSS(sMin * 60 + sSec)}-${formatDurationMMSS(eMin * 60 + eSec)}`;
+}
 
 const PILLARS = [
   {
     id: 1,
     key: "pillar_1",
+    niche: "automation_edge",
     slot_ist: "9:00 AM IST",
     utc_hour: 3,
-    name: "Hidden Shifts & Power Structures",
-    short_name: "Pillar 1 · Hidden Shifts",
-    focus: "Hidden structural shifts, power structures, capital flows, policy incentives, supply chains, AI bottlenecks, and second-order global/India consequences — always backed by primary evidence, never conspiracy claims.",
-    search_seed: "AI infrastructure energy supply chain policy shift primary report dataset institutional analysis",
-    tone_hint: "Calm investigative observatory documentary — reveal the hidden mechanism with cold clarity.",
+    name: "THE AUTOMATION EDGE",
+    short_name: "Niche 1 · Automation Edge",
+    focus: NICHES.automation_edge.focus,
+    search_seed: NICHES.automation_edge.search_seed,
+    tone_hint: NICHES.automation_edge.tone_hint,
   },
   {
     id: 2,
     key: "pillar_2",
+    niche: "capital_code",
     slot_ist: "3:00 PM IST",
     utc_hour: 9,
-    name: "Leverage, Business & Future-Proof Strategy",
-    short_name: "Pillar 2 · Leverage & Strategy",
-    focus: "Asymmetric opportunities, boring high-margin industries, business moats, pricing tactics, career positioning, and concrete future-proof strategy built for the next 10 years.",
-    search_seed: "business moat pricing power emerging industry talent shortage economic report study",
-    tone_hint: "Sharp strategic advisor — turn awareness of shifts into grounded, realistic leverage.",
+    name: "THE CAPITAL CODE",
+    short_name: "Niche 2 · Capital Code",
+    focus: NICHES.capital_code.focus,
+    search_seed: NICHES.capital_code.search_seed,
+    tone_hint: NICHES.capital_code.tone_hint,
   },
   {
     id: 3,
     key: "pillar_3",
+    niche: "hidden_library",
     slot_ist: "9:00 PM IST",
     utc_hour: 15,
-    name: "High-Agency Psychology & Execution Habits",
-    short_name: "Pillar 3 · Psychology & Habits",
-    focus: "Anti-fluff cognitive biases, decision frameworks, deep focus systems, mental models, inversion, second-order thinking, and execution habits grounded in behavioral science and real case studies.",
-    search_seed: "cognitive bias behavioral economics decision making research study focus psychology",
-    tone_hint: "Quiet, piercing mental clarity — expose the trap and give one crisp operating principle.",
+    name: "THE HIDDEN LIBRARY",
+    short_name: "Niche 3 · Hidden Library",
+    focus: NICHES.hidden_library.focus,
+    search_seed: NICHES.hidden_library.search_seed,
+    tone_hint: NICHES.hidden_library.tone_hint,
   },
 ];
 
@@ -180,13 +305,130 @@ const VISUAL_THEMES = {
   mindset_agency: { id: "mindset_agency", label: "Espresso Ochre", aliases: ["mindset", "agency", "espresso", "ochre", "terracotta", "psychology", "warm", "studio"] },
 };
 
-const VOICE_STYLE_CARD_HINT = `VOICE_STYLE_CARD v1.2 (Hinglish cadence calibration):
-- Target 100-122 spoken words (~42-50s trimmed). Zero academic opening jargon ("task homogenization", "structural bifurcation").
-- Zero stiff English-Hindi hybrids ("wage premium command" -> "zyada salary le rahe hain").
-- India bridge: when citing US regulators (SEC), note the SEBI/RBI parallel honestly without inventing facts.
-- Rule A10/A11 truthfulness: sharp tension WITHOUT fake fear-bait (never fake "salary zero" or fake jail claims).
-- Scene 5 ends with a 1-word binary choice CTA (e.g. 'SHEET' ya 'SIGN').
+const VOICE_STYLE_CARD_HINT = `VOICE_STYLE_CARD v1.3 (Chai-Tapri Plain Hinglish + Viewer-First Psychology):
+- Simple words, smart ideas (8th-grade plain Hinglish for spoken scripts/captions; exact official codes stay inside the A4 Dossier PDF).
+- Short conversational sentences: 6-12 words per clause (hard cap 14 words). Use natural pauses ('—', ',', '?') and micro-beats ('Socho ek second...', 'Asli khel yahan hai...').
+- ZERO unexplained jargon: ban raw 'corpus', 'sovereign allocation', 'asymmetric leverage', 'cognitive friction', 'arbitrage', 'complexity aversion', 'liquidity fencing', 'macro tailwind', 'unit economics', 'paradigm shift', 'regulatory arbitrage', 'task homogenization', 'structural bifurcation', 'wage premium command', 'fiduciary accountability'.
+- Translate essential terms in next 4-6 words with everyday Indian analogies ('market ka safety locker', 'chhota risk, bada fayda', 'dimag ka aalas', 'har ek order pe bachat').
+- BAN weak bulletin/textbook openers ('SEBI ne circular nikala...', 'RBI ne...', 'Aaj hum baat karenge...', 'Globalization aur technology...', 'Is chapter mein...'). Open 0-3s with a sharp viewer-first question, contrarian truth, or everyday mistake.
+- Comment-First Ending (final 5-7s): ZERO 'Follow me', 'Follow for more', 'Like and subscribe', 'Share karo'. End with a topic-specific 1-word debate/self-test comment trigger + matching PINNED COMMENT.
 - Dual-script: Roman Hinglish captions/display; Devanagari Hindi + English tech terms in tts_script.`;
+
+const PLAIN_HINGLISH_BANNED_JARGON = [
+  "corpus",
+  "sovereign allocation",
+  "asymmetric leverage",
+  "cognitive friction",
+  "regulatory arbitrage",
+  "arbitrage",
+  "complexity aversion",
+  "liquidity fencing",
+  "macro tailwind",
+  "unit economics",
+  "paradigm shift",
+  "task homogenization",
+  "structural bifurcation",
+  "wage premium command",
+  "significant wage premium",
+  "fiduciary accountability",
+  "exogenous shock",
+  "leverage paradigm",
+];
+
+const JARGON_SIMPLIFICATION_MAP = [
+  [/\bsovereign allocation\b/gi, "sarkari paisa lagana"],
+  [/\basymmetric leverage\b/gi, "chhota risk, bada fayda"],
+  [/\bcognitive friction\b/gi, "dimag ka bojh"],
+  [/\bcomplexity aversion\b/gi, "dimag ka aalas"],
+  [/\bliquidity fencing\b/gi, "market ka safety locker"],
+  [/\bregulatory arbitrage\b/gi, "rules ka loophole"],
+  [/\bmacro tailwind\b/gi, "bade market ka support"],
+  [/\bunit economics\b/gi, "har ek order pe bachat"],
+  [/\bparadigm shift\b/gi, "bada badlav"],
+  [/\btask homogenization\b/gi, "sabka routine kaam ek jaisa hona"],
+  [/\bstructural bifurcation\b/gi, "kaam do hisson mein batna"],
+  [/\bwage premium command\b/gi, "zyada salary lena"],
+  [/\bsignificant wage premium\b/gi, "kaafi zyada salary"],
+  [/\bfiduciary accountability\b/gi, "kagaz pe zimmedari"],
+  [/\bexogenous shock\b/gi, "bahari jhatka"],
+  [/\bleverage paradigm\b/gi, "fayda uthane ka tareeka"],
+  [/\barbitrage\b/gi, "price gap se pakka fayda"],
+  [/\bcorpus\b/gi, "jama paisa"],
+];
+
+const WEAK_OPENER_PATTERNS = [
+  /^\s*sebi\s+ne\s+circular/i,
+  /^\s*rbi\s+ne\b/i,
+  /^\s*aaj\s+hum\s+baat\s+karenge/i,
+  /^\s*globalization\s+aur\s+technology/i,
+  /^\s*is\s+chapter\s+mein/i,
+  /^\s*in\s+this\s+video/i,
+  /^\s*today\s+we\s+will\s+discuss/i,
+  /^\s*welcome\s+back/i,
+  /^\s*hello\s+guys/i,
+];
+
+const BANNED_CTA_PATTERNS = [
+  /\bfollow\s+me\b/gi,
+  /\bfollow\s+for\s+more\b/gi,
+  /\blike\s+and\s+subscribe\b/gi,
+  /\bsubscribe\s+karo\b/gi,
+  /\blike\s+karo\b/gi,
+  /\bshare\s+karo\b/gi,
+  /\bhit\s+the\s+bell\b/gi,
+  /\bbell\s+icon\b/gi,
+];
+
+function simplifyPlainHinglishText(text) {
+  let out = String(text || "");
+  const replaced = [];
+  for (const [re, replacement] of JARGON_SIMPLIFICATION_MAP) {
+    if (re.test(out)) {
+      replaced.push(replacement);
+      out = out.replace(re, replacement);
+    }
+  }
+  for (const re of BANNED_CTA_PATTERNS) {
+    out = out.replace(re, "").replace(/\s{2,}/g, " ").trim();
+  }
+  return { text: out.replace(/\s+([,.;?!])/g, "$1").trim(), replaced };
+}
+
+function auditAndSimplifyPlainHinglish(draft, { isVerbatim = false } = {}) {
+  if (!draft || typeof draft !== "object" || !Array.isArray(draft.video_script)) {
+    return { jargon_replaced: [], weak_opener: false, max_sentence_words: 0, banned_cta_removed: false };
+  }
+  const jargonReplaced = [];
+  let maxSentWords = 0;
+  let bannedCtaFound = false;
+  for (const sc of draft.video_script) {
+    if (!isVerbatim) {
+      const disp = String(sc.spoken_display || sc.spoken_text || "");
+      const hasBanCta = BANNED_CTA_PATTERNS.some((re) => { re.lastIndex = 0; return re.test(disp); });
+      if (hasBanCta) bannedCtaFound = true;
+      const simp = simplifyPlainHinglishText(disp);
+      if (simp.replaced.length) jargonReplaced.push(...simp.replaced);
+      sc.spoken_display = simp.text;
+      sc.spoken_text = simp.text;
+      if (typeof sc.tts_script === "string" && sc.tts_script.trim()) {
+        sc.tts_script = simplifyPlainHinglishText(sc.tts_script).text;
+      }
+    }
+    const sents = String(sc.spoken_display || sc.spoken_text || "").split(/[.!?]+/).map((x) => x.trim()).filter(Boolean);
+    for (const st of sents) {
+      const wc = st.split(/\s+/).filter(Boolean).length;
+      if (wc > maxSentWords) maxSentWords = wc;
+    }
+  }
+  const hook = String(draft.video_script[0]?.spoken_display || draft.video_script[0]?.spoken_text || "");
+  const weakOpener = WEAK_OPENER_PATTERNS.some((re) => re.test(hook));
+  return {
+    jargon_replaced: [...new Set(jargonReplaced)],
+    weak_opener: weakOpener,
+    max_sentence_words: maxSentWords,
+    banned_cta_removed: bannedCtaFound,
+  };
+}
 
 function currentMonthYear() {
   return new Date().toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -275,8 +517,8 @@ function resolveVisualTheme(hint, pillarId = 1) {
       if (raw.includes(id) || data.aliases.some((a) => raw.includes(a))) return id;
     }
   }
-  const byPillar = { 1: "editorial_news", 2: "markets_capital", 3: "mindset_agency" };
-  return byPillar[pillarId] || "editorial_news";
+  const byPillar = { 1: "infra_tech", 2: "markets_capital", 3: "mindset_agency" };
+  return byPillar[pillarId] || "infra_tech";
 }
 
 const VOICE_PRESETS = {
@@ -311,10 +553,19 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v5.2 — Dual-Mode Reels (9:16) & Knowledge Book Studio (16:9)",
-        spec_version: "2026-12-24-engine1-v5.2",
+        engine: "Engine 1 v5.3 — 3-Niche Ecosystem: Automation Edge (9:16) · Capital Code (9:16) · Hidden Library (16:9)",
+        spec_version: SPEC_VERSION,
         brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
         default_language: DEFAULT_LANGUAGE,
+        niches: 3,
+        niche_registry: NICHE_IDS.map((id) => ({
+          id,
+          name: NICHES[id].name,
+          slot_ist: NICHES[id].slot_ist,
+          aspect: NICHES[id].aspect,
+          default_theme: NICHES[id].default_theme,
+          core_question: NICHES[id].core_question,
+        })),
         themes: Object.keys(VISUAL_THEMES),
         book_syllabus_count: syllabus.length,
         book_lifecycle_stages: BOOK_LIFECYCLE_STAGES,
@@ -350,9 +601,9 @@ export default {
         schedule: {
           cron_utc: "30 3,9,15 * * *",
           slots_ist: [
-            "9:00 AM IST -> Rotating Pillar (3-in-2 slot_cursor)",
-            "3:00 PM IST -> Rotating Pillar (3-in-2 slot_cursor)",
-            "9:00 PM IST -> Knowledge Reel Studio (Book Chapter)",
+            "9:00 AM IST -> THE AUTOMATION EDGE (automation_edge · 9:16 · infra_tech)",
+            "3:00 PM IST -> THE CAPITAL CODE (capital_code · 9:16 · markets_capital)",
+            "9:00 PM IST -> THE HIDDEN LIBRARY (hidden_library · 16:9 Book Studio · 60.5-119.5s)",
           ],
         },
         longform_clip_queue_count: queue.length,
@@ -641,26 +892,28 @@ export default {
     return json({ ok: false, error: "Not found" }, 404);
   },
 
-  // Single cron trigger: `30 3,9,15 * * *` (UTC) -> 9 AM / 3 PM (3-in-2 rotating slot_cursor) & 9 PM (Book Studio)
+  // Single cron trigger: `30 3,9,15 * * *` (UTC) -> 3 strictly isolated niches (9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library)
   async scheduled(controller, env, ctx) {
     const scheduledDate = new Date(controller.scheduledTime || Date.now());
     const utcHour = scheduledDate.getUTCHours();
     const origin = trimEnv(env.WORKER_ORIGIN) || "https://video.peacefulife0.workers.dev";
+    const niche = resolveNicheForUtcHour(utcHour);
 
     ctx.waitUntil((async () => {
-      if (utcHour === 15) {
-        // 9:00 PM IST -> Knowledge Reel Studio (Book Chapter Summary)
+      if (niche.id === "hidden_library") {
+        // 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Chapter Studio, 60.5-119.5s)
         const dispatched = await startNextBookChapterJob(env, origin);
         if (!dispatched.ok) {
           await sendTelegramText(env, dispatched.message).catch(() => {});
         }
         return;
       }
-      // 9:00 AM (utc 3) & 3:00 PM (utc 9) IST -> 3-in-2 rotating slot_cursor (P1 -> P2 -> P3 -> P1...)
-      const pillar = await advanceSlotCursor(env);
+      // 9:00 AM IST -> automation_edge | 3:00 PM IST -> capital_code
       await startResearchJob(env, {
-        creation_mode: "pillar",
-        pillar_id: pillar.id,
+        creation_mode: "niche",
+        niche: niche.id,
+        pillar_id: niche.pillar_id,
+        visual_theme: niche.default_theme,
         topic: null,
         user_instructions: "",
         source_urls: [],
@@ -1789,13 +2042,44 @@ function hasExplicitCombineIntent(text) {
   return /\b(combine|merge|connect|link|tie|mix|blend)\s+(?:it\s+|this\s+)?with\s+(?:the\s+|my\s+)?(?:active|current|today'?s|latest|previous)?\s*(?:news|draft|reel|story)\b/i.test(String(text || ""));
 }
 
+function classifyNichePrompt(text, syllabus = []) {
+  const t = String(text || "").trim();
+  const low = t.toLowerCase();
+  // 1. Explicit niche declarations win immediately
+  if (/\b(?:automation\s+edge|the\s+automation\s+edge|niche\s*1)\b/i.test(t)) {
+    return { niche: "automation_edge", explicit: true, reason: "explicit_niche_1" };
+  }
+  if (/\b(?:capital\s+code|the\s+capital\s+code|niche\s*2)\b/i.test(t)) {
+    return { niche: "capital_code", explicit: true, reason: "explicit_niche_2" };
+  }
+  if (/\b(?:hidden\s+library|the\s+hidden\s+library|niche\s*3|book\s+studio|book\s+video|book\s+chapter|book\s+summary)\b/i.test(t)) {
+    return { niche: "hidden_library", explicit: true, reason: "explicit_niche_3" };
+  }
+  // 2. Book / chapter / psychology / philosophy syllabus signals -> hidden_library
+  if (matchBookInSyllabus(t, syllabus)) {
+    return { niche: "hidden_library", explicit: false, reason: "syllabus_match" };
+  }
+  if (/\b(?:chapter\s+\d+|ch\.?\s*\d+|from\s+(?:the\s+)?book|raw\s+book\s+notes|book\s+breakdown|machiavelli|sun\s+tzu|kahneman|peter\s+thiel|charlie\s+munger|kautilya|clausewitz|stoicism|philosophy\s+of|mental\s+model|cognitive\s+bias|psychology\s+of|robert\s+greene|morgan\s+housel|benjamin\s+graham|cialdini|nietzsche|montaigne)\b/i.test(low)) {
+    return { niche: "hidden_library", explicit: false, reason: "book_psychology_signal" };
+  }
+  // 3. Economics / policy / AI business model signals -> capital_code (checked BEFORE generic 'ai'!)
+  if (/\b(?:makes?\s+money|business\s+model|monetiz|revenue|margin|unit\s+economics|valuation|rbi\b|sebi\b|fed\b|sec\b|m&a\b|merger|acquisition|ipo\b|tariff|inflation|bond|yield|gdp|fiscal|monetary|policy\s+shift|interest\s+rate|capital\s+allocation|earnings|profit|crore|lakh|billion[- ]dollar|stock\s+market|wealth|pricing\s+power|economics|economy|bank\s+rate|rupee|dollar)\b/i.test(low)) {
+    return { niche: "capital_code", explicit: false, reason: "capital_economics_signal" };
+  }
+  // 4. AI tools / agents / workflows / automation / open-source / robotics -> automation_edge
+  if (/\b(?:ai\s+tool|ai\s+agent|agentic|workflow|automate|automation|n8n|zapier|make\.com|open[- ]?source|self[- ]?host|mcp\b|prompt|coding\s+tool|copilot|cursor\b|claude\b|llm\b|api\b|cli\b|python\s+script|no[- ]?code|robotics|robot\b|local\s+model|free\s+tool|zero[- ]?cost|cloud\s+tool|browser\s+agent|voice\s+agent|saas\s+demo|productivity\s+hack)\b/i.test(low)) {
+    return { niche: "automation_edge", explicit: false, reason: "automation_tool_signal" };
+  }
+  // Default fallback for current-event/general prompt without explicit book cues
+  return { niche: "capital_code", explicit: false, reason: "default_analytical" };
+}
+
 function shouldCheckFreeformBookRouter(text, syllabus = []) {
   const t = String(text || "").trim();
   if (!t || t.startsWith("/")) return false;
-  if (matchBookInSyllabus(t, syllabus)) return true;
-  if (/\b(book\s+(?:summary|chapter|video|breakdown|episode|reel)|chapter\s+\d+|ch\.?\s*\d+|queue\s+(?:this\s+|the\s+)?book|from\s+(?:the\s+)?book|by\s+(?:peter\s+thiel|robert\s+greene|daniel\s+kahneman|machiavelli|sun\s+tzu|charlie\s+munger|benjamin\s+graham|morgan\s+housel|kautilya|clausewitz|nick\s+bostrom|david\s+deutsch|max\s+tegmark|andrew\s+grove|ben\s+horowitz|phil\s+knight|sam\s+walton|jim\s+collins|clayton\s+christensen|robert\s+cialdini|dan\s+ariely|nietzsche|montaigne))\b/i.test(t)) {
-    return true;
-  }
+  const cls = classifyNichePrompt(t, syllabus);
+  if (cls.explicit && cls.niche !== "hidden_library") return false;
+  if (cls.niche === "hidden_library") return true;
   return false;
 }
 
@@ -1813,7 +2097,7 @@ async function parseFreeformBookPrompt(env, userText, syllabus = [], currentDraf
   const isQueueCue = /\b(?:queue|add|save|bookmark)\s+(?:this\s+|the\s+)?book\b|\bto\s+(?:my\s+|the\s+)?(?:reading\s+list|book\s+queue|syllabus)\b/i.test(t)
     && !/\b(?:draft|make|create|generate|write|summarize|explain|now|today)\b/i.test(t);
 
-  const rawPrompt = `You are the Free-Form Dual-Mode Prompt Router for Engine 1 v5.2.
+  const rawPrompt = `You are the Free-Form Dual-Mode Prompt Router for Engine 1 v5.3.
 Parse the owner's casual Telegram message into STRICT JSON ONLY — no markdown, no pipe syntax required.
 
 Known Syllabus IDs (partial match ok): ${JSON.stringify((syllabus || []).slice(0, 50).map((b) => ({ id: b.id, title: b.title, author: b.author })))}
@@ -1822,6 +2106,7 @@ Active draft kind (DO NOT inherit unless user explicitly asks to combine!): ${cu
 Return STRICT JSON with EXACTLY these keys:
 {
   "intent": "draft_book_now | queue_book | tweak_active | pillar_research",
+  "niche": "hidden_library | capital_code | automation_edge",
   "book_title": "...",
   "author": "...",
   "chapter_number": null,
@@ -1940,6 +2225,8 @@ async function dispatchBookChapterJob(env, origin, {
   const jobObj = {
     creation_mode: "book_chapter",
     content_kind: "book_chapter",
+    niche: "hidden_library",
+    pillar_id: null,
     book,
     chapter_number: Math.max(1, Number(chapterNumber) || 1),
     chapter_title: chapterTitle || null,
@@ -2300,13 +2587,15 @@ async function appendPerfStat(env, { newsId, views, saves, shares }) {
     ? String(cur?.news_id || "latest")
     : String(newsId).slice(0, 80);
   const matchCur = cur && cur.news_id === resolvedId;
+  const resolvedNiche = matchCur ? resolveNicheFromDraft(cur) : "unknown";
   const entry = {
     news_id: resolvedId,
     views: Math.max(0, Number(views) || 0),
     saves: Math.max(0, Number(saves) || 0),
     shares: Math.max(0, Number(shares) || 0),
     score: Math.max(0, Number(saves) || 0) * 3 + Math.max(0, Number(shares) || 0) * 4 + Math.round(Math.max(0, Number(views) || 0) / 100),
-    visual_theme: matchCur ? (cur.visual_theme || "editorial_news") : "unknown",
+    niche: resolvedNiche,
+    visual_theme: matchCur ? (cur.visual_theme || "infra_tech") : "unknown",
     pillar_id: matchCur ? (cur.pillar_id || null) : null,
     hook_preview: matchCur ? String(cur.video_script?.[0]?.on_screen_text || cur.editorial?.headline || "").slice(0, 70) : "",
     recorded_at: new Date().toISOString(),
@@ -2320,6 +2609,11 @@ function summarizePerfLog(log) {
   if (!Array.isArray(log) || !log.length) return null;
   const byTheme = new Map();
   const byPillar = new Map();
+  const byNiche = {
+    automation_edge: { count: 0, views: 0, saves: 0, shares: 0, score_sum: 0, avg_score: 0 },
+    capital_code: { count: 0, views: 0, saves: 0, shares: 0, score_sum: 0, avg_score: 0 },
+    hidden_library: { count: 0, views: 0, saves: 0, shares: 0, score_sum: 0, avg_score: 0 },
+  };
   let best = log[0];
   for (const e of log) {
     if ((e.score || 0) > (best.score || 0)) best = e;
@@ -2331,6 +2625,17 @@ function summarizePerfLog(log) {
       const prev = byPillar.get(e.pillar_id) || { sum: 0, n: 0 };
       byPillar.set(e.pillar_id, { sum: prev.sum + (e.score || 0), n: prev.n + 1 });
     }
+    const nk = NICHES[e.niche]
+      ? e.niche
+      : (Number(e.pillar_id) === 1 ? "automation_edge" : (Number(e.pillar_id) === 2 ? "capital_code" : (Number(e.pillar_id) === 3 ? "hidden_library" : null)));
+    if (nk && byNiche[nk]) {
+      byNiche[nk].count += 1;
+      byNiche[nk].views += Number(e.views) || 0;
+      byNiche[nk].saves += Number(e.saves) || 0;
+      byNiche[nk].shares += Number(e.shares) || 0;
+      byNiche[nk].score_sum += Number(e.score) || 0;
+      byNiche[nk].avg_score = Number((byNiche[nk].score_sum / byNiche[nk].count).toFixed(1));
+    }
   }
   const topTheme = [...byTheme.entries()].sort((a, b) => (b[1].sum / b[1].n) - (a[1].sum / a[1].n))[0]?.[0] || null;
   const topPillar = [...byPillar.entries()].sort((a, b) => (b[1].sum / b[1].n) - (a[1].sum / a[1].n))[0]?.[0] || null;
@@ -2339,16 +2644,20 @@ function summarizePerfLog(log) {
     top_theme: topTheme,
     top_pillar: topPillar,
     top_hook: best?.hook_preview || "",
+    by_niche: byNiche,
     hint: topTheme || topPillar
-      ? `Audience signal (${log.length} tracked): top theme=${topTheme || "n/a"}, top pillar=${topPillar || "n/a"}, strong hook="${best?.hook_preview || ""}".`
+      ? `Audience signal (${log.length} tracked): top theme=${topTheme || "n/a"}, top niche=${topPillar ? PILLARS[topPillar - 1]?.niche || topPillar : "n/a"}, strong hook="${best?.hook_preview || ""}".`
       : "",
   };
 }
 
 function parseStatsCommand(text) {
-  const m = String(text || "").trim().match(/^\/?stats?\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)$/i);
+  const clean = String(text || "").trim();
+  if (/^\/?stats?$/i.test(clean)) return { summary_only: true };
+  const m = clean.match(/^\/?stats?\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)$/i);
   if (!m) return null;
   return {
+    summary_only: false,
     newsId: m[1].trim(),
     views: Number.parseInt(m[2], 10),
     saves: Number.parseInt(m[3], 10),
@@ -2526,13 +2835,15 @@ async function handleTelegramUpdate(update, env, origin) {
       const cursor = await getPillarCursor(env);
       const nextPillar = PILLARS[cursor];
       await sendTelegramText(env,
-        `Engine 1 v5.2 is live — Dual-Mode Reels (9:16) & Knowledge Book Studio (16:9) (${BRAND_HANDLE}).\n\n` +
-        "Schedule: 9:00 AM & 3:00 PM IST (3-in-2 rotating Pillars, 9:16) · 9:00 PM IST (Book Studio, 16:9 60–120s)\n" +
-        `Next Pillar slot: ${nextPillar.short_name}\n` +
-        `Default language: ${DEFAULT_LANGUAGE} (/hinglish or /english)\n` +
+        `Engine 1 v5.3 is live — 3-Niche Media Ecosystem (${BRAND_HANDLE}).\n\n` +
+        "Schedule:\n" +
+        "• 9:00 AM IST -> THE AUTOMATION EDGE (9:16 · infra_tech)\n" +
+        "• 3:00 PM IST -> THE CAPITAL CODE (9:16 · markets_capital)\n" +
+        "• 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio · 60.5-119.5s)\n\n" +
+        `Default language: ${DEFAULT_LANGUAGE} (/hinglish or /english · Chai-Tapri Plain Hinglish)\n` +
         "Themes: /theme (editorial_news · infra_tech · markets_capital · policy_power · mindset_agency)\n\n" +
-        "Book Studio: just type any natural book/chapter prompt (no pipe syntax needed!) or use /book_progress · /add_book · /next_chapter · /repeat_chapter · /skip_book · /next_book\n" +
-        "Controls: /research · /generate · /undo · /stats latest 1200 45 18 · /status");
+        "Just type any natural prompt — auto-routes to the exact niche with strict isolation!\n" +
+        "Controls: /research · /generate · /undo · /stats · /stats latest 1200 45 18 · /book_progress · /status");
       return;
     }
 
@@ -2606,10 +2917,26 @@ async function handleTelegramUpdate(update, env, origin) {
     }
 
     if (direct?.type === "STATS") {
+      if (direct.summary_only) {
+        const perf = summarizePerfLog(await loadPerfLog(env));
+        if (!perf) {
+          await sendTelegramText(env, "No performance stats logged yet. Use: /stats latest <views> <saves> <shares>");
+          return;
+        }
+        const rows = NICHE_IDS.map((id) => {
+          const b = perf.by_niche[id];
+          return `• ${NICHES[id].name}: ${b.count} logged · ${b.views} views · ${b.saves} saves · ${b.shares} shares (avg ${b.avg_score})`;
+        });
+        await sendTelegramText(env, [`PER-NICHE STATS (${perf.count} total)`, ...rows].join("\n"));
+        return;
+      }
       const saved = await appendPerfStat(env, direct);
+      const perf = summarizePerfLog(await loadPerfLog(env));
+      const nb = perf?.by_niche?.[saved.niche];
       await sendTelegramText(env,
-        `Stats logged for ${saved.news_id}: ${saved.views} views · ${saved.saves} saves · ${saved.shares} shares (theme=${saved.visual_theme}, pillar=${saved.pillar_id || "?"}).\n` +
-        "Use /status anytime to view top-performing theme, pillar & hook pattern.");
+        `Stats logged for ${saved.news_id} [${saved.niche}]: ${saved.views} views · ${saved.saves} saves · ${saved.shares} shares (theme=${saved.visual_theme}).\n` +
+        (nb ? `${saved.niche} totals: ${nb.count} items · ${nb.views} views · avg score ${nb.avg_score}.\n` : "") +
+        "Use /stats for full 3-niche breakdown or /status anytime.");
       return;
     }
 
@@ -2628,17 +2955,19 @@ async function handleTelegramUpdate(update, env, origin) {
       const activeBook = books[bookCur.book_index];
       const bookChLbl = activeBook?.chapter_count ? `Ch ${bookCur.chapter_index}/${activeBook.chapter_count}` : `Ch ${bookCur.chapter_index}`;
       const lines = [
-        "ENGINE 1 v5.2 STATUS",
-        `Next rotating Pillar (3-in-2 slot_cursor): ${nextP.short_name}`,
-        "Schedule: 9 AM & 3 PM IST (Pillars, 9:16) · 9 PM IST (Book Studio, 16:9)",
+        "ENGINE 1 v5.3 STATUS",
+        "Schedule: 9 AM Automation Edge (9:16) · 3 PM Capital Code (9:16) · 9 PM Hidden Library (16:9)",
         `Book Studio: ${books.length} in syllabus · ${bookCur.completed_books.length} done` +
           (activeBook ? ` · "${activeBook.title}" ${bookChLbl}` : " · empty"),
         `Longform bridge queue: ${queue.length} pending`,
       ];
       if (perf) {
+        const ae = perf.by_niche.automation_edge;
+        const cc = perf.by_niche.capital_code;
+        const hl = perf.by_niche.hidden_library;
         lines.push(
-          `Performance log (${perf.count}): top theme=${perf.top_theme || "n/a"} · top pillar=${perf.top_pillar || "n/a"}` +
-          (perf.top_hook ? ` · best hook="${perf.top_hook}"` : ""),
+          `Stats (${perf.count}): AE=${ae.count} (avg ${ae.avg_score}) · CC=${cc.count} (avg ${cc.avg_score}) · HL=${hl.count} (avg ${hl.avg_score})`,
+          `Top theme=${perf.top_theme || "n/a"}` + (perf.top_hook ? ` · best hook="${perf.top_hook}"` : ""),
         );
       }
       const patWarn = maybeGithubPatExpiryWarning();
@@ -2858,10 +3187,13 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       return;
     }
 
-    // Handle all 3 On-Demand creation modes
+    // Handle all 3 On-Demand creation modes with strict One-Topic-One-Niche locking!
     if (["NEW_TOPIC", "GUIDED_TOPIC", "SCRIPT_VERBATIM", "SCRIPT_POLISH"].includes(intent.action)) {
-      const cursor = await getPillarCursor(env);
-      const selectedPillar = [1, 2, 3].includes(intent.pillar_id) ? PILLARS[intent.pillar_id - 1] : PILLARS[cursor];
+      const nicheCls = classifyNichePrompt(userText, syllabus);
+      const lockedNicheId = nicheCls.niche === "hidden_library" ? "capital_code" : nicheCls.niche;
+      const lockedNiche = NICHES[lockedNicheId] || NICHES.capital_code;
+      const selectedPillar = PILLARS[lockedNiche.pillar_id - 1];
+      const lookOverride = extractVisualLookHint(userText);
       const urls = extractUrlsFromText(userText);
       const modeMap = {
         NEW_TOPIC: "topic",
@@ -2872,18 +3204,19 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       const creationMode = modeMap[intent.action];
       const topicLabel = (intent.topic_query || userText).replace(/\s+/g, " ").slice(0, 70);
 
-      // Crisp 1-line instant status
       const ackMap = {
-        topic: `Deep research started on ${selectedPillar.short_name}: "${topicLabel}" — gathering web, video captions & primary sources (~1-3 min)...`,
-        guided: `Guided deep research started on ${selectedPillar.short_name} — following your angle & links (~1-3 min)...`,
-        script_verbatim: `Locking your exact script verbatim — finding authentic poster cutouts & FLUX cover visual (~1 min)...`,
-        script_polish: `Polishing your script (keeping your ideas & voice) — fact-checking & attaching poster cutouts (~1-2 min)...`,
+        topic: `Deep research started on ${lockedNiche.name} (${lockedNiche.default_theme}): "${topicLabel}" — gathering web, video captions & primary sources (~1-3 min)...`,
+        guided: `Guided deep research started on ${lockedNiche.name} (${lockedNiche.default_theme}) — following your angle & links (~1-3 min)...`,
+        script_verbatim: `Locking your exact script verbatim on ${lockedNiche.name} — finding authentic cutouts & FLUX cover visual (~1 min)...`,
+        script_polish: `Polishing your script on ${lockedNiche.name} (Plain Hinglish, keeping your ideas & voice) — fact-checking & cutouts (~1-2 min)...`,
       };
       await sendTelegramText(env, ackMap[creationMode]);
 
       await startResearchJob(env, {
         creation_mode: creationMode,
+        niche: lockedNiche.id,
         pillar_id: selectedPillar.id,
+        visual_theme: lookOverride || lockedNiche.default_theme,
         topic: intent.topic_query || (creationMode.startsWith("script") ? "Custom creator script" : userText),
         user_instructions: intent.instructions || (creationMode === "guided" ? userText : ""),
         source_urls: urls,
@@ -2998,19 +3331,25 @@ async function handleApproveVideo(env, currentDraft, origin) {
 async function interpretUserPrompt(env, userText, currentDraft) {
   const prompt = `${CREATOR_PERSONA_PROMPT}
 
-You are the fast natural-language command router for Engine 1 (Daily 60-Second 9:16 Reels & Shorts).
+You are the fast natural-language command router for Engine 1 v5.3 (3-Niche Media Ecosystem).
 Return STRICT JSON only with keys:
-action, pillar_id, topic_query, instructions, custom_script, reply_summary, updated_draft.
+action, niche, pillar_id, topic_query, instructions, custom_script, reply_summary, updated_draft.
+
+Niches (strict One-Topic-One-Niche isolation):
+- automation_edge (pillar_id: 1): AI tools, agents, autonomous workflows, automation, open-source/zero-cost tools, robotics.
+- capital_code (pillar_id: 2): Indian/global economics, how an AI company makes money, RBI/SEBI/policy, unit economics, M&A, wealth.
+- hidden_library (pillar_id: 3): Books, chapters, psychology, power, philosophy, mental models (handled by Book Studio).
 
 Actions:
-- NEW_TOPIC: User wants deep research on a fresh topic (e.g. "Research India's grid bottleneck from AI data centers").
+- NEW_TOPIC: User wants deep research on a fresh topic (e.g. "Automation Edge reel on n8n agents" or "Capital Code reel on how OpenAI makes money").
 - GUIDED_TOPIC: User gives a topic PLUS specific angle, tone, target audience, or URLs to follow (e.g. "Make a Reel on X, argue Y angle, use [link]").
 - SCRIPT_VERBATIM: User pasted their own script and wants exact words kept untouched ("use my exact script: ...").
 - SCRIPT_POLISH: User pasted their own script and wants light tightening/polish/fact-check ("polish my script: ...").
-- EDIT_DRAFT: User wants a text edit on the current draft (sharpen hook, tweak scene, switch voice, change cover title, toggle ambient audio). Return COMPLETE updated_draft JSON preserving all 5 scenes and real source_id values!
+- EDIT_DRAFT: User wants a text edit on the current draft (sharpen hook, tweak scene, switch voice, change cover title, toggle ambient audio). Return COMPLETE updated_draft JSON preserving all scenes and real source_id values!
   Supported voice_id values:
-  * en-US-AndrewMultilingualNeural (default Indian-US crisp)
+  * hi-IN-MadhurNeural (default Hinglish strategist)
   * en-IN-PrabhatNeural (Indian crisp)
+  * en-US-AndrewMultilingualNeural (Indian-US crisp)
   * en-US-ChristopherNeural (deep US strategist)
 - CURSOR_UPDATE: User wants to change the pillar queue cursor (pillar_id: 1, 2, or 3).
 - APPROVE_VIDEO: ONLY when user explicitly commands video rendering right now.
@@ -3020,7 +3359,8 @@ Rules:
 - Avoid robotic AI clichés: ${BANNED_CLICHES.join(", ")}.
 - CRITICAL: NEVER say "Triggering video render", "Rendering started", or claim a video was dispatched/rendered in reply_summary — the Worker sends its own verified status only after GitHub returns HTTP 204.
 - Set updated_draft to null unless action is EDIT_DRAFT.
-- pillar_id: 1 (Hidden Shifts), 2 (Leverage/Business), 3 (Psychology/Habits), or null.
+- niche: automation_edge | capital_code | hidden_library | null.
+- pillar_id: 1 (Automation Edge), 2 (Capital Code), 3 (Hidden Library), or null.
 
 User message: ${userText}
 Current draft: ${JSON.stringify(currentDraft ? compactDraftForRouter(currentDraft) : null)}
@@ -3030,8 +3370,10 @@ JSON:`;
     "NEW_TOPIC", "GUIDED_TOPIC", "SCRIPT_VERBATIM", "SCRIPT_POLISH",
     "EDIT_DRAFT", "CURSOR_UPDATE", "APPROVE_VIDEO", "CHAT_OR_EXPLAIN",
   ]);
+  const rawNiche = String(result?.niche || "").trim().toLowerCase();
   return {
     action: allowed.has(result?.action) ? result.action : "CHAT_OR_EXPLAIN",
+    niche: NICHES[rawNiche] ? rawNiche : null,
     pillar_id: [1, 2, 3].includes(Number(result?.pillar_id)) ? Number(result.pillar_id) : null,
     topic_query: typeof result?.topic_query === "string" ? result.topic_query.slice(0, 400) : "",
     instructions: typeof result?.instructions === "string" ? result.instructions.slice(0, 1200) : "",
@@ -3077,7 +3419,9 @@ async function triggerGithubResearch(env, job) {
     client_payload: {
       job: {
         creation_mode: job.creation_mode,
+        niche: job.niche || resolveNicheById(null, job.pillar_id, job.content_kind).id,
         pillar_id: job.pillar_id,
+        visual_theme: job.visual_theme || "",
         topic: job.topic || "",
         user_instructions: String(job.user_instructions || "").slice(0, 1200),
         source_urls: Array.isArray(job.source_urls) ? job.source_urls.slice(0, 5) : [],
@@ -3128,7 +3472,7 @@ function classifyRecencyMode(job, pillar) {
   if (deepSignals && !weekSignal) {
     return { mode: "deep_research", tavily_topic: "general", time_range: null, filter_by_published_date: false, label: "Recency mode: Deep Research — foundational dates allowed" };
   }
-  if (newsSignals || (creationMode === "pillar" && [1, 2].includes(Number(pillar?.id)))) {
+  if (newsSignals || (["pillar", "niche"].includes(creationMode) && [1, 2].includes(Number(pillar?.id)))) {
     const tr = weekSignal ? "week" : "month";
     return { mode: "news", tavily_topic: "news", time_range: tr, filter_by_published_date: true, label: `Recency mode: News (fresh dated reporting · ${tr})` };
   }
@@ -3261,9 +3605,12 @@ async function runWorkerFallbackResearch(env, job) {
     history,
     runner: "worker_fallback",
   });
+  const resolvedNiche = resolveNicheById(job.niche, pillar.id, "reel");
+  if (job.visual_theme && !rawDraft.visual_theme) rawDraft.visual_theme = job.visual_theme;
   return finalizeAndDeliverDraft(env, {
     draft: rawDraft,
     sources: combined,
+    niche: resolvedNiche.id,
     pillar_id: pillar.id,
     creation_mode: job.creation_mode,
     recency_mode: recency.mode,
@@ -3408,15 +3755,15 @@ Return STRICT JSON:
   const scriptPrompt = `${CREATOR_PERSONA_PROMPT}
 ${VOICE_STYLE_CARD_HINT}
 
-You are an elite documentary scriptwriter & editor (calm Nitish Rajput investigative clarity + editorial restraint).
+You are a sharp, conversational Hinglish scriptwriter (Chai-Tapri clarity — simple words, smart ideas).
 RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}). Prefer ${new Date().getUTCFullYear() - 1}-${new Date().getUTCFullYear()} primary sources; label any 2024 landmark study as baseline.
-TONE: ${pillar.tone_hint} — insightful, serious, observational, zero shouting, zero robotic AI clichés (${BANNED_CLICHES.join(", ")}).
-STRUCTURE (strictly 9:16 Reel, 42-50 seconds trimmed, NEVER over 55 seconds):
-- Scene 1 (0:00-0:07): Plain, sharp 3-second disruption hook (NO academic jargon like "task homogenization").
-- Scene 2 (0:07-0:17): Verified proof & zoomed quote card (exact publisher + verbatim excerpt + highlight phrase).
-- Scene 3 (0:17-0:28): Second-order hidden Chain-of-Consequence (node-by-node flowchart).
-- Scene 4 (0:28-0:39): Real leverage + honest India SEBI/RBI parallel when citing US regulators (no stiff English-Hindi hybrids like "wage premium command").
-- Scene 5 (0:39-0:47): End with a 1-word binary choice CTA (e.g., Comment mein ek word likho: 'SHEET' ya 'SIGN'!). Zero fake fear-bait ("salary zero", fake jail claims).
+TONE: ${pillar.tone_hint} — insightful, human, calm, zero shouting, zero robotic AI clichés (${BANNED_CLICHES.join(", ")}).
+STRUCTURE (strictly 9:16 Reel, 45-55s target, NEVER over 59 seconds):
+- Scene 1 (0:00-0:07): Viewer-first pattern-interrupt hook (sharp question, contrarian truth, or everyday mistake tied to viewer's money/work/time). BAN weak openers ("SEBI ne circular...", "RBI ne...", "Aaj hum baat karenge...").
+- Scene 2 (0:07-0:17): Relatable tension + verified proof card (plain Hinglish! Official circular numbers stay inside the A4 PDF).
+- Scene 3 (0:17-0:28): Hidden mechanism underneath (simple cause -> effect, node-by-node flowchart).
+- Scene 4 (0:28-0:39): Real result, honest limits & India parallel (8-14 words max per sentence, zero unexplained jargon).
+- Scene 5 (0:39-0:50): Mindset shift + topic-specific 1-word debate/self-test comment trigger (e.g. 'SAFE' ya 'BUILD' — NEVER hardcode those exact words unless they fit this topic!). Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
 
 ${verbatimRule}
 
@@ -3522,11 +3869,12 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
 
   const draft = normalizeDraft(payload.draft || {}, sources, {
     pillarId,
+    niche: payload.niche || payload.draft?.niche || (isBookPayload ? "hidden_library" : null),
     newsId,
     creationMode: isBookPayload ? "book_chapter" : (payload.creation_mode || "topic"),
     recencyMode: payload.recency_mode || payload.draft?.recency_mode || "deep_research",
     recencyLabel: payload.recency_label || payload.draft?.recency_label || "",
-    runner: payload.runner || (isBookPayload ? "github_book_studio_v5.2" : "github_deep_research"),
+    runner: payload.runner || (isBookPayload ? "github_book_studio_v5.3" : "github_deep_research_v5.3"),
     brandHandle: trimEnv(env.BRAND_HANDLE),
   });
   draft.research_sources = sources;
@@ -3603,7 +3951,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     ? `Book Chapter Dossier PDF · ${draft.book_title || "Book Studio"} Ch ${draft.chapter_number || 1}\n` +
       (cover ? "FLUX 16:9 cover background generated & ready.\n" : "") +
       'Reply "Generate video" only when approved.'
-    : `Research Dossier PDF · ${PILLARS[(pillarId || 1) - 1].short_name} · ${draft.editorial.headline}\n` +
+    : `Research Dossier PDF · ${draft.niche_label || resolveNicheById(draft.niche, pillarId || 1, "reel").name} · ${draft.editorial.headline}\n` +
       (cover ? "FLUX 9:16 cover background generated & ready.\n" : "") +
       'Reply "Generate video" only when approved.';
   await sendTelegramPdf(env, pdf, buildDossierFilename(draft), pdfCaption);
@@ -3611,6 +3959,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
   return {
     news_id: draft.news_id,
     content_kind: draft.content_kind,
+    niche: draft.niche,
     pillar_id: draft.pillar_id,
     book_id: draft.book_id || null,
     chapter_number: draft.chapter_number || null,
@@ -3711,6 +4060,7 @@ function normalizeDraft(input, sources, options = {}) {
   if (!input || typeof input !== "object") throw new Error("Draft is not an object");
   const {
     pillarId = 1,
+    niche = null,
     newsId = null,
     previousDraft = null,
     editNote = "",
@@ -3767,7 +4117,7 @@ function normalizeDraft(input, sources, options = {}) {
     const ttsScript = String(scene?.tts_script || spokenDisplay).slice(0, 1200);
     return {
       scene: index + 1,
-      time_range: String(scene?.time_range || defaultRanges[index] || "0:00-0:15").slice(0, 24),
+      time_range: normalizeTimeRangeMMSS(String(scene?.time_range || defaultRanges[index] || "0:00-0:15").slice(0, 24)),
       spoken_text: String(scene?.spoken_text || spokenDisplay).slice(0, 900),
       spoken_display: spokenDisplay,
       tts_script: ttsScript,
@@ -3859,13 +4209,14 @@ function normalizeDraft(input, sources, options = {}) {
     280,
   );
 
+  const resolvedNicheObj = resolveNicheById(niche || input.niche || previousDraft?.niche, resolvedPillarId || 1, isBook ? "book_chapter" : "reel");
   const bookDomain = isBook
     ? matchDomainLabel(input.domain || input.book_domain || previousDraft?.domain || "")
-    : pillar.name;
-  const themeFallbackPillar = isBook ? 2 : resolvedPillarId;
+    : resolvedNicheObj.name;
+  const themeFallbackPillar = isBook ? 3 : resolvedNicheObj.pillar_id;
   const bookThemeHint = isBook
     ? (input.visual_look_override || input.visual_theme || previousDraft?.visual_theme || BOOK_DEFAULT_THEME_BY_DOMAIN[bookDomain] || "mindset_agency")
-    : (input.visual_theme || previousDraft?.visual_theme);
+    : (input.visual_theme || previousDraft?.visual_theme || resolvedNicheObj.default_theme);
   const rawVoiceCfg = input.video_config && typeof input.video_config === "object" ? input.video_config : {};
   const language = String(rawVoiceCfg.language || input.language || previousDraft?.video_config?.language || DEFAULT_LANGUAGE).toLowerCase() === "english" ? "english" : "hinglish";
   const visualTheme = resolveVisualTheme(bookThemeHint || rawVoiceCfg.visual_theme, themeFallbackPillar);
@@ -3883,11 +4234,13 @@ function normalizeDraft(input, sources, options = {}) {
   const resolvedBookEdition = isBook ? (input.book_edition ?? previousDraft?.book_edition ?? null) : null;
   const resolvedReadingSeq = isBook ? (Number(input.reading_sequence || previousDraft?.reading_sequence || 0) || null) : null;
 
-  return {
+  const normalizedDraftObj = {
     news_id: String(previousDraft?.news_id || newsId || `${nowIso.slice(0, 10)}_${crypto.randomUUID().slice(0, 8)}`).slice(0, 80),
     content_kind: isBook ? "book_chapter" : "reel",
+    niche: resolvedNicheObj.id,
+    niche_label: resolvedNicheObj.name,
     pillar_id: isBook ? null : resolvedPillarId,
-    slot_ist: isBook ? "9:00 PM IST (Book Studio)" : pillar.slot_ist,
+    slot_ist: isBook ? "9:00 PM IST (The Hidden Library)" : resolvedNicheObj.slot_ist,
     narrative_trap: trimCleanBoundary(input.narrative_trap || previousDraft?.narrative_trap || "", 280),
     signal: trimCleanBoundary(input.signal || previousDraft?.signal || "", 360),
     untangled_reality: trimCleanBoundary(input.untangled_reality || previousDraft?.untangled_reality || "", 420),
@@ -3978,8 +4331,8 @@ function normalizeDraft(input, sources, options = {}) {
       visual_theme: visualTheme,
       voice_id: voiceId,
       voice_style: VOICE_PRESETS[voiceId] || "Hinglish Strategist",
-      voice_rate: /^[+-]?\d{1,2}%$/.test(String(rawVoiceCfg.voice_rate || "")) ? String(rawVoiceCfg.voice_rate) : (previousDraft?.video_config?.voice_rate || (isBook ? "+10%" : "+2%")),
-      voice_pitch: /^[+-]?\d{1,2}Hz$/i.test(String(rawVoiceCfg.voice_pitch || "")) ? String(rawVoiceCfg.voice_pitch) : (previousDraft?.video_config?.voice_pitch || (isBook ? "+1Hz" : "-2Hz")),
+      voice_rate: /^[+-]?\d{1,2}%$/.test(String(rawVoiceCfg.voice_rate || "")) ? String(rawVoiceCfg.voice_rate) : (previousDraft?.video_config?.voice_rate || (isBook ? "+4%" : "+7%")),
+      voice_pitch: /^[+-]?\d{1,2}Hz$/i.test(String(rawVoiceCfg.voice_pitch || "")) ? String(rawVoiceCfg.voice_pitch) : (previousDraft?.video_config?.voice_pitch || (isBook ? "+0Hz" : "-1Hz")),
       ambient_audio: typeof rawVoiceCfg.ambient_audio === "boolean" ? rawVoiceCfg.ambient_audio : (previousDraft?.video_config?.ambient_audio ?? true),
       brand_handle: String(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || BRAND_HANDLE).slice(0, 40),
     },
@@ -4008,6 +4361,9 @@ function normalizeDraft(input, sources, options = {}) {
     },
     research_sources: sourceList.length ? sourceList : (previousDraft?.research_sources || []),
   };
+  const isVerbatimMode = String(creationMode || "").toLowerCase() === "script_verbatim" || String(input.script_mode || "").toLowerCase() === "verbatim";
+  normalizedDraftObj.plain_hinglish_audit = auditAndSimplifyPlainHinglish(normalizedDraftObj, { isVerbatim: isVerbatimMode });
+  return normalizedDraftObj;
 }
 
 function buildExecutiveCard(draft, { isUpdate = false, note = "" } = {}) {
@@ -4020,7 +4376,7 @@ function buildExecutiveCard(draft, { isUpdate = false, note = "" } = {}) {
     // STRICT ISOLATION: ZERO PILLAR tags on Book Studio cards!
     const sceneLines = (draft.video_script || []).map((s) => {
       const gist = String(s.on_screen_text || s.spoken_display || s.spoken_text || "").slice(0, 54);
-      return `• ${s.time_range} — ${gist}`;
+      return `• ${normalizeTimeRangeMMSS(s.time_range)} — ${gist}`;
     });
     const overrides = [
       draft.visual_look_override ? `Look: ${draft.visual_theme}` : "",
@@ -4057,12 +4413,13 @@ function buildExecutiveCard(draft, { isUpdate = false, note = "" } = {}) {
     const cutout = s.article_cutout?.show
       ? ` [${s.article_cutout.source_type === "video" ? "YT" : "SRC"}: ${s.article_cutout.publisher}]`
       : "";
-    return `• ${s.time_range} — ${gist}${cutout}`;
+    return `• ${normalizeTimeRangeMMSS(s.time_range)} — ${gist}${cutout}`;
   });
   const caution = draft.verification?.limitations_and_uncertainty?.[0] || "Human review required before posting.";
+  const nicheObj = resolveNicheById(draft.niche, draft.pillar_id || 1, "reel");
   const header = isUpdate
-    ? `[UPDATED v${version} · ${pillar.short_name}]`
-    : `[${pillar.slot_ist} · ${pillar.short_name}]`;
+    ? `[UPDATED v${version} · ${nicheObj.name}]`
+    : `[${nicheObj.slot_ist} · ${nicheObj.name}]`;
 
   const lines = [
     header,
@@ -4808,7 +5165,8 @@ function buildBriefPdf(draft) {
   } else {
     // Pillar / On-Demand Standalone Research Dossier (ZERO Scene/Storyboard/Pacing clutter!)
     stream += `0.955 0.949 0.922 rg\n${MX} ${y - 52} ${CW} 58 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 52} ${CW} 58 re S\n`;
-    stream += pdfText("/F2", 7.8, MX + 10, y - 9, sanitizePdfText(`STATUS: HUMAN REVIEW REQUIRED  |  PILLAR: ${pillar.short_name}  |  MODE: ${draft.creation_mode || "topic"}`).slice(0, 96), [0.08, 0.12, 0.10]);
+    const reelNicheLabel = draft.niche_label || resolveNicheById(draft.niche, draft.pillar_id || 1, "reel").name;
+    stream += pdfText("/F2", 7.8, MX + 10, y - 9, sanitizePdfText(`STATUS: HUMAN REVIEW REQUIRED  |  NICHE: ${reelNicheLabel}  |  MODE: ${draft.creation_mode || "topic"}`).slice(0, 96), [0.08, 0.12, 0.10]);
     stream += pdfText("/F1", 7.1, MX + 10, y - 21, sanitizePdfText(`Timestamp: ${formatIstStamp(draft.metadata?.created_at)}  |  Sources: ${sources.length}  |  Scope: ${draft.event?.geographic_scope || "global"}`).slice(0, 122), [0.24, 0.26, 0.25]);
     stream += pdfText("/F1", 7.4, MX + 10, y - 33, sanitizePdfText(`Recency: ${draft.recency_label || draft.recency_mode || "Deep Research"}`).slice(0, 102), [0.24, 0.26, 0.25]);
     stream += pdfText("/F2", 7.4, MX + 10, y - 45, sanitizePdfText(`Confidence: ${draft.verification?.confidence || "Medium - pending human review"}`).slice(0, 102), [0.38, 0.30, 0.06]);
