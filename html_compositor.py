@@ -84,7 +84,7 @@ def resolve_theme(theme_hint: str | None = None, pillar_id: int = 1) -> dict[str
         for tid, tdata in themes.items():
             if tid in raw_low or any(alias in raw_low for alias in tdata.get("aliases", [])):
                 return tdata
-    pillar_defaults = {1: "editorial_news", 2: "markets_capital", 3: "mindset_agency"}
+    pillar_defaults = {1: "infra_tech", 2: "markets_capital", 3: "mindset_agency"}
     return themes.get(pillar_defaults.get(pillar_id, default_id), themes[default_id])
 
 
@@ -224,6 +224,146 @@ def _render_explainer_html(explainer: dict[str, Any] | None, theme: dict[str, An
     etype = str(explainer.get("type") or "").strip().lower()
     title = _esc(explainer.get("title") or "HOW IT WORKS")
     kicker = _esc(explainer.get("kicker") or etype.replace("_", " ").upper())
+
+    if etype == "money_trail":
+        nodes = (explainer.get("nodes") or [])[:4]
+        if not nodes:
+            steps_fb = explainer.get("steps") or []
+            nodes = [
+                {"role": str(st.get("label") or f"NODE 0{i + 1}"), "actor": str(st.get("detail") or st.get("text") or ""), "note": ""}
+                for i, st in enumerate(steps_fb[:4])
+            ]
+        if not nodes:
+            return "", ""
+        node_html = []
+        for i, nd in enumerate(nodes):
+            role = _esc(nd.get("role") or nd.get("stage") or f"NODE 0{i + 1}").upper()
+            actor = _esc(nd.get("actor") or nd.get("label") or "")
+            note_t = _esc(nd.get("note") or nd.get("detail") or "")
+            is_end = i == len(nodes) - 1
+            cls = "mt-node mt-profit" if is_end else ("mt-node mt-origin" if i == 0 else "mt-node")
+            arrow = (
+                '<div class="mt-connector"><svg viewBox="0 0 80 28" width="80" height="28">'
+                f'<line class="mt-flow-line" x1="40" y1="0" x2="40" y2="20" stroke="{theme["accent"]}" stroke-width="3" stroke-dasharray="5 4"/>'
+                f'<polygon points="33,18 47,18 40,27" fill="{theme["accent"]}"/></svg></div>'
+            ) if not is_end else ""
+            node_html.append(
+                f'<div class="{cls}" id="mt-node-{i}">'
+                f'  <span class="mt-idx">0{i + 1}</span>'
+                f'  <div class="mt-body"><div class="mt-role">{role}</div><div class="mt-actor">{actor}</div>'
+                f'  {f"<div class=\"mt-note\">{note_t}</div>" if note_t else ""}</div>'
+                f'</div>{arrow}'
+            )
+        foot = _esc(explainer.get("note") or "")
+        markup = (
+            f'<div class="exp-card exp-money-trail" id="explainer-card">'
+            f'  <div class="exp-header"><span class="exp-tag">{kicker or "MONEY TRAIL"}</span><span class="exp-title">{title}</span></div>'
+            f'  <div class="mt-list">{"".join(node_html)}</div>'
+            f'  {f"<div class=\"exp-foot\">{foot}</div>" if foot else ""}'
+            f'</div>'
+        )
+        return markup, "money_trail"
+
+    if etype == "then_vs_now":
+        then_yr = _esc(explainer.get("then_label") or explainer.get("left_label") or "THEN // BASELINE")
+        then_txt = _esc(explainer.get("then_text") or explainer.get("left_text") or "")
+        then_src = _esc(explainer.get("then_source") or "")
+        now_yr = _esc(explainer.get("now_label") or explainer.get("right_label") or "NOW // 2026")
+        now_txt = _esc(explainer.get("now_text") or explainer.get("right_text") or "")
+        now_src = _esc(explainer.get("now_source") or "")
+        delta = _esc(explainer.get("delta_badge") or explainer.get("shift") or "")
+        delta_html = f'<div class="tvn-delta" id="tvn-delta">{delta}</div>' if delta else ""
+        markup = (
+            f'<div class="exp-card exp-tvn" id="explainer-card">'
+            f'  <div class="exp-header"><span class="exp-tag">{kicker or "THEN VS NOW"}</span>{delta_html}</div>'
+            f'  <div class="exp-big-title sm-title">{title}</div>'
+            f'  <div class="tvn-grid">'
+            f'    <div class="tvn-col tvn-then" id="tvn-then">'
+            f'      <div class="tvn-badge">{then_yr}</div>'
+            f'      <div class="tvn-txt">{then_txt}</div>'
+            f'      {f"<div class=\"tvn-src\">{then_src}</div>" if then_src else ""}'
+            f'    </div>'
+            f'    <div class="tvn-divider" id="tvn-divider"><span>&rarr;</span></div>'
+            f'    <div class="tvn-col tvn-now" id="tvn-now">'
+            f'      <div class="tvn-badge tvn-badge-now">{now_yr}</div>'
+            f'      <div class="tvn-txt">{now_txt}</div>'
+            f'      {f"<div class=\"tvn-src\">{now_src}</div>" if now_src else ""}'
+            f'    </div>'
+            f'  </div>'
+            f'</div>'
+        )
+        return markup, "then_vs_now"
+
+    if etype == "what_they_say_vs_mean":
+        say_lbl = _esc(explainer.get("say_label") or "WHAT THEY SAY")
+        say_txt = _esc(explainer.get("say_text") or explainer.get("left_text") or "")
+        mean_lbl = _esc(explainer.get("mean_label") or "WHAT THE DATA MEANS")
+        mean_txt = _esc(explainer.get("mean_text") or explainer.get("right_text") or "")
+        src_note = _esc(explainer.get("source") or explainer.get("note") or "")
+        markup = (
+            f'<div class="exp-card exp-translate" id="explainer-card">'
+            f'  <div class="exp-header"><span class="exp-tag">{kicker or "DECODED"}</span><span class="exp-title">{title}</span></div>'
+            f'  <div class="wt-stack">'
+            f'    <div class="wt-half wt-say" id="wt-say">'
+            f'      <div class="wt-lbl">{say_lbl}</div>'
+            f'      <div class="wt-quote">&ldquo;{say_txt}&rdquo;</div>'
+            f'    </div>'
+            f'    <div class="wt-wipe-bar" id="wt-bar"><span>REAL TRANSLATION</span></div>'
+            f'    <div class="wt-half wt-mean" id="wt-mean">'
+            f'      <div class="wt-lbl wt-lbl-mean">{mean_lbl}</div>'
+            f'      <div class="wt-txt">{mean_txt}</div>'
+            f'    </div>'
+            f'  </div>'
+            f'  {f"<div class=\"exp-foot\">{src_note}</div>" if src_note else ""}'
+            f'</div>'
+        )
+        return markup, "what_they_say_vs_mean"
+
+    if etype == "myth_flip":
+        myth_txt = _esc(explainer.get("myth_text") or explainer.get("myth") or "")
+        fact_txt = _esc(explainer.get("record_text") or explainer.get("reality") or explainer.get("fact") or "")
+        src_stamp = _esc(explainer.get("source") or explainer.get("note") or "")
+        markup = (
+            f'<div class="exp-card exp-myth" id="explainer-card">'
+            f'  <div class="exp-header"><span class="exp-tag">{kicker or "MYTH FLIP"}</span><span class="exp-title">{title}</span></div>'
+            f'  <div class="mf-box mf-myth" id="mf-myth">'
+            f'    <div class="mf-tag mf-tag-myth">POPULAR MYTH</div>'
+            f'    <div class="mf-txt mf-strike">{myth_txt}</div>'
+            f'    <div class="mf-slash" id="mf-slash"></div>'
+            f'  </div>'
+            f'  <div class="mf-arrow" id="mf-arrow">&#9660; VERIFIED RECORD</div>'
+            f'  <div class="mf-box mf-record" id="mf-record">'
+            f'    <div class="mf-tag mf-tag-rec">PRIMARY RECORD</div>'
+            f'    <div class="mf-txt">{fact_txt}</div>'
+            f'    {f"<div class=\"mf-src\">{src_stamp}</div>" if src_stamp else ""}'
+            f'  </div>'
+            f'</div>'
+        )
+        return markup, "myth_flip"
+
+    if etype == "playbook_steps":
+        steps = (explainer.get("steps") or [])[:4]
+        if not steps:
+            return "", ""
+        rows = []
+        for i, st in enumerate(steps):
+            lbl = _esc(st.get("label") or f"STEP 0{i + 1}")
+            det = _esc(st.get("detail") or st.get("text") or "")
+            is_last = (i == len(steps) - 1 and re.search(r"break|lever|counter|defense|exit|move", lbl, re.IGNORECASE))
+            cls = "pb-step pb-lever" if is_last else "pb-step"
+            rows.append(
+                f'<div class="{cls}" id="pb-step-{i}">'
+                f'  <span class="pb-num">0{i + 1}</span>'
+                f'  <div class="pb-content"><div class="pb-lbl">{lbl}</div><div class="pb-det">{det}</div></div>'
+                f'</div>'
+            )
+        markup = (
+            f'<div class="exp-card exp-playbook" id="explainer-card">'
+            f'  <div class="exp-header"><span class="exp-tag">{kicker or "BLUEPRINT"}</span><span class="exp-title">{title}</span></div>'
+            f'  <div class="pb-list">{"".join(rows)}</div>'
+            f'</div>'
+        )
+        return markup, "playbook_steps"
 
     if etype == "flowchart":
         steps = (explainer.get("steps") or [])[:4]
@@ -447,7 +587,10 @@ def _build_zoomed_quote_card_html(cap_meta: dict[str, Any], scene: dict[str, Any
         from urllib.parse import urlparse as _up
         domain_lbl = _up(src_url).netloc.replace("www.", "")[:30]
     niche_key = str(scene.get("niche") or "").strip().lower()
-    hl_cls = "zq-hl zq-hl-blue" if niche_key == "automation_edge" else "zq-hl zq-hl-yellow"
+    hl_cls = (
+        "zq-hl zq-hl-blue" if niche_key == "automation_edge"
+        else ("zq-hl zq-hl-crimson" if niche_key == "hidden_library" else "zq-hl zq-hl-yellow")
+    )
     quote_html = quote_html.replace('class="zq-hl"', f'class="{hl_cls}"')
     html_out = (
         f'<div class="zq-stage" id="cutout-stage">'
@@ -599,9 +742,10 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
         )
 
     short = " ".join(headline.split()[:6]) or "WATCH CLOSER"
+    hook_kicker = _esc(str(scene.get("headline_badge") or scene.get("kicker") or "KEY SHIFT").upper())[:32]
     return (
         f'<div class="kinetic-wrap hook-wrap" id="kinetic-wrap">'
-        f'  <div class="k-kicker" id="k-kicker">KEY SHIFT</div>'
+        f'  <div class="k-kicker" id="k-kicker">{hook_kicker}</div>'
         f'  <div class="k-headline" id="k-main">{highlight_word_html(short.upper(), accent_word)}</div>'
         f'  <div class="k-rule" id="k-rule"></div>'
         f'</div>'
@@ -1168,6 +1312,10 @@ def _prepare_book_landscape_composition_dir(
     background: linear-gradient(to right, rgba(56, 189, 248, 0.42), rgba(56, 189, 248, 0.42)) no-repeat left center / 0% 100%;
     border-bottom-color: #0284C7;
   }}
+  .zq-hl-crimson {{
+    background: linear-gradient(to right, rgba(153, 27, 27, 0.28), rgba(153, 27, 27, 0.28)) no-repeat left center / 0% 100%;
+    border-bottom-color: #991B1B;
+  }}
   .zq-badge {{ margin: 22px 40px 0; display: inline-flex; align-items: baseline; gap: 14px; padding: 12px 22px; border-radius: 10px; background: #141413; border: 2px solid var(--accent); }}
   .zq-fig {{ font-family: var(--font-display); font-size: 46px; font-weight: 800; color: var(--accent); }}
   .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: #EAE4D8; }}
@@ -1489,20 +1637,28 @@ def prepare_scene_composition_dir(
     has_explainer = bool(explainer_html)
 
     niche_labels = {
-        "automation_edge": "THE AUTOMATION EDGE",
-        "capital_code": "THE CAPITAL CODE",
-        "hidden_library": "THE HIDDEN LIBRARY",
+        "automation_edge": "SYS // CASE FILE",
+        "capital_code": "DOSSIER // FOLLOW THE CAPITAL",
+        "hidden_library": "ARCHIVE // CHAPTER & LAW",
     }
-    pillar_tags = {1: "THE AUTOMATION EDGE", 2: "THE CAPITAL CODE", 3: "THE HIDDEN LIBRARY"}
+    pillar_tags = {1: "SYS // CASE FILE", 2: "DOSSIER // FOLLOW THE CAPITAL", 3: "ARCHIVE // CHAPTER & LAW"}
     scene_niche = str(scene.get("niche") or "").strip().lower()
+    chrome_style = str(theme.get("chrome_style") or (
+        "terminal_cyan" if scene_niche == "automation_edge"
+        else ("archival_noir" if scene_niche == "hidden_library" else "dossier_gold")
+    ))
+    card_radius = str(theme.get("border_radius") or ("6px" if chrome_style == "terminal_cyan" else "10px"))
+    fmt_archetype = str(scene.get("format_archetype") or "").strip().lower()
+    fmt_tag = fmt_archetype.replace("_", " ").upper() if fmt_archetype else ""
+    base_header = str(theme.get("header_tag") or niche_labels.get(scene_niche) or pillar_tags.get(int(scene.get("pillar_id") or 1), "VERIFIED RECORD"))
     if cap_meta:
         raw_pub = str(cap_meta.get("publisher") or "SOURCE").strip()
         raw_pub_clean = re.sub(r"\s*\([^)]*\)\s*$", "", raw_pub).strip() or raw_pub
-        pub = raw_pub_clean.upper()[:26]
+        pub = raw_pub_clean.upper()[:22]
         pub_date = str(cap_meta.get("published_date") or "Date unverified").upper()
         eyebrow_left = f"{pub} &middot; {pub_date}"
     else:
-        eyebrow_left = niche_labels.get(scene_niche) or pillar_tags.get(int(scene.get("pillar_id") or 1), "INTELLIGENCE BRIEF")
+        eyebrow_left = f"{base_header}{(' &middot; ' + _esc(fmt_tag)) if (fmt_tag and scene_index == 1) else ''}"
 
     # Shot framing variety across consecutive beats (kills sterile "slide-deck" look!)
     if is_closing or scene_index == total_scenes:
@@ -1513,8 +1669,8 @@ def prepare_scene_composition_dir(
         shot_framing = "archival_zoom"
     elif explainer_type == "law_card":
         shot_framing = "law_panel"
-    elif explainer_type in ("flowchart", "comparison_bars", "stakeholder_map", "case_timeline", "analogy_card"):
-        shot_framing = "split_diagram"
+    elif explainer_type in ("flowchart", "comparison_bars", "stakeholder_map", "case_timeline", "analogy_card", "money_trail", "then_vs_now", "what_they_say_vs_mean", "myth_flip", "playbook_steps"):
+        shot_framing = f"format_{explainer_type}"
     elif str(scene.get("metric_badge") or "").strip() and any(ch.isdigit() for ch in str(scene.get("metric_badge"))):
         shot_framing = "bold_stat"
     else:
@@ -1663,7 +1819,7 @@ def prepare_scene_composition_dir(
     font-variant-numeric: tabular-nums; letter-spacing: 0.6px;
     color: var(--accent); width: 66px; flex-shrink: 0;
   }}
-  .arc-segs {{ flex: 1; display: grid; grid-template-columns: repeat({total_scenes}, 1fr); gap: 8px; }}
+  .arc-segs {{ flex: 1; display: grid; grid-template-columns: repeat({total_scenes}, 1fr); gap: {5 if total_scenes >= 9 else 8}px; }}
   .p-seg {{ height: 7px; border-radius: 999px; background: var(--border); overflow: hidden; }}
   .p-seg-fill {{ height: 100%; width: 0%; background: var(--accent); border-radius: 999px; }}
   .p-done .p-seg-fill {{ width: 100%; background: var(--accent-2); }}
@@ -1790,6 +1946,10 @@ def prepare_scene_composition_dir(
     background: linear-gradient(to right, rgba(56, 189, 248, 0.42), rgba(56, 189, 248, 0.42)) no-repeat left center / 0% 100%;
     border-bottom-color: #0284C7;
   }}
+  .zq-hl-crimson {{
+    background: linear-gradient(to right, rgba(153, 27, 27, 0.28), rgba(153, 27, 27, 0.28)) no-repeat left center / 0% 100%;
+    border-bottom-color: #991B1B;
+  }}
   .zq-badge {{
     margin: 24px 38px 0; display: inline-flex; align-items: baseline; gap: 14px;
     padding: 12px 22px; border-radius: 10px; background: #141413;
@@ -1826,9 +1986,76 @@ def prepare_scene_composition_dir(
 
   /* Shared Explainer Card (strictly fits 823x716!) */
   .exp-card {{
-    width: 816px; background: var(--surface); border: 1px solid var(--border-strong);
-    border-radius: 18px; padding: 28px 30px; box-shadow: {card_shadow}; position: relative;
+    width: 816px; background: var(--surface); border: 1.5px solid var(--border-strong);
+    border-radius: {card_radius}; padding: 28px 30px; box-shadow: {card_shadow}; position: relative;
   }}
+  /* v6.0 3-Niche Identity Chrome Differentiators */
+  .chrome-terminal_cyan .exp-card {{ border-left: 4px solid #00E5FF; box-shadow: 0 0 28px rgba(0,229,255,0.14), {card_shadow}; }}
+  .chrome-terminal_cyan .p-seg {{ border-radius: 2px; height: 6px; }}
+  .chrome-terminal_cyan .top-strip {{ border-bottom-color: rgba(0,229,255,0.40); }}
+  .chrome-terminal_cyan .fc-node {{ border-radius: 4px; box-shadow: 0 0 22px rgba(0,229,255,0.22), {card_shadow}; }}
+  .chrome-dossier_gold .exp-card {{ border-top: 4px solid #EAB308; }}
+  .chrome-dossier_gold .top-strip {{ border-bottom-color: rgba(234,179,8,0.42); }}
+  .chrome-archival_noir .exp-card {{ border: 2px solid #C8A252; outline: 1px solid rgba(153,27,27,0.55); outline-offset: -8px; }}
+  .chrome-archival_noir .top-strip {{ border-bottom-color: rgba(200,162,82,0.42); }}
+
+  /* v6.0 Format Layout 1: Money-Trail Node Map */
+  .mt-list {{ display: flex; flex-direction: column; align-items: stretch; gap: 0; }}
+  .mt-node {{ display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-radius: {card_radius}; background: var(--surface-glass); border: 1.5px solid var(--border); }}
+  .mt-origin {{ border-left: 5px solid var(--accent-2); }}
+  .mt-profit {{ border: 2px solid var(--accent); background: rgba(234,179,8,0.10); }}
+  .mt-idx {{ font-family: var(--font-mono); font-size: 28px; font-weight: 800; color: var(--accent); width: 46px; flex-shrink: 0; }}
+  .mt-role {{ font-family: var(--font-mono); font-size: 13px; font-weight: 800; letter-spacing: 1.8px; color: var(--ink-muted); }}
+  .mt-actor {{ font-family: var(--font-body); font-size: 25px; font-weight: 800; color: var(--ink); line-height: 1.18; }}
+  .mt-note {{ font-family: var(--font-body); font-size: 17px; color: var(--ink-muted); margin-top: 2px; }}
+  .mt-connector {{ display: flex; justify-content: center; height: 28px; }}
+
+  /* v6.0 Format Layout 2: Then vs. Now Split Comparison */
+  .tvn-delta {{ padding: 6px 14px; border-radius: 6px; border: 2px solid var(--accent); color: var(--accent); font-family: var(--font-mono); font-size: 18px; font-weight: 800; }}
+  .tvn-grid {{ display: grid; grid-template-columns: 1fr 42px 1fr; gap: 10px; align-items: stretch; }}
+  .tvn-col {{ padding: 22px 20px; border-radius: {card_radius}; border: 1.5px solid var(--border); background: var(--surface-glass); display: flex; flex-direction: column; gap: 14px; min-height: 290px; }}
+  .tvn-then {{ border-top: 5px solid var(--ink-muted); opacity: 0.92; }}
+  .tvn-now {{ border-top: 5px solid var(--accent); border-color: var(--border-strong); }}
+  .tvn-badge {{ align-self: flex-start; padding: 5px 11px; border-radius: 4px; background: rgba(255,255,255,0.08); font-family: var(--font-mono); font-size: 14px; font-weight: 800; letter-spacing: 1.4px; color: var(--ink-muted); }}
+  .tvn-badge-now {{ background: var(--accent); color: #090B0E; }}
+  .tvn-txt {{ font-family: var(--font-body); font-size: 27px; font-weight: 700; line-height: 1.28; color: var(--ink); }}
+  .tvn-src {{ margin-top: auto; font-family: var(--font-mono); font-size: 14px; color: var(--ink-muted); border-top: 1px solid var(--border); padding-top: 10px; }}
+  .tvn-divider {{ display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 32px; font-weight: 800; color: var(--accent); }}
+
+  /* v6.0 Format Layout 3: 50/50 What They Say vs. What Data Means */
+  .wt-stack {{ display: flex; flex-direction: column; gap: 0; border: 1.5px solid var(--border-strong); border-radius: {card_radius}; overflow: hidden; }}
+  .wt-half {{ padding: 26px 26px; display: flex; flex-direction: column; gap: 10px; }}
+  .wt-say {{ background: rgba(255,255,255,0.04); }}
+  .wt-mean {{ background: rgba(234,179,8,0.10); border-top: 2px solid var(--accent); }}
+  .chrome-terminal_cyan .wt-mean {{ background: rgba(0,229,255,0.10); }}
+  .chrome-archival_noir .wt-mean {{ background: rgba(153,27,27,0.16); }}
+  .wt-lbl {{ font-family: var(--font-mono); font-size: 15px; font-weight: 800; letter-spacing: 2px; color: var(--ink-muted); }}
+  .wt-lbl-mean {{ color: var(--accent); }}
+  .wt-quote {{ font-family: var(--font-display); font-size: 34px; font-style: italic; font-weight: 600; color: var(--ink-muted); line-height: 1.25; }}
+  .wt-txt {{ font-family: var(--font-body); font-size: 32px; font-weight: 800; color: var(--ink); line-height: 1.25; }}
+  .wt-wipe-bar {{ background: var(--accent); color: #090B0E; font-family: var(--font-mono); font-size: 13px; font-weight: 800; letter-spacing: 2.2px; padding: 6px 20px; text-align: center; transform-origin: left center; }}
+
+  /* v6.0 Format Layout 4: Myth -> Verified Record Flip */
+  .mf-box {{ position: relative; padding: 24px 26px; border-radius: {card_radius}; display: flex; flex-direction: column; gap: 10px; }}
+  .mf-myth {{ background: rgba(239,68,68,0.10); border: 1.5px solid var(--risk); }}
+  .mf-record {{ background: var(--surface-glass); border: 2px solid var(--accent); }}
+  .mf-tag {{ align-self: flex-start; padding: 4px 10px; border-radius: 4px; font-family: var(--font-mono); font-size: 13px; font-weight: 800; letter-spacing: 1.8px; }}
+  .mf-tag-myth {{ background: var(--risk); color: #FFF; }}
+  .mf-tag-rec {{ background: var(--accent); color: #090B0E; }}
+  .mf-txt {{ font-family: var(--font-body); font-size: 30px; font-weight: 800; color: var(--ink); line-height: 1.26; }}
+  .mf-strike {{ color: var(--ink-muted); text-decoration: line-through; text-decoration-color: var(--risk); text-decoration-thickness: 4px; }}
+  .mf-arrow {{ text-align: center; font-family: var(--font-mono); font-size: 15px; font-weight: 800; letter-spacing: 2px; color: var(--accent); padding: 12px 0; }}
+  .mf-src {{ margin-top: 4px; font-family: var(--font-mono); font-size: 14px; color: var(--accent-2); }}
+
+  /* v6.0 Format Layout 5: Villain's Playbook Steps */
+  .pb-list {{ display: flex; flex-direction: column; gap: 12px; }}
+  .pb-step {{ display: flex; align-items: flex-start; gap: 16px; padding: 16px 18px; border-radius: {card_radius}; background: var(--surface-glass); border: 1.5px solid var(--border); }}
+  .pb-lever {{ border: 2px solid var(--accent); background: rgba(56,189,248,0.10); }}
+  .chrome-dossier_gold .pb-lever {{ background: rgba(234,179,8,0.12); }}
+  .chrome-archival_noir .pb-lever {{ background: rgba(200,162,82,0.14); }}
+  .pb-num {{ font-family: var(--font-mono); font-size: 30px; font-weight: 800; color: var(--accent); flex-shrink: 0; line-height: 1.05; }}
+  .pb-lbl {{ font-family: var(--font-mono); font-size: 15px; font-weight: 800; letter-spacing: 1.6px; color: var(--accent-2); }}
+  .pb-det {{ font-family: var(--font-body); font-size: 24px; font-weight: 700; color: var(--ink); line-height: 1.24; margin-top: 3px; }}
   .exp-header {{
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     border-bottom: 1.5px solid var(--border); padding-bottom: 14px; margin-bottom: 18px;
@@ -1945,7 +2172,7 @@ def prepare_scene_composition_dir(
 </style>
 </head>
 <body>
-<div id="root" data-composition-id="{comp_id}" data-shot-framing="{shot_framing}" data-start="0" data-duration="{duration:.2f}" data-width="1080" data-height="1920">
+<div id="root" class="chrome-{chrome_style}" data-composition-id="{comp_id}" data-shot-framing="{shot_framing}" data-format="{_esc(fmt_archetype)}" data-start="0" data-duration="{duration:.2f}" data-width="1080" data-height="1920">
   <div class="bg-mover" id="bg-mover">{bg_html}</div>
   <div class="bg-tint"></div>
   <div class="texture-layer" id="tex-layer"></div>
@@ -1954,9 +2181,9 @@ def prepare_scene_composition_dir(
   <div class="lower-wash"></div>
   {"".join(motes_html)}
 
-  <!-- Sleek 5-step progress indicator near top safe margin Y=218..250 -->
+  <!-- Dynamic progress indicator Y=218..250 (supports 5-12 scenes cleanly) -->
   <div class="top-arc-bar" id="top-arc-bar">
-    <div class="arc-tag">0{scene_index}/0{total_scenes}</div>
+    <div class="arc-tag">{scene_index:02d}/{total_scenes:02d}</div>
     <div class="arc-segs">{"".join(segs_html)}</div>
   </div>
 
@@ -2081,7 +2308,8 @@ def prepare_scene_composition_dir(
       {{ opacity: 0, y: 40, rotation: -3.2, scale: 0.94 }},
       {{ opacity: 1, y: 0, rotation: -1.2, scale: 1.0, duration: 0.48, ease: 'power4.out' }}, CUTOUT_START);
     const dim = document.getElementById('cutout-dim');
-    if (dim) tl.fromTo(dim, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.35, ease: 'power2.inOut' }}, CUTOUT_START + 0.38);
+    const hasSweepBoxes = document.querySelectorAll('.hl-sweep').length > 0;
+    if (dim && hasSweepBoxes) tl.fromTo(dim, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.35, ease: 'power2.inOut' }}, CUTOUT_START + 0.38);
     const img = document.getElementById('cutout-img');
     if (img) tl.fromTo(img, {{ scale: 1.0 }}, {{ scale: 1.07, duration: Math.max(1.5, DUR - CUTOUT_START - 0.3), ease: 'power1.inOut' }}, CUTOUT_START + 0.4);
 
@@ -2179,6 +2407,31 @@ def prepare_scene_composition_dir(
       document.querySelectorAll('.tl-item').forEach((item, i) => {{
         tl.fromTo(item, {{ opacity: 0, x: -18 }}, {{ opacity: 1, x: 0, duration: 0.34, ease: 'power3.out' }}, EXPLAINER_START + 0.28 + i * 0.34);
       }});
+    }} else if (EXPLAINER_TYPE === 'money_trail') {{
+      document.querySelectorAll('.mt-node').forEach((n, i) => {{
+        tl.fromTo(n, {{ opacity: 0, y: 20, scale: 0.96 }}, {{ opacity: 1, y: 0, scale: 1.0, duration: 0.36, ease: 'power3.out' }}, EXPLAINER_START + 0.16 + i * 0.42);
+      }});
+      document.querySelectorAll('.mt-connector').forEach((c, i) => {{
+        tl.fromTo(c, {{ opacity: 0, scaleY: 0 }}, {{ opacity: 1, scaleY: 1, duration: 0.24, ease: 'power2.out' }}, EXPLAINER_START + 0.38 + i * 0.42);
+      }});
+    }} else if (EXPLAINER_TYPE === 'then_vs_now') {{
+      tl.fromTo('#tvn-then', {{ opacity: 0, x: -28 }}, {{ opacity: 1, x: 0, duration: 0.38, ease: 'power3.out' }}, EXPLAINER_START + 0.16);
+      tl.fromTo('#tvn-divider', {{ opacity: 0, scale: 0.5 }}, {{ opacity: 1, scale: 1, duration: 0.28, ease: 'back.out(1.6)' }}, EXPLAINER_START + 0.48);
+      tl.fromTo('#tvn-now', {{ opacity: 0, x: 28 }}, {{ opacity: 1, x: 0, duration: 0.40, ease: 'power4.out' }}, EXPLAINER_START + 0.62);
+      const td = document.getElementById('tvn-delta');
+      if (td) tl.fromTo(td, {{ opacity: 0, scale: 0.75 }}, {{ opacity: 1, scale: 1, duration: 0.34, ease: 'back.out(1.5)' }}, EXPLAINER_START + 0.92);
+    }} else if (EXPLAINER_TYPE === 'what_they_say_vs_mean') {{
+      tl.fromTo('#wt-say', {{ opacity: 0, y: -16 }}, {{ opacity: 1, y: 0, duration: 0.36, ease: 'power3.out' }}, EXPLAINER_START + 0.16);
+      tl.fromTo('#wt-bar', {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.38, ease: 'power3.out' }}, EXPLAINER_START + 0.54);
+      tl.fromTo('#wt-mean', {{ opacity: 0, y: 20 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power4.out' }}, EXPLAINER_START + 0.78);
+    }} else if (EXPLAINER_TYPE === 'myth_flip') {{
+      tl.fromTo('#mf-myth', {{ opacity: 0, y: -16 }}, {{ opacity: 1, y: 0, duration: 0.34, ease: 'power3.out' }}, EXPLAINER_START + 0.14);
+      tl.fromTo('#mf-arrow', {{ opacity: 0, y: -8 }}, {{ opacity: 1, y: 0, duration: 0.28, ease: 'power2.out' }}, EXPLAINER_START + 0.56);
+      tl.fromTo('#mf-record', {{ opacity: 0, y: 22, scale: 0.96 }}, {{ opacity: 1, y: 0, scale: 1.0, duration: 0.42, ease: 'power4.out' }}, EXPLAINER_START + 0.72);
+    }} else if (EXPLAINER_TYPE === 'playbook_steps') {{
+      document.querySelectorAll('.pb-step').forEach((st, i) => {{
+        tl.fromTo(st, {{ opacity: 0, x: -24 }}, {{ opacity: 1, x: 0, duration: 0.36, ease: 'power3.out' }}, EXPLAINER_START + 0.18 + i * 0.45);
+      }});
     }} else if (EXPLAINER_TYPE === 'law_card') {{
       tl.fromTo('#law-title', {{ opacity: 0, y: 20 }}, {{ opacity: 1, y: 0, duration: 0.42, ease: 'power4.out' }}, EXPLAINER_START + 0.14);
       tl.fromTo('#law-divider', {{ scaleX: 0 }}, {{ scaleX: 1, duration: 0.36, ease: 'power3.out' }}, EXPLAINER_START + 0.36);
@@ -2188,30 +2441,27 @@ def prepare_scene_composition_dir(
     }}
   }}
 
-  // 3. Word-synced dynamic captions (STRICT non-overlap, <=2.8s chunks!)
+  // 3. v6.0 Millisecond-locked dynamic captions (exact pre-shifted timestamps, zero artificial lag!)
   chunkEls.forEach(({{ box }}) => {{
     tl.set(box, {{ display: 'none', autoAlpha: 0, opacity: 0 }}, 0);
   }});
   chunkEls.forEach(({{ box, wEls, ch }}, ci) => {{
-    const prevEnd = ci > 0 ? Math.max(0.05, chunkEls[ci - 1].ch.end) : 0.0;
-    const rawStart = Math.max(0.04, ch.start - 0.02);
-    const cStart = ci > 0 ? Math.max(rawStart, prevEnd + 0.02) : rawStart;
-    const nextRawStart = CHUNKS[ci + 1] ? Math.max(0.04, CHUNKS[ci + 1].start - 0.02) : DUR;
-    const cEnd = Math.min(DUR - 0.02, Math.min(nextRawStart - 0.02, Math.max(cStart + 0.20, ch.end + 0.12)));
-    if (cEnd <= cStart + 0.05) return;
+    const prevEnd = ci > 0 ? Math.max(0.0, chunkEls[ci - 1].ch.end) : 0.0;
+    const cStart = ci > 0 ? Math.max(ch.start, prevEnd + 0.005) : Math.max(0.0, ch.start);
+    const nextStart = CHUNKS[ci + 1] ? Math.max(0.0, CHUNKS[ci + 1].start) : DUR;
+    const cEnd = Math.min(DUR - 0.008, Math.min(nextStart > cStart + 0.08 ? nextStart - 0.004 : DUR, Math.max(cStart + 0.16, ch.end + 0.02)));
+    if (cEnd <= cStart + 0.04) return;
     if (ci > 0) tl.set(chunkEls[ci - 1].box, {{ display: 'none', autoAlpha: 0, opacity: 0 }}, cStart);
     tl.set(box, {{ display: 'flex', autoAlpha: 1, opacity: 1 }}, cStart);
-    tl.fromTo(box, {{ y: 8, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.08, ease: 'power2.out', immediateRender: false }}, cStart);
+    tl.fromTo(box, {{ y: 6, opacity: 0.85 }}, {{ y: 0, opacity: 1, duration: 0.045, ease: 'power2.out', immediateRender: false }}, cStart);
     ch.words.forEach((w, wi) => {{
-      const ws = Math.max(cStart, Math.min(cEnd - 0.05, w.start));
-      const we = Math.max(ws + 0.04, Math.min(cEnd - 0.01, w.end));
+      const ws = Math.max(cStart, Math.min(cEnd - 0.03, w.start));
+      const we = Math.max(ws + 0.03, Math.min(cEnd - 0.004, w.end));
       tl.set(wEls[wi], {{ className: 'cap-word active' }}, ws);
-      tl.fromTo(wEls[wi], {{ scale: 1.0 }}, {{ scale: 1.08, duration: 0.07, ease: 'power2.out', immediateRender: false }}, ws);
-      tl.to(wEls[wi], {{ scale: 1.0, duration: 0.08, ease: 'power2.inOut' }}, Math.max(ws + 0.05, we - 0.04));
+      tl.fromTo(wEls[wi], {{ scale: 1.0 }}, {{ scale: 1.07, duration: 0.045, ease: 'power2.out', immediateRender: false }}, ws);
+      tl.to(wEls[wi], {{ scale: 1.0, duration: 0.055, ease: 'power2.inOut' }}, Math.max(ws + 0.03, we - 0.03));
       tl.set(wEls[wi], {{ className: 'cap-word' }}, we);
     }});
-    const fadeOutDur = Math.min(0.07, Math.max(0.03, (cEnd - cStart) * 0.16));
-    tl.to(box, {{ opacity: 0, duration: fadeOutDur, ease: 'power2.in' }}, cEnd - fadeOutDur);
     tl.set(box, {{ display: 'none', autoAlpha: 0, opacity: 0 }}, cEnd);
   }});
 
@@ -2301,7 +2551,8 @@ def _render_via_playwright_gsap(
     *,
     duration: float,
     comp_id: str,
-    fps: int = 24,
+    fps: int = 30,
+    exact_frames: int | None = None,
     snapshot_times: dict[float, Path] | None = None,
     canvas_w: int = WIDTH,
     canvas_h: int = HEIGHT,
@@ -2309,7 +2560,8 @@ def _render_via_playwright_gsap(
     from playwright.sync_api import sync_playwright  # type: ignore
 
     url = (project_dir / "index.html").resolve().as_uri()
-    total_frames = max(1, int(math.ceil(duration * fps)))
+    total_frames = max(1, int(exact_frames)) if exact_frames is not None else max(1, int(round(duration * fps)))
+    exact_dur = total_frames / float(fps)
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     with sync_playwright() as p:
@@ -2326,8 +2578,9 @@ def _render_via_playwright_gsap(
             raise last_err or RuntimeError("No Chromium executable available for playwright_gsap")
 
         try:
-            # v5.3 Razor-Sharp Foreground Lock: capture at 2x DPI, downsample cleanly via Lanczos to exact canvas size!
-            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=2)
+            # Default native 1x DPR for 30fps multi-scene video speed (4.5x faster than 4K capture; override RENDER_VIDEO_DPR=2 if desired).
+            video_dpr = max(1, min(2, int(os.getenv("RENDER_VIDEO_DPR", "1") or 1)))
+            page = browser.new_page(viewport={"width": canvas_w, "height": canvas_h}, device_scale_factor=video_dpr)
             page.goto(url, wait_until="load", timeout=25_000)
             page.wait_for_function("() => window.__engine1Ready === true && window.__timelines", timeout=15_000)
             page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
@@ -2347,11 +2600,14 @@ def _render_via_playwright_gsap(
                         }""",
                         [comp_id, max(0.0, min(duration - 0.01, t_val))],
                     )
-                    tmp_2x = png_path.with_suffix(".2x.png")
-                    page.screenshot(path=str(tmp_2x), type="png", timeout=30_000)
-                    with _PILImage.open(tmp_2x) as _im:
-                        _im.resize((canvas_w, canvas_h), _PILImage.Resampling.LANCZOS).save(png_path, format="PNG", optimize=True)
-                    tmp_2x.unlink(missing_ok=True)
+                    if video_dpr > 1:
+                        tmp_2x = png_path.with_suffix(".2x.png")
+                        page.screenshot(path=str(tmp_2x), type="png", timeout=30_000)
+                        with _PILImage.open(tmp_2x) as _im:
+                            _im.resize((canvas_w, canvas_h), _PILImage.Resampling.LANCZOS).save(png_path, format="PNG", optimize=True)
+                        tmp_2x.unlink(missing_ok=True)
+                    else:
+                        page.screenshot(path=str(png_path), type="png", timeout=30_000)
 
             ffmpeg_err_path = output_mp4.with_suffix(".ffmpeg.log")
             with ffmpeg_err_path.open("wb") as err_fh:
@@ -2363,7 +2619,7 @@ def _render_via_playwright_gsap(
                         "-vf", f"scale={canvas_w}:{canvas_h}:flags=lanczos:in_range=full:out_range=tv,format=yuv420p",
                         "-color_range", "tv",
                         "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.2",
-                        "-crf", "18", "-pix_fmt", "yuv420p",
+                        "-crf", "18", "-pix_fmt", "yuv420p", "-fps_mode", "cfr", "-r", str(fps),
                         "-movflags", "+faststart",
                         str(output_mp4),
                     ],
@@ -2372,7 +2628,7 @@ def _render_via_playwright_gsap(
                 assert proc.stdin is not None
                 try:
                     for idx in range(total_frames):
-                        t = min(duration - 0.005, idx / float(fps))
+                        t = min(max(duration, exact_dur) - 0.002, idx / float(fps))
                         page.evaluate(
                             """([cid, t]) => {
                                 const tl = window.__timelines[cid];
@@ -2444,7 +2700,8 @@ def render_scene_visual_mp4(
     *,
     duration: float,
     comp_id: str,
-    fps: int = 24,
+    fps: int = 30,
+    exact_frames: int | None = None,
     snapshot_times: dict[float, Path] | None = None,
     canvas_w: int = WIDTH,
     canvas_h: int = HEIGHT,
@@ -2455,7 +2712,7 @@ def render_scene_visual_mp4(
         return "hyperframes"
     _render_via_playwright_gsap(
         project_dir, output_mp4, duration=duration, comp_id=comp_id, fps=fps,
-        snapshot_times=snapshot_times, canvas_w=canvas_w, canvas_h=canvas_h,
+        exact_frames=exact_frames, snapshot_times=snapshot_times, canvas_w=canvas_w, canvas_h=canvas_h,
     )
     return "playwright_gsap"
 
@@ -2507,17 +2764,17 @@ def mux_scene_audio(
     if voice_path and voice_path.exists():
         inputs += ["-i", str(voice_path)]
         next_input_idx += 1
-        # Broadcast High-Energy Audio Chain: HPF 80Hz -> +2dB presence lift 3.2kHz -> light acompressor -> loudnorm
+        # v6.0 Broadcast Audio Chain + Zero Priming Lag (`aresample=async=1:first_pts=0`)
         filters.append(
-            f"[1:a]apad=pad_dur=0.65,atrim=0:{duration:.2f},"
+            f"[1:a]aresample=async=1:first_pts=0,apad=pad_dur=0.65,atrim=0:{duration:.4f},"
             f"highpass=f=80,equalizer=f=3200:t=q:w=1.2:g=2,"
             f"acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120:makeup=2,"
-            f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7,aresample={sr},"
+            f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7,aresample={sr}:async=1:first_pts=0,"
             f"aformat=sample_rates={sr}:channel_layouts=stereo[sp]"
         )
         mix_inputs.append("[sp]")
     else:
-        filters.append(f"anullsrc=r={sr}:cl=stereo:d={duration:.2f}[sp]")
+        filters.append(f"anullsrc=r={sr}:cl=stereo:d={duration:.4f}[sp]")
         mix_inputs.append("[sp]")
 
     sfx_count = 0
@@ -2570,13 +2827,13 @@ def mux_scene_audio(
         used_music_file = Path(music_track_path).stem
         filters.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=0:normalize=0,asplit=2[vo_main][vo_sc]")
         filters.append(
-            f"[{m_idx}:a]atrim=0:{duration:.2f},aresample={sr},aformat=sample_rates={sr}:channel_layouts=stereo,"
+            f"[{m_idx}:a]atrim=0:{duration:.4f},aresample={sr}:async=1:first_pts=0,aformat=sample_rates={sr}:channel_layouts=stereo,"
             f"volume=-15dB,afade=t=in:st=0:d=0.25,afade=t=out:st={max(0.2, duration - 0.25):.2f}:d=0.25[mus_raw]"
         )
         filters.append("[mus_raw][vo_sc]sidechaincompress=threshold=0.025:ratio=6:attack=60:release=420:makeup=1[mus_duck]")
-        filters.append(f"[vo_main][mus_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7[afinal]")
+        filters.append(f"[vo_main][mus_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7,aresample={sr}:async=1:first_pts=0,atrim=0:{duration:.4f}[afinal]")
     else:
-        filters.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=0:normalize=0[afinal]")
+        filters.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=0:normalize=0,aresample={sr}:async=1:first_pts=0,atrim=0:{duration:.4f}[afinal]")
 
     subprocess.run(
         [
@@ -2585,7 +2842,7 @@ def mux_scene_audio(
             "-map", "0:v", "-map", "[afinal]",
             "-vf", "scale=in_range=auto:out_range=tv,format=yuv420p",
             "-color_range", "tv",
-            "-t", f"{duration:.2f}", "-r", "30",
+            "-t", f"{duration:.4f}", "-r", "30", "-fps_mode", "cfr",
             "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level", "4.2",
             "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-ar", str(sr), "-ac", "2",

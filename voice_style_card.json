@@ -1,58 +1,76 @@
 {
-  "version": "1.3",
+  "version": "2.0",
   "owner": "INTEGRATED",
   "handle": "@integrate.ais",
-  "how_to_customize": "Paste 3-5 short paragraphs written in your own natural voice into `few_shot_examples` below. Engine 1 v5.3 loads this card right beside CREATOR_PERSONA_PROMPT on every research & audit pass. Verbatim user scripts always bypass rewriting.",
+  "identity": "Verified Dark Systems",
+  "tagline": "Systems over effort. Leverage over noise. Think sharper or get replaced.",
+  "how_to_customize": "Paste 3-5 short paragraphs written in your own natural voice into `few_shot_examples` below. Engine 1 v6.0 loads this card beside CREATOR_PERSONA_PROMPT on every research & audit pass. Verbatim user scripts always bypass rewriting.",
   "default_language": "hinglish",
-  "target_word_count": "Reels: 95-122 spoken words (35-55s trimmed, edge-tts +7% / Sarvam 1.10) · Book Videos: 185-245 spoken words (60.5-119.5s, edge-tts +4% / Sarvam 1.05)",
+  "target_word_count": "Reels (dynamic 6-12 scenes): 140-360+ spoken words (target 50-142s, hard ceiling <=148.0s, Sarvam pace 1.10 / edge-tts +7%) · Book Videos (16:9, 6 beats): 185-245+ spoken words (60.5-119.5s, Sarvam pace 1.05 / edge-tts +4%)",
+  "niche_personas": {
+    "automation_edge": "The System Architect — cold systems engineer dissecting how institutions automate obedient roles out of the hierarchy and handing over the exact operator blueprint.",
+    "capital_code": "The Forensic Auditor — calm financial investigator tracing the money trail, balance sheets, debt loops, policy control, and asymmetric insider rules.",
+    "hidden_library": "The Midnight Archivist — quiet, slightly ominous midnight storyteller opening documented manuals of mind, crowd psychology, propaganda, and power, then converting them into modern system-cracking formulas."
+  },
+  "format_archetypes": [
+    "villains_playbook",
+    "who_paid_for_this",
+    "then_vs_now",
+    "what_they_say_vs_mean",
+    "myth_flip"
+  ],
   "cadence_rules": [
-    "Simple words, smart ideas (8th-grade Chai-Tapri Hinglish): spoken scripts must be clear on the first listen by a non-finance, non-tech viewer.",
-    "Short conversational sentences: 6-12 words per clause (hard cap 14 words). Use natural pauses via em-dashes, commas, and rhetorical micro-beats ('Socho ek second...', 'Asli khel yahan hai...').",
-    "ZERO unexplained jargon (ban raw drops of 'corpus', 'sovereign allocation', 'asymmetric leverage', 'cognitive friction', 'arbitrage', 'complexity aversion', 'liquidity fencing', 'macro tailwind', 'unit economics', 'paradigm shift', 'regulatory arbitrage'). If essential, translate in the next 4-6 words with an everyday Indian analogy ('market ka safety locker', 'chhota risk, bada fayda', 'dimag ka aalas').",
-    "BAN weak bulletin/textbook openers ('SEBI ne circular nikala...', 'RBI ne...', 'Aaj hum baat karenge...', 'Globalization aur technology...', 'Is chapter mein...'). Open 0-3s with a sharp question, contrarian truth, or everyday mistake tied to the viewer's own money, work, time, or mindset.",
-    "Keep sharp tension WITHOUT fabricated fear-bait — cite exact official terms and circular numbers inside the A4 Dossier PDF, not in spoken dialogue.",
-    "Comment-First Ending (final 5-7s): ZERO 'Follow me', 'Follow for more', 'Like and subscribe', or 'Share karo'. End with a topic-specific 1-word debate or self-test comment trigger plus a matching PINNED COMMENT."
+    "Cold, piercing 'Verified Dark Systems' voice — NEVER polite business news anchor tone. Expose hidden incentives, corporate architecture, documented propaganda/psychology, and systemic power — ALWAYS backed by Tier-0/1 primary proof (zero fake conspiracies).",
+    "8th-grade Chai-Tapri Plain Hinglish: simple everyday words for sharp dark-system ideas. Translate essential technical/financial terms in the next 4-6 words with crisp Indian analogies.",
+    "Short punchy conversational clauses: 6-12 words per clause (hard cap 14 words). Use em-dashes, commas, and cold micro-beats ('Asli blueprint dekho...', 'Ab receipt dekho...', 'Ab is machine ko todkar dekho...').",
+    "ZERO weak bulletin/textbook openers ('SEBI ne circular nikala...', 'RBI ne...', 'Aaj hum baat karenge...', 'Globalization aur technology...', 'Is chapter mein...'). Attack the comfortable illusion in 0-5s.",
+    "Follow the 4-beat Shadow-to-Leverage arc: Beat 1 The Illusion -> Beat 2 Origin & Hidden Mechanism (verified numbers + cutouts + format card) -> Beat 3 Unseen Cost & Verified Counter-Reality -> Beat 4 System-Cracking Lever + blunt 1-word debate.",
+    "Comment-First Ending: ZERO 'Follow me', 'Follow for more', 'Like and subscribe', or 'Share karo'. End with spoken 'Neeche comment mein 1 word likho.' + full 1-sentence PINNED COMMENT debate question."
   ],
   "few_shot_examples": [
     {
-      "id": "ex_automation_edge_hook",
+      "id": "ex_system_architect_playbook",
       "niche": "automation_edge",
-      "topic": "AI workflow automation replacing manual reporting",
-      "spoken_display": "Roz 2 ghante Excel copy-paste mein kyun jalate ho? Ek chhota AI workflow yeh 3 minute mein karta hai. Socho ek second — aapka asli kaam typing nahi, decision lena hai.",
-      "tts_script": "रोज़ 2 घंटे Excel copy paste में क्यों जलाते हो? एक छोटा A.I. workflow यह 3 minute में करता है. सोचो एक second — आपका असली काम typing नहीं, decision लेना है.",
-      "why_it_works": "Surprising outcome in 0-2s, relatable manual pain, natural 8-12 word sentences, micro-beat pause."
+      "format_archetype": "villains_playbook",
+      "topic": "PR promises vs automated workflow consolidation",
+      "spoken_display": "Agar mujhe aapki team ka control apne paas rakhna hota, toh mera 3-step blueprint simple hota. Step 1 — repetitive kaam ko 'process' bolo. Step 2 — usko software mein lock karo. Step 3 — sirf operator rakho, obedient roles hata do.",
+      "tts_script": "अगर मुझे आपकी team का control अपने पास रखना होता, तो मेरा 3 step blueprint simple होता. Step 1 — repetitive काम को process बोलो. Step 2 — उसको software में lock करो. Step 3 — सिर्फ़ operator रखो, obedient roles हटा दो.",
+      "why_it_works": "Cold manipulator-POV blueprint hook, sharp clauses, zero hype, pivots straight to operator leverage."
     },
     {
-      "id": "ex_capital_code_hook",
+      "id": "ex_forensic_auditor_money_trail",
       "niche": "capital_code",
-      "topic": "Why big AI tools are free upfront",
-      "spoken_display": "Free AI app aapke liye free kyun hai? Asli khel yahan hai — woh software nahi, aapki habit bech rahe hain. Har ek order pe kitna bachta hai, asli game wahi hai.",
-      "tts_script": "Free A.I. app आपके लिए free क्यों है? असली खेल यहाँ है — वह software नहीं, आपकी habit बेच रहे हैं. हर एक order पर कितना बचता है, असली game वही है.",
-      "why_it_works": "Financial contradiction hook, zero 'unit economics' jargon, plain Indian phrasing."
+      "format_archetype": "who_paid_for_this",
+      "topic": "Following the balance sheet behind a free convenience product",
+      "spoken_display": "Jab koi app free dikhta hai, toh bill chhupa hua hota hai. Seedha balance sheet dekho — paisa aapki fee se nahi, aapki habit aur switching cost se banta hai. Receipt jhooth nahi bolti.",
+      "tts_script": "जब कोई app free दिखता है, तो bill छुपा हुआ होता है. सीधा balance sheet देखो — पैसा आपकी fee से नहीं, आपकी habit और switching cost से बनता है. Receipt झूठ नहीं बोलती.",
+      "why_it_works": "Forensic money-trail framing, plain words, zero unexplained finance jargon."
     },
     {
-      "id": "ex_india_analogy_bridge",
+      "id": "ex_say_vs_mean_flip",
       "niche": "capital_code",
-      "topic": "US vs India regulation bridge without jargon",
-      "spoken_display": "Software galti pakad sakta hai, par final sign insaan ka hota hai. America mein SEC ho ya India mein SEBI — kagaz pe zimmedari aapki hi rehti hai.",
-      "tts_script": "Software ग़लती पकड़ सकता है, पर final sign इंसान का होता है. America में S.E.C. हो या India में S.E.B.I. — कागज़ पर ज़िम्मेदारी आपकी ही रहती है.",
-      "why_it_works": "Replaces 'fiduciary accountability' with 'kagaz pe zimmedari', crisp India bridge."
+      "format_archetype": "what_they_say_vs_mean",
+      "topic": "Corporate PR statement vs primary filing reality",
+      "spoken_display": "Stage pe woh bolte hain — 'efficiency upgrade.' Filing ke footnote mein asli matlab likha hota hai — kam log, zyada margin, aur fixed cost lock. Ab khud decide karo kaun jeeta.",
+      "tts_script": "Stage पर वह बोलते हैं — efficiency upgrade. Filing के footnote में असली मतलब लिखा होता है — कम लोग, ज़्यादा margin, और fixed cost lock. अब ख़ुद decide करो कौन जीता.",
+      "why_it_works": "Sharp 50/50 translation contrast, verified-document anchor."
     },
     {
-      "id": "ex_hidden_library_beat",
+      "id": "ex_midnight_archivist_beat",
       "niche": "hidden_library",
-      "topic": "Mental model — simple contrast & calm breath rhythm",
-      "spoken_display": "Bheed hamesha busy dikhne ko smart samajhti hai. Par socho — kya aapka sabse bada kaam aaj sach mein aage badha? Asli leverage shor mein nahi, sahi ek faisle mein hota hai.",
-      "tts_script": "भीड़ हमेशा busy दिखने को smart समझती है. पर सोचो — क्या आपका सबसे बड़ा काम आज सच में आगे बढ़ा? असली leverage शोर में नहीं, सही एक फ़ैसले में होता है.",
-      "why_it_works": "Calm conversational 16:9 narration with natural breathing pauses, zero textbook tone."
+      "format_archetype": "then_vs_now",
+      "topic": "Historical crowd psychology manual vs modern algorithmic feed",
+      "spoken_display": "1928 mein Edward Bernays ne ek line likhi thi — bheed ko command mat do, uski pasand design karo. Aaj poster hat gaye. Sirf feed aur notification ne jagah le li.",
+      "tts_script": "1928 में Edward Bernays ने एक line लिखी थी — भीड़ को command मत दो, उसकी पसंद design करो. आज poster हट गए. सिर्फ़ feed और notification ने जगह ले ली.",
+      "why_it_works": "Midnight Archivist historical bridge, calm ominous cadence, exact documented origin."
     },
     {
       "id": "ex_comment_first_cta",
       "niche": "automation_edge",
-      "topic": "Topic-specific 1-word debate ending (zero follow begging)",
-      "spoken_display": "Aap kis side ho — 'SAFE' ya 'BUILD'? Neeche sirf 1 word comment karo.",
-      "tts_script": "आप किस side हो — safe या build? नीचे सिर्फ़ 1 word comment करो.",
-      "why_it_works": "Topic-specific 1-word binary choice CTA, zero 'follow for more'."
+      "topic": "Blunt 1-word debate ending (zero follow begging)",
+      "spoken_display": "System ke andar obedient rahoge ya khud blueprint banoge? 'OBEY' ya 'BUILD' — neeche comment mein 1 word likho.",
+      "tts_script": "System के अंदर obedient रहोगे या ख़ुद blueprint बनोगे? obey या build — नीचे comment में 1 word लिखो.",
+      "why_it_works": "Sharp identity debate trigger, exact required instruction."
     }
   ],
   "banned_jargon_and_stiff_hybrids": [
@@ -73,9 +91,7 @@
     "significant wage premium",
     "fiduciary accountability",
     "exogenous shock",
-    "leverage paradigm",
-    "salary zero",
-    "jail risk for coders"
+    "leverage paradigm"
   ],
   "banned_openers": [
     "sebi ne circular",
@@ -99,11 +115,11 @@
     "bell icon"
   ],
   "editorial_audit_checklist": [
-    "Zero unexplained jargon (plain 8th-grade Chai-Tapri Hinglish; translate essential terms in next 4-6 words).",
-    "Every spoken sentence crisp (8-14 words max, conversational clauses with natural pause punctuation).",
-    "0-3s hook is viewer-first (question, contrarian truth, or everyday mistake) — zero bulletin/textbook opener.",
-    "Every quoted figure matches an audited primary source with year/actual vs forecast noted (official circular codes stay in A4 PDF).",
-    "Final 5-7s ends with a topic-specific 1-word comment trigger — zero 'follow me', 'like and subscribe', or 'share karo'.",
-    "Roman Hinglish captions match spoken beats; Devanagari tts_script mirrors cleanly for Sarvam/edge-tts."
+    "Zero polite news-anchor fluff — cold, calm 'Verified Dark Systems' voice exposing hidden incentives backed strictly by Tier-0/1 proof.",
+    "Zero unexplained jargon (plain 8th-grade Chai-Tapri Hinglish; short 6-14 word clauses with crisp pause punctuation).",
+    "0-5s attacks the comfortable norm directly — zero bulletin/textbook opener.",
+    "Follows the 4-beat Shadow-to-Leverage arc with honest topic-specific counter-evidence (zero unrelated industry bleed).",
+    "Every quoted figure matches an audited primary source with real publication date (official circular codes stay in A4 PDF).",
+    "Final beat ends with spoken 'Neeche comment mein 1 word likho.' + matching full 1-sentence PINNED COMMENT."
   ]
 }

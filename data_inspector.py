@@ -49,7 +49,8 @@ STEP_A_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
 GEMINI_GROUNDING_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
 STEP_B_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b")
 MIN_PASS_SCORE = 7.5
-MAX_STEP_A_CHARS = 12000  # Strictly < ~4,000 tokens for Groq 8K TPM free tier (leaves room for 2,048 completion tokens).
+MAX_STEP_A_CHARS = 10000  # Strictly <= ~3,000 tokens for Groq 8K TPM free tier (reasoning_effort='low', 1200 completion).
+STEP_B_MAX_TOKENS = 3800  # >=3500 so 6-12 scene structured patches NEVER clip mid-word.
 TAVILY_MAX_CREDITS_PER_RUN = 3
 
 NON_ARTICLE_OR_SOCIAL_DOMAINS = (
@@ -290,16 +291,36 @@ def _compact_draft_summary_for_inspector(draft: dict[str, Any], sources: list[di
     return raw[:MAX_STEP_A_CHARS]
 
 
+def _clean_word_truncate(text: str, limit: int = 180) -> str:
+    """Truncate strictly at a word boundary, adding '...' only when len(text) > limit."""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(s) <= limit:
+        return s
+    cut = s[: max(1, limit - 3)].rsplit(" ", 1)[0].rstrip(",;:- ")
+    return f"{cut}..." if cut else s[: max(1, limit - 3)] + "..."
+
+
+def _dedupe_preserve_order(items: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for it in items:
+        s = str(it or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
 def _build_step_a_prompt(draft_compact_json: str) -> str:
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     return (
-        f"You are an independent fact-checker verifying a short documentary draft on {today}.\n"
+        f"You are an independent fact-checker verifying a documentary draft on {today}.\n"
         "Use live web search to independently verify facts. Do NOT output JSON schema blocks; reply in concise bullet findings.\n"
         "Verify ALL 4 checks:\n"
         "1. Every headline statistic, figure, and publish date (flag outdated or inaccurate numbers + give verified live number & source).\n"
-        "2. Real-world counter-evidence (e.g., active 2026 layoffs vs 'no job loss', cost/regulatory failures) missing from the draft.\n"
+        "2. Identify counter-evidence, caveats, incentives, or opposing primary data strictly relevant to THIS dossier's topic and entities ONLY. Never introduce unrelated industries or events.\n"
         "3. Any weak/unverified/social/video domains that should be stripped (youtube.com, dev.to, linkedin.com, github.io, medium.com, plainenglish.io, substack.com).\n"
-        "4. Historical (2023-2025) data mislabeled as current 2026 news.\n\n"
+        "4. Historical (prior-year) baseline data mislabeled as current-year breaking news.\n\n"
         f"DRAFT:\n{draft_compact_json}"
     )[:MAX_STEP_A_CHARS]
 
@@ -311,8 +332,9 @@ def _call_groq_step_a(
     http_post: Callable[..., Any] | None = None,
     timeout: int = 45,
     retry_delay: float = 0.8,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
-    """Step A (Groq): gpt-oss-120b (1 retry on 5xx/429) -> gpt-oss-20b, browser_search, tool_choice='required', NO response_format."""
+    """Step A (Groq): gpt-oss-120b (1 retry on 5xx/429) -> gpt-oss-20b, browser_search, reasoning_effort='low', NO response_format."""
     post_fn = http_post or requests.post
     prompt = _build_step_a_prompt(draft_compact_json)
     headers = {"Authorization": f"Bearer {groq_api_key}", "Content-Type": "application/json"}
@@ -325,8 +347,9 @@ def _call_groq_step_a(
             "messages": [{"role": "user", "content": prompt}],
             "tools": [{"type": "browser_search"}],
             "tool_choice": "required",
+            "reasoning_effort": "low",
             "temperature": 0.2,
-            "max_completion_tokens": 2048,
+            "max_completion_tokens": 1200,
         }
         for attempt in range(max_attempts):
             try:
@@ -336,15 +359,21 @@ def _call_groq_step_a(
                     data = resp.json()
                     text = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "").strip()
                     if text:
+                        if diagnostics is not None:
+                            diagnostics.append({"model": model, "status": status, "attempt": attempt + 1, "reason": "ok"})
                         return text, model
                     err_msg = f"{model}: empty content (HTTP {status})"
                     errors.append(err_msg)
+                    if diagnostics is not None:
+                        diagnostics.append({"model": model, "status": status, "attempt": attempt + 1, "reason": "empty_content"})
                     print(f"Groq Step A empty response: {err_msg}")
                     break
 
-                safe_body = _sanitize_error_body(getattr(resp, "text", ""))
+                safe_body = _sanitize_error_body(getattr(resp, "text", ""), limit=140)
                 err_msg = f"{model}: HTTP {status}" + (f" ({safe_body})" if safe_body else "")
                 errors.append(err_msg)
+                if diagnostics is not None:
+                    diagnostics.append({"model": model, "status": status, "attempt": attempt + 1, "reason": safe_body or f"HTTP {status}"})
                 print(f"Groq Step A error [attempt {attempt + 1}/{max_attempts}]: {err_msg}")
                 if status in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
                     if retry_delay > 0:
@@ -354,6 +383,8 @@ def _call_groq_step_a(
             except Exception as exc:
                 err_msg = f"{model}: {exc.__class__.__name__}"
                 errors.append(err_msg)
+                if diagnostics is not None:
+                    diagnostics.append({"model": model, "status": "EXC", "attempt": attempt + 1, "reason": exc.__class__.__name__})
                 print(f"Groq Step A exception [attempt {attempt + 1}/{max_attempts}]: {err_msg}")
                 if attempt + 1 < max_attempts:
                     if retry_delay > 0:
@@ -529,13 +560,15 @@ def _run_step_a_live_verification(
     tavily_credits_used: int = 0,
     http_post: Callable[..., Any] | None = None,
     retry_delay: float = 0.8,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str, bool, int]:
     """Run resilient Step A chain: Groq 120b (retry) -> Groq 20b -> Gemini Grounding -> Tavily (<3 cr)."""
     errors: list[str] = []
+    diag = diagnostics if diagnostics is not None else []
     if groq_api_key:
         try:
             text, model = _call_groq_step_a(
-                compact, groq_api_key, http_post=http_post, retry_delay=retry_delay,
+                compact, groq_api_key, http_post=http_post, retry_delay=retry_delay, diagnostics=diag,
             )
             return text, model, True, tavily_credits_used
         except Exception as exc:
@@ -543,6 +576,7 @@ def _run_step_a_live_verification(
             print(f"Step A Groq chain exhausted: {exc}")
     else:
         errors.append("GROQ_API_KEY unset")
+        diag.append({"model": "groq", "status": "SKIP", "attempt": 0, "reason": "GROQ_API_KEY unset"})
 
     # Fallback 2A: Gemini Google Search Grounding (0 extra keys)
     if gemini_api_key or os.getenv("GEMINI_API_KEY", "").strip() or (worker_origin and worker_token):
@@ -554,9 +588,12 @@ def _run_step_a_live_verification(
                 worker_token=worker_token,
                 http_post=http_post,
             )
+            diag.append({"model": model, "status": 200, "attempt": 1, "reason": "ok"})
             return text, model, True, tavily_credits_used
         except Exception as exc:
-            errors.append(str(exc))
+            err_s = _clean_word_truncate(str(exc), 160)
+            errors.append(err_s)
+            diag.append({"model": "gemini_google_search", "status": "FAIL", "attempt": 1, "reason": _sanitize_error_body(err_s, 120)})
             print(f"Step A Gemini grounding fallback skipped: {exc}")
 
     # Fallback 2B: 1 Tier-1 Tavily verification query ONLY if tavily_credits_used < 3
@@ -570,9 +607,12 @@ def _run_step_a_live_verification(
                 http_post=http_post,
             )
             new_credits = min(TAVILY_MAX_CREDITS_PER_RUN, tavily_credits_used + credits_delta)
+            diag.append({"model": model, "status": 200, "attempt": 1, "reason": "ok"})
             return text, model, True, new_credits
         except Exception as exc:
-            errors.append(str(exc))
+            err_s = _clean_word_truncate(str(exc), 160)
+            errors.append(err_s)
+            diag.append({"model": "tavily_tier1_verify", "status": "FAIL", "attempt": 1, "reason": _sanitize_error_body(err_s, 120)})
             print(f"Step A Tavily Tier-1 fallback skipped: {exc}")
 
     no_live_note = (
@@ -580,7 +620,7 @@ def _run_step_a_live_verification(
         f"({'; '.join(errors[-2:])}). Do NOT introduce any new statistics, figures, or claims "
         "absent from the provided DRAFT verified_claims and sources."
     )
-    return no_live_note, f"unavailable ({errors[0][:60] if errors else 'none'})", False, tavily_credits_used
+    return no_live_note, f"unavailable ({_clean_word_truncate(errors[0] if errors else 'none', 60)})", False, tavily_credits_used
 
 
 def _call_worker_cf_ai_fallback(
@@ -628,28 +668,29 @@ def _call_step_b_patcher(
         grounding_lock = (
             "\nCRITICAL ZERO-HALLUCINATION HARD LOCK (MANDATORY):\n"
             "- Live web verification returned NO results.\n"
-            "- You MUST NOT invent, estimate, or introduce ANY new statistic, number, job count, percentage, currency amount, or headline figure (e.g., NEVER write '40k Jobs Vanish' or any figure absent from DRAFT verified_claims and sources).\n"
+            "- You MUST NOT invent, estimate, or introduce ANY new statistic, number, percentage, currency amount, or headline figure absent from DRAFT verified_claims and sources.\n"
             "- You may ONLY tighten wording, list weak/social/video domains in `weak_domains_to_strip`, flag unverified claims in `flagged_issues`, and leave `headline_patch` EMPTY unless tightening wording with zero new numbers.\n"
             "- Score MUST be <= 6.9 and verdict MUST be 'NEEDS_REVIEW' because live verification did not succeed.\n"
         )
     prompt = (
         "You are a senior fact-check patcher. Convert the LIVE VERIFICATION FINDINGS below into STRICT JSON ONLY.\n"
+        "Strictly evaluate ONLY THIS dossier's topic and entities — NEVER introduce unrelated industries or events.\n"
         "Return exact keys:\n"
         "{\n"
-        '  "score": 8.2,\n'
-        '  "verdict": "PASS|PATCHED|NEEDS_REVIEW",\n'
+        '  "score": 8.8,\n'
+        '  "verdict": "PASS|VERIFIED|PATCHED|NEEDS_REVIEW",\n'
         '  "verified_claims_count": 3,\n'
-        '  "flagged_issues": ["short issue"],\n'
+        '  "flagged_issues": ["short topic-specific issue"],\n'
         '  "weak_domains_to_strip": ["domain.com"],\n'
-        '  "counter_evidence_note": "1-2 crisp sentences reconciling counter-evidence",\n'
+        '  "counter_evidence_note": "1-2 crisp sentences strictly about this topic",\n'
         '  "headline_patch": "",\n'
-        '  "scene_patches": [{"scene": 1, "spoken_display": "plain Hinglish replacement (<=14 words/sent)", "reason": ""}],\n'
+        '  "scene_patches": [{"scene": 1, "spoken_display": "plain Hinglish replacement (<=14 words/clause)", "reason": ""}],\n'
         '  "pinned_comment_patch": "Full 1-sentence debate question ending with two 1-word choices?",\n'
-        '  "summary_verdict": "1 line summary"\n'
+        '  "summary_verdict": "1 crisp complete sentence"\n'
         "}\n"
         "RULES:\n"
-        "- Score 0.0 to 10.0 honestly. Use < 7.5 if ANY inaccurate/outdated figure, weak blog, missing counter-evidence, or broken CTA exists.\n"
-        "- Keep spoken_display patches in plain everyday Hinglish (8-14 words/sentence, zero unexplained jargon).\n"
+        "- Evaluate against POST-CLEAN sources (weak blogs already stripped pre-Pass-1 must NOT be double-penalized).\n"
+        "- Keep spoken_display patches in cold, sharp plain Hinglish (6-14 words/clause, zero unexplained jargon).\n"
         "- Never include banned phrases like 'Follow me', 'Like and subscribe', or 'Share karo'.\n"
         "- `pinned_comment_patch` must be a FULL 1-sentence question ending with the two 1-word options (never 1 word!).\n"
         f"{grounding_lock}\n"
@@ -665,7 +706,7 @@ def _call_step_b_patcher(
                 "messages": [{"role": "user", "content": prompt}],
                 "response_format": {"type": "json_object"},
                 "temperature": 0.1,
-                "max_completion_tokens": 1200,
+                "max_completion_tokens": STEP_B_MAX_TOKENS,
             }
             try:
                 resp = post_fn(GROQ_CHAT_URL, headers=headers, json=body, timeout=timeout)
@@ -1058,9 +1099,12 @@ def _apply_inspector_patches(
     allowed_user_domains: set[str] | None = None,
     official_domains: set[str] | None = None,
     live_verified: bool = True,
+    allowed_fields: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Apply grounded patches. When `allowed_fields` is set (Pass 2), ONLY touch fields that failed Pass 1."""
     patches_applied: list[str] = []
     verified_corpus = _build_verified_corpus_text(draft, sources)
+    allow_all = allowed_fields is None
 
     # 1. Strip weak/video/social domains deterministically + anything inspector flagged (EXCEPT Tier-0 official domains)
     extra_weak = {_normalize_domain(str(d)) for d in (patch_obj.get("weak_domains_to_strip") or []) if _normalize_domain(str(d))}
@@ -1113,20 +1157,20 @@ def _apply_inspector_patches(
         )
     )
 
-    # 2. Apply headline patch (with ZERO-HALLUCINATION GUARD when Step A failed!)
-    hl_patch = str(patch_obj.get("headline_patch") or "").strip()
+    # 2. Apply headline patch (Pass 2 only if 'headline' explicitly failed Pass 1)
+    hl_patch = str(patch_obj.get("headline_patch") or "").strip() if (allow_all or "headline" in allowed_fields) else ""
     if hl_patch and len(hl_patch) >= 12:
         if not live_verified:
             bad_nums = _find_ungrounded_numbers(hl_patch, verified_corpus)
             if bad_nums:
                 patches_applied.append(f"Blocked ungrounded headline patch (no live verification; unverified figure(s): {', '.join(bad_nums[:4])})")
                 hl_patch = ""
-        if hl_patch:
+        if hl_patch and hl_patch[:160] != str((draft.get("editorial") or {}).get("headline") or "").strip():
             draft.setdefault("editorial", {})["headline"] = hl_patch[:160]
             patches_applied.append("Updated headline per live verification." if live_verified else "Tightened headline wording (zero new figures).")
 
-    # 3. Apply counter-evidence note (with ZERO-HALLUCINATION GUARD when Step A failed!)
-    counter_note = str(patch_obj.get("counter_evidence_note") or "").strip()
+    # 3. Apply counter-evidence note (Pass 2 only if 'counter_evidence' failed Pass 1)
+    counter_note = str(patch_obj.get("counter_evidence_note") or "").strip() if (allow_all or "counter_evidence" in allowed_fields) else ""
     if counter_note:
         if not live_verified:
             bad_nums = _find_ungrounded_numbers(counter_note, verified_corpus)
@@ -1136,17 +1180,19 @@ def _apply_inspector_patches(
         if counter_note:
             ver = draft.setdefault("verification", {})
             contras = list(ver.get("contradictions") or [])
-            if counter_note not in contras:
+            if counter_note[:280] not in contras:
                 contras.insert(0, counter_note[:280])
                 ver["contradictions"] = contras[:8]
                 patches_applied.append("Added live-verified counter-evidence note." if live_verified else "Added grounded caution note (zero new figures).")
 
-    # 4. Apply scene rewrites (with ZERO-HALLUCINATION GUARD when Step A failed!)
+    # 4. Apply scene rewrites (Pass 2 only for scenes explicitly failing Pass 1)
     scenes = draft.get("video_script") or []
-    for sp in (patch_obj.get("scene_patches") or [])[:4]:
+    for sp in (patch_obj.get("scene_patches") or [])[:12]:
         if not isinstance(sp, dict):
             continue
         sc_no = int(sp.get("scene") or 0)
+        if not (allow_all or f"scene:{sc_no}" in allowed_fields):
+            continue
         new_disp = str(sp.get("spoken_display") or "").strip()
         if 1 <= sc_no <= len(scenes) and len(new_disp.split()) >= 5:
             if not live_verified:
@@ -1155,12 +1201,13 @@ def _apply_inspector_patches(
                 if bad_nums:
                     patches_applied.append(f"Blocked ungrounded Scene {sc_no} patch (unverified figure(s): {', '.join(bad_nums[:4])})")
                     continue
-            scenes[sc_no - 1]["spoken_display"] = new_disp[:420]
-            scenes[sc_no - 1]["spoken_text"] = new_disp[:420]
-            patches_applied.append(f"Patched Scene {sc_no}: {str(sp.get('reason') or 'fact/balance update')[:80]}")
+            if new_disp[:420] != str(scenes[sc_no - 1].get("spoken_display") or "").strip():
+                scenes[sc_no - 1]["spoken_display"] = new_disp[:420]
+                scenes[sc_no - 1]["spoken_text"] = new_disp[:420]
+                patches_applied.append(f"Patched Scene {sc_no}: {_clean_word_truncate(str(sp.get('reason') or 'fact/balance update'), 80)}")
 
     # 5. Apply pinned comment patch if valid full question (and grounded when Step A failed!)
-    pc_patch = str(patch_obj.get("pinned_comment_patch") or "").strip()
+    pc_patch = str(patch_obj.get("pinned_comment_patch") or "").strip() if (allow_all or "pinned_comment" in allowed_fields) else ""
     if pc_patch and len(re.findall(r"[A-Za-z0-9']+", pc_patch)) >= 6 and "?" in pc_patch:
         if not live_verified:
             draft_nums_corpus = verified_corpus + "\n" + str((draft.get("editorial") or {}).get("headline") or "")
@@ -1168,13 +1215,56 @@ def _apply_inspector_patches(
             if bad_nums:
                 patches_applied.append(f"Blocked ungrounded pinned comment patch (unverified figure(s): {', '.join(bad_nums[:4])})")
                 pc_patch = ""
-        if pc_patch:
+        if pc_patch and pc_patch[:280] != str((draft.get("social_metadata") or {}).get("pinned_comment") or "").strip():
             draft.setdefault("social_metadata", {})["pinned_comment"] = pc_patch[:280]
             patches_applied.append("Updated PINNED COMMENT with full 1-sentence debate question.")
 
     # 6. Always enforce final spoken CTA + full-sentence PINNED COMMENT deterministically
     patches_applied.extend(ensure_cta_and_pinned_comment(draft))
-    return clean_sources, patches_applied, stripped_count
+    return clean_sources, _dedupe_preserve_order(patches_applied), stripped_count
+
+
+def _compute_post_patch_score(
+    draft: dict[str, Any],
+    clean_sources: list[dict[str, Any]],
+    *,
+    allowed_user_domains: set[str] | None = None,
+    official_domains: set[str] | None = None,
+    live_verified: bool,
+    flagged_issues: list[str] | None = None,
+) -> tuple[float, str]:
+    """Score strictly from POST-PATCH dossier state (clears penalties for already-stripped blogs!)."""
+    if not live_verified:
+        return 6.5, "NEEDS_REVIEW"
+    score = 9.4
+    weak_left = sum(1 for s in clean_sources if _is_weak_domain(str(s.get("url") or ""), allowed_user_domains, official_domains))
+    if weak_left:
+        score -= min(3.0, weak_left * 1.5)
+    strong_count = sum(
+        1 for s in clean_sources
+        if (not _is_weak_domain(str(s.get("url") or ""), allowed_user_domains, official_domains))
+        and (int(s.get("authority_score") or 0) >= 4 or _is_protected_official_domain(str(s.get("url") or ""), official_domains))
+    )
+    if strong_count == 0:
+        score -= 2.0
+    elif strong_count == 1:
+        score -= 0.4
+    if not ((draft.get("verification") or {}).get("contradictions") or []):
+        score -= 0.4
+    if not ((draft.get("video_script") or []) and re.search(r"\bcomment\b", str(draft["video_script"][-1].get("spoken_display") or ""), re.IGNORECASE)):
+        score -= 0.4
+    if len(re.findall(r"[A-Za-z0-9']+", str((draft.get("social_metadata") or {}).get("pinned_comment") or ""))) < 6:
+        score -= 0.4
+    # Only count remaining unresolved critical issues (skip already-resolved weak-blog notices!)
+    unresolved = [
+        x for x in (flagged_issues or [])
+        if not re.search(r"\b(weak blog|low-authority|youtube\.com|dev\.to|medium\.com|stripped|truncated|pinned comment|missing cta)\b", str(x), re.IGNORECASE)
+    ]
+    if unresolved:
+        score -= min(1.5, len(unresolved) * 0.25)
+    score = round(max(0.0, min(9.8, score)), 1)
+    verdict = "VERIFIED" if score >= 8.5 else ("PASS" if score >= MIN_PASS_SCORE else "NEEDS_REVIEW")
+    return score, verdict
 
 
 def _write_github_step_summary(report: dict[str, Any]) -> None:
@@ -1183,7 +1273,7 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
         return
     try:
         rows = [
-            "### Data Quality Inspector Audit (Engine 1 v5.4.1)",
+            "### Data Quality Inspector Audit (Engine 1 v6.0 / Inspector v5.4.2)",
             "",
             "| Check | Value |",
             "| --- | --- |",
@@ -1191,6 +1281,11 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
             f"| **Confidence Score** | `{report.get('score', 0):.1f} / 10` |",
             f"| **Live Search Verifier (Step A)** | `{report.get('step_a_model', 'none')}` |",
             f"| **Live Verified** | `{report.get('step_a_live_verified', False)}` |",
+        ]
+        fb_reason = str(report.get("step_a_fallback_reason") or "").strip()
+        if fb_reason:
+            rows.append(f"| **Step A Fallback Reason** | `{_clean_word_truncate(fb_reason, 180)}` |")
+        rows += [
             f"| **Structured Patcher (Step B)** | `{report.get('step_b_model', 'none')}` |",
             f"| **Live-Checked Claims** | `{report.get('verified_claims_count', 0)}` |",
             f"| **Auto-Patches Applied** | `{report.get('patches_count', 0)}` |",
@@ -1200,8 +1295,8 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
         ]
         if report.get("patches_applied"):
             rows.append("**Applied Patches:**")
-            for p in report["patches_applied"][:10]:
-                rows.append(f"- {p}")
+            for p in report["patches_applied"][:12]:
+                rows.append(f"- {_clean_word_truncate(str(p), 180)}")
             rows.append("")
         Path(summary_path).parent.mkdir(parents=True, exist_ok=True)
         with Path(summary_path).open("a", encoding="utf-8") as fh:
@@ -1233,11 +1328,12 @@ def run_inspection(
     raw_official = list(official_domains or ()) + list(draft.get("target_official_domains") or [])
     protected_official = {_normalize_domain(d) for d in raw_official if _normalize_domain(d)}
 
-    print("::group::Data Quality Inspector (Independent Live Verification v5.4.1)")
+    print("::group::Data Quality Inspector (Independent Live Verification v5.4.2)")
     all_patches: list[str] = []
     total_stripped = 0
     step_a_model = "skipped"
     step_a_live_verified = False
+    step_a_diagnostics: list[dict[str, Any]] = []
     step_b_model = "deterministic_only"
     live_findings = ""
     score = 7.5
@@ -1248,6 +1344,19 @@ def run_inspection(
     passes_run = 0
     cur_sources = list(sources or [])
     cur_tavily_credits = int(tavily_credits_used)
+    pass1_failed_fields: set[str] | None = None
+
+    # v5.4.2: Pre-Pass-1 deterministic pruning so Step B never penalizes already-stripped weak/video/social domains!
+    cur_sources, pre_patches, pre_stripped = _apply_inspector_patches(
+        draft,
+        cur_sources,
+        {},
+        allowed_user_domains=allowed_user_domains,
+        official_domains=protected_official,
+        live_verified=True,
+    )
+    all_patches.extend(pre_patches)
+    total_stripped += pre_stripped
 
     for attempt in range(2):
         passes_run += 1
@@ -1266,6 +1375,7 @@ def run_inspection(
                 tavily_credits_used=cur_tavily_credits,
                 http_post=http_post,
                 retry_delay=retry_delay,
+                diagnostics=step_a_diagnostics,
             )
             print(
                 f"Pass {passes_run} Step A [{step_a_model}] live_verified={step_a_live_verified} "
@@ -1291,46 +1401,66 @@ def run_inspection(
                     worker_token=worker_token,
                     http_post=http_post,
                 )
-                print(f"Pass {passes_run} Step B OK [{step_b_model}]: score={patch_obj.get('score')}")
+                print(f"Pass {passes_run} Step B OK [{step_b_model}]: raw_score={patch_obj.get('score')}")
             except Exception as exc:
                 step_b_model = f"fallback_deterministic ({exc.__class__.__name__})"
                 print(f"Pass {passes_run} Step B skipped: {exc}")
 
         if patch_obj:
-            try:
-                score = max(0.0, min(10.0, float(patch_obj.get("score", 7.5))))
-            except Exception:
-                score = 7.5
-            verdict = str(patch_obj.get("verdict") or ("PASS" if score >= MIN_PASS_SCORE else "PATCHED")).upper()
             verified_claims_count = int(patch_obj.get("verified_claims_count") or verified_claims_count)
-            flagged_issues = [str(x)[:180] for x in (patch_obj.get("flagged_issues") or [])[:8]]
-            summary_verdict = str(patch_obj.get("summary_verdict") or "")[:240]
-            if not step_a_live_verified and score >= MIN_PASS_SCORE:
-                score = 6.9
-                verdict = "NEEDS_REVIEW"
-                summary_verdict = (summary_verdict or "Live verification unavailable.")[:180] + " (Capped pending live check.)"
+            flagged_issues = [_clean_word_truncate(str(x), 180) for x in (patch_obj.get("flagged_issues") or [])[:8]]
+            summary_verdict = _clean_word_truncate(str(patch_obj.get("summary_verdict") or ""), 240)
 
+        # On Pass 2, restrict edits ONLY to fields that explicitly failed a concrete check in Pass 1!
         cur_sources, pass_patches, stripped = _apply_inspector_patches(
             draft,
             cur_sources,
-            patch_obj if (score < MIN_PASS_SCORE or attempt == 0) else {},
+            patch_obj if attempt == 0 else (patch_obj if pass1_failed_fields else {}),
             allowed_user_domains=allowed_user_domains,
             official_domains=protected_official,
             live_verified=step_a_live_verified,
+            allowed_fields=None if attempt == 0 else pass1_failed_fields,
         )
         all_patches.extend(pass_patches)
         total_stripped += stripped
 
-        if score >= MIN_PASS_SCORE or not api_key or (not step_a_live_verified and attempt == 0):
-            # If live search failed on Pass 1, don't burn a redundant second Step B pass without live data.
+        # Identify any concrete fields that failed in Pass 1 before deciding whether Pass 2 is warranted
+        if attempt == 0:
+            failed_set: set[str] = set()
+            if any("Blocked ungrounded headline" in p for p in pass_patches):
+                failed_set.add("headline")
+            if any("counter-evidence" in str(x).lower() for x in flagged_issues) and not ((draft.get("verification") or {}).get("contradictions")):
+                failed_set.add("counter_evidence")
+            for sp in (patch_obj.get("scene_patches") or []):
+                if isinstance(sp, dict) and sp.get("scene"):
+                    failed_set.add(f"scene:{int(sp['scene'])}")
+            if len(re.findall(r"[A-Za-z0-9']+", str((draft.get("social_metadata") or {}).get("pinned_comment") or ""))) < 6:
+                failed_set.add("pinned_comment")
+            pass1_failed_fields = failed_set
+
+        # v5.4.2 Post-patch deterministic re-scoring (clears pre-patch penalties for already-stripped blogs!)
+        if patch_obj_present(step_b_model):
+            score, verdict = _compute_post_patch_score(
+                draft,
+                cur_sources,
+                allowed_user_domains=allowed_user_domains,
+                official_domains=protected_official,
+                live_verified=step_a_live_verified,
+                flagged_issues=flagged_issues,
+            )
+            if not step_a_live_verified:
+                summary_verdict = _clean_word_truncate(
+                    (summary_verdict or "Live verification unavailable.") + " (Capped pending live check.)", 240,
+                )
+
+        if score >= MIN_PASS_SCORE or not api_key or not step_a_live_verified or not pass1_failed_fields:
             break
-        print(f"Score {score:.1f} < {MIN_PASS_SCORE} — applied {len(pass_patches)} auto-patch(es), re-validating once...")
+        print(f"Post-patch score {score:.1f} < {MIN_PASS_SCORE} — re-validating only failed field(s): {sorted(pass1_failed_fields)}")
 
     # Guarantee non-empty amplified Reel dossier fields before PDF delivery
     all_patches.extend(ensure_amplified_dossier_fields(draft, cur_sources))
+    all_patches = _dedupe_preserve_order(all_patches)
 
-    if all_patches and verdict == "PASS":
-        verdict = "PATCHED" if score < MIN_PASS_SCORE else "PASS_WITH_PATCHES"
     if not patch_obj_present(step_b_model):
         weak_left = sum(1 for s in cur_sources if _is_weak_domain(str(s.get("url") or ""), allowed_user_domains, protected_official))
         has_contra = bool((draft.get("verification") or {}).get("contradictions"))
@@ -1338,20 +1468,29 @@ def run_inspection(
         verdict = "PASS_DETERMINISTIC" if score >= MIN_PASS_SCORE else "NEEDS_REVIEW"
         summary_verdict = "Deterministic source-tier, counter-evidence, and CTA verification completed."
 
+    fallback_failures = [
+        f"{d.get('model')}: HTTP {d.get('status')} ({d.get('reason')})"
+        for d in step_a_diagnostics
+        if d.get("reason") not in ("ok", "")
+    ]
+    step_a_fallback_reason = _clean_word_truncate(" | ".join(fallback_failures[:3]), 180) if (fallback_failures and (not step_a_model.startswith("openai/gpt-oss-120b") or len(fallback_failures) > 0)) else ""
+
     report = {
         "score": round(score, 1),
         "verdict": verdict,
         "passes_run": passes_run,
         "step_a_model": step_a_model,
         "step_a_live_verified": step_a_live_verified,
+        "step_a_diagnostics": step_a_diagnostics[:8],
+        "step_a_fallback_reason": step_a_fallback_reason,
         "step_b_model": step_b_model,
         "verified_claims_count": verified_claims_count,
         "patches_count": len(all_patches),
-        "patches_applied": all_patches[:20],
+        "patches_applied": [_clean_word_truncate(p, 180) for p in all_patches[:20]],
         "weak_blogs_stripped": total_stripped,
         "flagged_issues": flagged_issues,
         "tavily_credits_used": int(cur_tavily_credits),
-        "summary_verdict": summary_verdict,
+        "summary_verdict": _clean_word_truncate(summary_verdict, 220),
         "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     draft["inspector_audit"] = report

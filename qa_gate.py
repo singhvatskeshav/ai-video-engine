@@ -38,21 +38,23 @@ BOOK_CAPTION_SAFE_BOUNDS = {"x0": 96, "x1": 1824, "y0": 860, "y1": 990}
 MAX_CAPTION_CHUNK_SEC = 3.0
 MIN_CAPTION_COVERAGE = 0.85
 MIN_REEL_DURATION = 30.0
-MAX_REEL_DURATION = 59.0
+MAX_REEL_DURATION = 148.0
 MIN_BOOK_DURATION = 60.5
 MAX_BOOK_DURATION = 119.5
 STATIC_WINDOW_SEC = 1.0
-MAX_INTER_SENTENCE_SILENCE_MS = 200.0
+MAX_INTER_SENTENCE_SILENCE_MS = 220.0
 MAX_BOOK_INTER_SENTENCE_SILENCE_MS = 380.0
 MAX_TELEGRAM_MB = 44.0
 MIN_PROOF_FONT_PX = 30.0
+MAX_SCENE_AV_DRIFT_MS = 45.0
+MAX_TOTAL_AV_DRIFT_MS = 60.0
 
 
 def probe_media(video_path: Path) -> dict[str, Any]:
     proc = subprocess.run(
         [
             "ffprobe", "-v", "error",
-            "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,bit_rate",
+            "-show_entries", "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,bit_rate,duration",
             "-of", "json",
             str(video_path),
         ],
@@ -72,8 +74,14 @@ def probe_media(video_path: Path) -> dict[str, Any]:
     if raw_v_bps <= 0 and duration > 0 and size_bytes > 0:
         a_bps = int(astream.get("bit_rate") or 192_000) if astream else 0
         raw_v_bps = max(0, int((size_bytes * 8) / duration) - a_bps)
+    v_dur = float(vstream.get("duration") or duration or 0.0) if vstream else 0.0
+    a_dur = float(astream.get("duration") or duration or 0.0) if astream else 0.0
+    stream_drift_ms = round(abs(v_dur - a_dur) * 1000.0, 2) if (vstream and astream and v_dur > 0 and a_dur > 0) else 0.0
     return {
         "duration": duration,
+        "video_duration": v_dur,
+        "audio_duration": a_dur,
+        "stream_av_drift_ms": stream_drift_ms,
         "size_bytes": size_bytes,
         "size_mb": round(size_bytes / (1024.0 * 1024.0), 2),
         "has_video": vstream is not None,
@@ -373,6 +381,7 @@ def evaluate_video_qa(
     content_kind: str = "reel",
     min_proof_font_px: float | None = None,
     longest_voice_silence_ms: float | None = None,
+    sync_telemetry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     media = probe_media(video_path)
     issues: list[str] = []
@@ -392,13 +401,23 @@ def evaluate_video_qa(
             issues.append(f"book_duration_over_119_5s ({media['duration']:.2f}s)")
     else:
         if media["duration"] > MAX_REEL_DURATION:
-            issues.append(f"duration_over_59s ({media['duration']:.2f}s)")
+            issues.append(f"duration_over_148s ({media['duration']:.2f}s > {MAX_REEL_DURATION:.1f}s)")
         elif media["duration"] < MIN_REEL_DURATION and expected_duration is not None and expected_duration >= MIN_REEL_DURATION:
             issues.append(f"duration_under_30s ({media['duration']:.2f}s)")
         elif media["duration"] < MIN_REEL_DURATION and expected_duration is None:
             warnings.append(f"short_clip_under_30s ({media['duration']:.2f}s)")
     if expected_duration is not None and abs(media["duration"] - expected_duration) > 1.8:
         warnings.append(f"duration_drift (actual={media['duration']:.2f}s vs expected={expected_duration:.2f}s)")
+
+    st = dict(sync_telemetry or {})
+    speech_onset_ms = round(float(st.get("speech_onset_ms") or 0.0), 2)
+    caption_lead_ms = round(float(st.get("caption_lead_ms") if st.get("caption_lead_ms") is not None else -70.0), 2)
+    max_scene_av_drift_ms = round(float(st.get("max_scene_av_drift_ms") or 0.0), 2)
+    total_av_drift_ms = round(max(float(st.get("total_av_drift_ms") or 0.0), float(media.get("stream_av_drift_ms") or 0.0)), 2)
+    if max_scene_av_drift_ms > MAX_SCENE_AV_DRIFT_MS:
+        issues.append(f"scene_av_drift_over_45ms ({max_scene_av_drift_ms:.2f}ms > {MAX_SCENE_AV_DRIFT_MS:.1f}ms)")
+    if total_av_drift_ms > MAX_TOTAL_AV_DRIFT_MS:
+        issues.append(f"total_av_drift_over_60ms ({total_av_drift_ms:.2f}ms > {MAX_TOTAL_AV_DRIFT_MS:.1f}ms)")
 
     if media["size_mb"] > MAX_TELEGRAM_MB:
         issues.append(f"size_over_44mb ({media['size_mb']:.2f} MB > {MAX_TELEGRAM_MB:.1f} MB)")
@@ -535,6 +554,10 @@ def evaluate_video_qa(
         "caption_safe_ok": caption_safe_ok,
         "caption_bounds": cb,
         "caption_sync": cap_sync,
+        "speech_onset_ms": speech_onset_ms,
+        "caption_lead_ms": caption_lead_ms,
+        "max_scene_av_drift_ms": max_scene_av_drift_ms,
+        "total_av_drift_ms": total_av_drift_ms,
         "samples_count": len(lower_deck_samples),
         "lower_deck_summary": {
             "mean_luma": mean_lower_luma,

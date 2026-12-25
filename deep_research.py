@@ -39,48 +39,117 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
+FORMAT_ARCHETYPES: dict[str, dict[str, Any]] = {
+    "villains_playbook": {
+        "id": "villains_playbook",
+        "card_type": "playbook_steps",
+        "label": "The Villain's Playbook",
+        "pillars": [1, 2, 3],
+        "prompt_rule": "Briefly speak from the system/manipulator's cold POV ('Agar mujhe aapka time/paisa lock karna hota, toh mera 3-step blueprint yeh hota...'), then expose how it runs in verified real life and how to break it.",
+    },
+    "who_paid_for_this": {
+        "id": "who_paid_for_this",
+        "card_type": "money_trail",
+        "label": "Who Paid For This?",
+        "pillars": [2, 3, 1],
+        "prompt_rule": "Trace a seemingly 'normal' habit, product, or narrative directly back to the balance sheet, incentive, or funding campaign paying for it. Include a `money_trail` card.",
+    },
+    "then_vs_now": {
+        "id": "then_vs_now",
+        "card_type": "then_vs_now",
+        "label": "Then vs. Now",
+        "pillars": [1, 2, 3],
+        "prompt_rule": "Place a documented historical baseline or manipulation directly beside its 2026 equivalent. Include a `then_vs_now` split comparison card.",
+    },
+    "what_they_say_vs_mean": {
+        "id": "what_they_say_vs_mean",
+        "card_type": "what_they_say_vs_mean",
+        "label": "What They Say vs. Mean",
+        "pillars": [1, 2, 3],
+        "prompt_rule": "Put PR/marketing rhetoric side-by-side against verified primary filing numbers. Include a `what_they_say_vs_mean` 50/50 translation card.",
+    },
+    "myth_flip": {
+        "id": "myth_flip",
+        "card_type": "myth_flip",
+        "label": "Myth Flip",
+        "pillars": [3, 2, 1],
+        "prompt_rule": "Open with the comfortable popular belief, then shatter it with primary historical/filing evidence. Include a `myth_flip` card.",
+    },
+}
+
+NICHE_FORMAT_ROTATION: dict[str, list[str]] = {
+    "automation_edge": ["what_they_say_vs_mean", "villains_playbook", "then_vs_now", "who_paid_for_this", "myth_flip"],
+    "capital_code": ["who_paid_for_this", "what_they_say_vs_mean", "then_vs_now", "myth_flip", "villains_playbook"],
+    "hidden_library": ["myth_flip", "then_vs_now", "villains_playbook", "who_paid_for_this", "what_they_say_vs_mean"],
+}
+
+
+def select_format_archetype(niche: str, history: list[dict[str, Any]] | None = None, explicit: str = "") -> str:
+    """Auto-rotate 5 dark-psychology formats without repeating the same format twice in a row per pillar."""
+    exp = str(explicit or "").strip().lower()
+    if exp in FORMAT_ARCHETYPES:
+        return exp
+    n_key = str(niche or "automation_edge").strip().lower()
+    order = NICHE_FORMAT_ROTATION.get(n_key, NICHE_FORMAT_ROTATION["automation_edge"])
+    last_fmt = ""
+    for h in reversed(list(history or [])):
+        h_niche = str(h.get("niche") or "").strip().lower()
+        h_fmt = str(h.get("format_archetype") or "").strip().lower()
+        if h_fmt in FORMAT_ARCHETYPES and (not h_niche or h_niche == n_key):
+            last_fmt = h_fmt
+            break
+    if last_fmt in order:
+        idx = order.index(last_fmt)
+        return order[(idx + 1) % len(order)]
+    return order[0]
+
+
 NICHES = {
     "automation_edge": {
         "id": "automation_edge",
         "pillar_id": 1,
         "name": "THE AUTOMATION EDGE",
         "short_name": "Niche 1 · Automation Edge",
+        "persona_name": "The System Architect",
+        "header_tag": "SYS // CASE FILE",
         "default_theme": "infra_tech",
         "default_voice_rate": "+7%",
         "structure_hint": (
-            "0-2s surprising outcome -> 2-8s recognizable manual pain -> "
-            "8-25s practical mechanism/demo -> 25-38s real result & honest limits -> "
-            "38-50s usable takeaway + topic-specific 1-word comment trigger."
+            "Beat 1 The Illusion (0-5s) -> Beat 2 Origin & Hidden Architecture (verified numbers + cutouts + format card) -> "
+            "Beat 3 Unseen Cost & Verified Counter-Reality -> Beat 4 System-Cracking Operator Blueprint + blunt 1-word debate."
         ),
-        "broll_cue": "dark server room, terminal code screen, abstract blueprint, robotics lab",
+        "broll_cue": "dark server room, obsidian terminal code screen, robotics lab, cold architectural blueprint",
     },
     "capital_code": {
         "id": "capital_code",
         "pillar_id": 2,
         "name": "THE CAPITAL CODE",
         "short_name": "Niche 2 · Capital Code",
+        "persona_name": "The Forensic Auditor",
+        "header_tag": "DOSSIER // FOLLOW THE CAPITAL",
         "default_theme": "markets_capital",
         "default_voice_rate": "+7%",
         "structure_hint": (
-            "0-3s financial contradiction/question -> 3-10s stakes -> "
-            "10-28s hidden mechanism underneath -> 28-42s verified proof & business implication -> "
-            "42-55s mindset shift + topic-specific 1-word comment trigger."
+            "Beat 1 The Illusion (0-5s) -> Beat 2 Follow The Money & Balance-Sheet Mechanism (cutouts + format card) -> "
+            "Beat 3 Who Pays the Bill & Verified Counter-Reality -> Beat 4 Asymmetric Capital Lever + blunt 1-word debate."
         ),
-        "broll_cue": "financial district skyline, dark trading glass, city architecture, corporate boardroom",
+        "broll_cue": "charcoal financial district skyline, dark trading glass, vaults, corporate boardroom night",
     },
     "hidden_library": {
         "id": "hidden_library",
         "pillar_id": 3,
         "name": "THE HIDDEN LIBRARY",
         "short_name": "Niche 3 · Hidden Library",
+        "persona_name": "The Midnight Archivist",
+        "header_tag": "ARCHIVE // CHAPTER & LAW",
         "default_theme": "mindset_agency",
         "default_voice_rate": "+4%",
         "structure_hint": (
             "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> "
-            "15-35s core diagram -> 35-60s story/source note -> 60-82s Law Card + 24H MOVE -> "
+            "15-35s core diagram -> 35-60s archival story/source note -> 60-82s Law Card + 24H MOVE -> "
             "82-110s mindset shift + next-chapter teaser + topic-specific 1-word comment trigger."
         ),
-        "broll_cue": "candlelit library, antique books, chess pieces dark, architectural shadows, parchment",
+        "broll_cue": "noir ink archival engraving, moody candlelit library, chessboard shadows, vintage printing press, dark parchment",
     },
 }
 
@@ -90,35 +159,39 @@ PILLARS = {
         "niche": "automation_edge",
         "name": "THE AUTOMATION EDGE",
         "short_name": "Niche 1 · Automation Edge",
+        "persona_name": "The System Architect",
         "focus": (
-            "AI tools & practical demos, AI agents & autonomous workflows, automation replacing repetitive work, "
-            "cloud/open-source/zero-cost tools, robotics & AI business opportunities."
+            "AI systems & agent architectures, automation replacing obedient repetitive roles, "
+            "hidden vendor lock-in vs open-source leverage, robotics & operational blueprints."
         ),
-        "search_seed": "AI agents workflow automation open source developer tools robotics practical benchmark",
-        "tone_hint": "Crisp mechanical builder explaining how to save real hours — zero hype, show real limits honestly.",
+        "search_seed": "AI agents workflow automation architecture benchmark lock-in open source primary report",
+        "tone_hint": "The System Architect — cold systems engineer dissecting how institutions automate obedient roles and handing over the concrete operator blueprint.",
     },
     2: {
         "id": 2,
         "niche": "capital_code",
         "name": "THE CAPITAL CODE",
         "short_name": "Niche 2 · Capital Code",
+        "persona_name": "The Forensic Auditor",
         "focus": (
-            "Indian & global economics, RBI/SEBI/policy shifts, corporate strategy, billion-dollar decisions, "
-            "unit economics & margins, M&A, wealth & capital allocation."
+            "Indian & global capital flows, RBI/SEBI/central-bank rules, balance sheets, debt loops, "
+            "corporate architecture, incentive trails, margins, M&A, and asymmetric insider rules."
         ),
-        "search_seed": "RBI SEBI policy economics corporate earnings margins M&A strategy primary filing report",
-        "tone_hint": "Calm strategic analyst decoding how money and incentives really move — plain words, sharp proof.",
+        "search_seed": "RBI SEBI policy balance sheet corporate filings margins capital allocation primary report",
+        "tone_hint": "The Forensic Auditor — calm financial investigator tracing the money trail, balance sheets, debt loops, and asymmetric rules behind primary filings.",
     },
     3: {
         "id": 3,
         "niche": "hidden_library",
         "name": "THE HIDDEN LIBRARY",
         "short_name": "Niche 3 · Hidden Library",
+        "persona_name": "The Midnight Archivist",
         "focus": (
-            "50-Book Candidate Syllabus, chapter-by-chapter episodes, psychology, power, strategy, philosophy & mental models."
+            "50-Book Candidate Syllabus, documented manuals of mind, crowd psychology, propaganda, "
+            "power, strategy, philosophy & modern system-cracking formulas."
         ),
-        "search_seed": "classic strategy psychology philosophy book thesis mental model primary analysis",
-        "tone_hint": "Quiet, human, authoritative storyteller — natural breathing pauses, zero textbook tone.",
+        "search_seed": "classic psychology propaganda strategy power book thesis primary historical analysis",
+        "tone_hint": "The Midnight Archivist — calm, slightly ominous midnight storyteller opening documented manuals of mind and power and turning them into modern leverage.",
     },
 }
 
@@ -287,13 +360,14 @@ def audit_and_simplify_plain_hinglish(draft: dict[str, Any], *, script_mode: str
     return report
 
 CREATOR_PERSONA_PROMPT = """
-CREATOR PERSONA & EDITORIAL STANDARD (NON-NEGOTIABLE):
-- Personality: High-agency, mentally tough, calm, observant, unsentimental, focused on real-world leverage rather than passive complaints or hype.
-- Thinking pattern: Second-order systems thinking — trace Trigger -> Physical/Structural Constraint -> Hidden Power or Margin Shift -> Consequence rather than repeating surface headlines.
-- Voice & cadence: Sharp, analytical, concise, varied sentence length, grounded in verified numbers and real publication dates — human investigative-documentary tone, zero robotic cadence.
-- Fact discipline: Separate verified facts from projections, caveats, and early-stage plans plainly. Always name whether a number is an actual, a forecast, or a single company disclosure.
+CREATOR PERSONA — "VERIFIED DARK SYSTEMS" (@integrate.ais):
+- Tagline: "Systems over effort. Leverage over noise. Think sharper or get replaced."
+- Personality: Cold, surgical, unsentimental systems investigator — NEVER a polite business news anchor. Expose hidden incentives, documented historical propaganda/psychological engineering, corporate architecture, and systemic shifts.
+- Proof Discipline (ZERO Fake Conspiracies): Every systemic claim MUST be anchored to Tier-0/1 primary filings, official reports, or documented historical manuals — never invented statistics or unverified speculation. State clearly whether a figure is an actual, a forecast, or a single company disclosure.
+- Thinking pattern: Second-order systems thinking — Illusion -> Origin & Hidden Mechanism -> Unseen Cost & Verified Counter-Reality -> System-Cracking Lever.
+- Voice & cadence: Calm, sharp, controlled, plain 8th-grade Hinglish clauses (6-14 words/clause), piercing micro-beats, varied sentence lengths, zero filler, zero robotic cadence.
 - Anti-cliché enforcement: ZERO generic AI/finance tropes — never use clickbait exaggeration, fake urgency, or canned hooks like "Here is what most investors miss", "In gold rushes", "What nobody talks about", "In today's fast-paced world", "game-changer", or "let's dive in".
-- Pronunciation care: When Indian financial/unit terms appear (crore, lakh, Indian entities/ministries), write them clearly so voiceover reads naturally (e.g., "33,000 crore rupees" alongside compact visual labels like "₹33,000 cr", and clear acronyms).
+- Pronunciation care: Write Indian financial/unit terms clearly for natural voiceover (e.g., "33,000 crore rupees" alongside compact visual labels like "₹33,000 cr").
 """.strip()
 
 HARD_EXCLUSIONS = (
@@ -534,7 +608,7 @@ def score_domain_authority(url: str, official_domains: list[str] | set[str] | No
         return 4
     if "investopedia.com" in host:
         return -2
-    return 1
+    return 0
 
 
 def _canonical_url(url: str) -> str:
@@ -673,20 +747,22 @@ STRICT RULES:
 - Ensure language='{language}':
   * If hinglish: keep `spoken_display` / captions in natural Roman Hinglish (technical terms, brand names, acronyms & numbers in crisp English), and `tts_script` in Devanagari for Hindi words + English for tech terms/numbers.
   * If english: both `spoken_display` and `tts_script` are crisp analytical English.
-- Preserve `visual_theme`, `explainer`, `article_cutout`, `cover_config`, and EXACTLY 5 scenes.
+- Preserve `visual_theme`, `format_archetype`, `explainer`, `article_cutout`, `cover_config`, and exact scene count (6-12 scenes for Reels, 6 for Books).
 - Return STRICT JSON matching the exact input draft schema.
 
 VERIFIED SOURCES: {json.dumps(src_brief, ensure_ascii=False)}
 DRAFT JSON: {json.dumps(draft, ensure_ascii=False)}"""
+    expected_n = len(draft.get("video_script") or [])
     try:
         res = call_worker(origin, token, "gemini", {
             "prompt": audit_prompt,
             "mode": "fast",
             "response_json": True,
-            "max_output_tokens": 8192,
-        }, timeout=90).get("parsed")
-        if isinstance(res, dict) and len(res.get("video_script") or []) == 5:
-            print("Editorial audit pass: completed cleanly.")
+            "max_output_tokens": 12000,
+        }, timeout=120).get("parsed")
+        res_n = len((res or {}).get("video_script") or []) if isinstance(res, dict) else 0
+        if isinstance(res, dict) and (res_n == expected_n or 6 <= res_n <= 12):
+            print(f"Editorial audit pass: completed cleanly ({res_n} scenes).")
             return res
     except Exception as exc:
         print(f"Editorial audit pass skipped ({exc.__class__.__name__})")
@@ -737,7 +813,9 @@ def save_research_dossier(
         "news_id": nid,
         "pillar_id": draft.get("pillar_id"),
         "domain": draft.get("domain", ""),
-        "visual_theme": draft.get("visual_theme", "editorial_news"),
+        "visual_theme": draft.get("visual_theme", "infra_tech"),
+        "format_archetype": draft.get("format_archetype", ""),
+        "persona_name": draft.get("persona_name", ""),
         "language": (draft.get("metadata") or {}).get("language", "hinglish"),
         "recency_mode": draft.get("recency_mode", ""),
         "recency_label": draft.get("recency_label", ""),
@@ -871,20 +949,22 @@ DETECTED BANNED PHRASES TO ELIMINATE: {", ".join(hits)}
 FULL BANNED LIST: {", ".join(BANNED_CLICHES)}
 
 STRICT RULES:
-- Preserve ALL verified facts, numbers, dates, source_id values, article_cutout blocks, visual_query, cover_config, and scene count (EXACTLY 5 scenes).
+- Preserve ALL verified facts, numbers, dates, source_id values, article_cutout blocks, visual_query, cover_config, `format_archetype`, and exact scene count.
 - Replace tropes like "Here is what most investors miss" or "In gold rushes..." or "Nobody talks about" with direct, concrete observational phrasing grounded in the facts.
 - Return STRICT JSON matching the exact input schema.
 
 DRAFT JSON:
 {json.dumps(draft, ensure_ascii=False)}"""
+    expected_n = len(draft.get("video_script") or [])
     try:
         rewritten = call_worker(origin, token, "gemini", {
             "prompt": rewrite_prompt,
             "mode": "fast",
             "response_json": True,
-            "max_output_tokens": 8192,
-        }, timeout=90).get("parsed")
-        if isinstance(rewritten, dict) and len(rewritten.get("video_script") or []) == 5:
+            "max_output_tokens": 12000,
+        }, timeout=120).get("parsed")
+        rw_n = len((rewritten or {}).get("video_script") or []) if isinstance(rewritten, dict) else 0
+        if isinstance(rewritten, dict) and (rw_n == expected_n or 6 <= rw_n <= 12):
             remaining = find_cliche_hits(rewritten)
             print(f"Cliché rewrite complete (remaining hits: {remaining})")
             return rewritten
@@ -1558,10 +1638,10 @@ def plan_tavily_research(
     pillar: dict[str, Any],
     recency: dict[str, Any],
 ) -> tuple[str, str, list[str]]:
-    """Stage 1 Research Director: plan 2 surgical basic Tavily queries + target_official_domains."""
+    """Stage 1 Research Director: plan 2 surgical basic Tavily queries + target_official_domains (zero topic bleed)."""
     yr = NOW_UTC.year
-    fallback_q1 = f"{topic} {yr} primary data statistics India global comparison"
-    fallback_q2 = f"{topic} {yr - 3} {yr - 1} baseline layoffs risks criticism counter evidence"
+    fallback_q1 = f"{topic} {yr} primary mechanism official filing statistics origin"
+    fallback_q2 = f"{topic} historical baseline counter evidence criticism opposing data scrutiny"
     llm_domains: list[str] = []
     q1, q2 = fallback_q1, fallback_q2
     try:
@@ -1574,9 +1654,10 @@ def plan_tavily_research(
             "(e.g., Google/Gemini, OpenAI/ChatGPT, Anthropic/Claude, Mahindra, TCS, Infosys, Zoho, SpaceX), "
             "output its exact official corporate/newsroom/blog/docs/investor-relations domains in `target_official_domains`.\n"
             "NEVER include social/video/blog sites (youtube.com, dev.to, linkedin.com, medium.com, reddit.com, substack.com).\n"
+            "STRICTLY stay on THIS topic and its named entities — NEVER inject unrelated industries or events.\n"
             "Return STRICT JSON ONLY:\n"
-            '{"query_1_current": "<=16 words: 2026 primary numbers + official announcement/filing if entity-specific",'
-            ' "query_2_counter": "<=16 words: 2023-2025 baseline + counter-evidence, layoffs, failure modes, or criticism",'
+            '{"query_1_current": "<=16 words: primary mechanisms, official filings, concrete numbers, and documented origins",'
+            ' "query_2_counter": "<=16 words: historical parallels/baselines + real-world counter-evidence & scrutiny strictly about THIS topic",'
             ' "target_official_domains": ["example.com"]}'
         )
         res = call_worker(origin, token, "gemini", {"prompt": prompt, "mode": "fast", "response_json": True, "max_output_tokens": 512}, timeout=40)
@@ -1703,6 +1784,19 @@ def gather_multiplatform_sources(
     def _is_tier0_to_2(item: dict[str, Any]) -> bool:
         u = str(item.get("url") or "")
         return (not _is_blacklisted_domain(u)) and score_domain_authority(u, official_domains=official_domains) >= 4
+
+    # v5.4.2 Tightened Query 2 Authority Filter: if >=2 Tier-0/1/2 sources already exist,
+    # drop unknown/low-authority domains (authority_score <= 0) from Query 2 while protecting Tier-0 official domains!
+    combined_tier_hits = sum(1 for it in (primary_list + counter_list) if _is_tier0_to_2(it))
+    if combined_tier_hits >= 2 and counter_list:
+        before_q2 = len(counter_list)
+        counter_list = [
+            it for it in counter_list
+            if score_domain_authority(str(it.get("url") or ""), official_domains=official_domains) > 0
+            or any(_normalize_domain(str(it.get("url") or "")) == uh or _normalize_domain(str(it.get("url") or "")).endswith("." + uh) for uh in user_hosts)
+        ]
+        if len(counter_list) < before_q2:
+            print(f"Query 2 authority filter dropped {before_q2 - len(counter_list)} low-authority/unknown domain(s) (score <= 0).")
 
     # Conditional Credit 3A: If Q1+Q2 yielded < 2 non-blacklisted Tier-0/1/2 sources, use Credit 3 as a Tier-1 fallback search!
     tier_hits = sum(1 for it in (primary_list + counter_list) if _is_tier0_to_2(it))
@@ -1933,47 +2027,51 @@ Return STRICT JSON only:
         if language == "hinglish"
         else "LANGUAGE = ENGLISH: Write crisp, sharp, analytical English for `spoken_display`, `spoken_text`, and `tts_script`."
     )
+    niche_id = str(job.get("niche") or pillar.get("niche") or "automation_edge").strip().lower()
+    niche_cfg = NICHES.get(niche_id, NICHES["automation_edge"])
+    format_archetype = select_format_archetype(niche_id, history, explicit=str(job.get("format_archetype") or ""))
+    fmt_cfg = FORMAT_ARCHETYPES[format_archetype]
+    persona_name = str(niche_cfg.get("persona_name") or pillar.get("persona_name") or "Verified Dark Systems")
+
     if script_mode == "verbatim" and custom_script:
-        script_directive = f"""CRITICAL VERBATIM LOCK: Keep the user's EXACT spoken words untouched — split cleanly into EXACTLY 5 timed scenes covering <=52 seconds. DO NOT rewrite, paraphrase, or add spoken words!
+        script_directive = f"""CRITICAL VERBATIM LOCK: Keep the user's EXACT spoken words untouched — split cleanly into 6-12 timed scenes covering <=142 seconds (hard ceiling <=148.0s). DO NOT rewrite, paraphrase, or add spoken words!
 USER SCRIPT: \"\"\"{custom_script}\"\"\""""
     elif script_mode == "polish" and custom_script:
-        script_directive = f"""LIGHT POLISH MODE: Preserve the user's exact ideas, voice, and narrative sequence while tightening pacing strictly to 42-50 seconds (~100-122 spoken words across EXACTLY 5 scenes) and verifying any stats.
+        script_directive = f"""LIGHT POLISH MODE: Preserve the user's exact ideas, voice, and narrative sequence while structuring cleanly into **6-12 scenes** (`50-142s`, hard ceiling `<=148.0s`, no artificial 100-120 word cap) and verifying every claim.
 USER SCRIPT: \"\"\"{custom_script}\"\"\""""
     else:
         dtier = job.get("duration_tier") or select_duration_tier(topic, instructions, len(sources))
         script_directive = (
-            f"Write an original, calm, piercing **{dtier['min_s']}-{dtier['max_s']}s** script "
-            f"(tier=`{dtier['tier']}`, **STRICTLY {dtier['min_words']}-{dtier['max_words']} spoken words** across EXACTLY 5 scenes)."
+            f"DYNAMIC DEEP-DIVE LENGTH (NO 1-MINUTE / 100-120 WORD CAP): "
+            f"Target tier=`{dtier['tier']}` (**{dtier['min_s']}-{dtier['max_s']}s**, **{dtier['min_scenes']}-{dtier['max_scenes']} scenes**, "
+            f"**{dtier['min_words']}-{dtier['max_words']} spoken words**, hard ceiling strictly **<=148.0s**). "
+            "Take the full space the verified proof genuinely earns — zero rushing, zero filler."
         )
-
-    niche_id = str(job.get("niche") or pillar.get("niche") or "automation_edge").strip().lower()
-    niche_cfg = NICHES.get(niche_id, NICHES["automation_edge"])
 
     flow_prompt = f"""{CREATOR_PERSONA_PROMPT}
 {voice_card_block}
 
-You are a sharp, conversational Hinglish scriptwriter (Chai-Tapri clarity — simple words, smart ideas).
-NICHE: {niche_cfg['name']} ({niche_id})
-TONE: {pillar['tone_hint']}
-NICHE STRUCTURE: {niche_cfg['structure_hint']}
-RECENCY CONTEXT: {recency['label']} (current date: {CURRENT_MONTH_YEAR}). Prefer {NOW_UTC.year - 1}-{NOW_UTC.year} primary sources; if citing a 2024 landmark study, state its year explicitly as baseline.
+ACTIVE IDENTITY: **{persona_name}** ({niche_cfg['name']} / {niche_id})
+VOICE DIRECTIVE: {pillar['tone_hint']}
+ROTATED FORMAT ARCHETYPE: **`{format_archetype}`** — {fmt_cfg['label']}
+FORMAT RULE: {fmt_cfg['prompt_rule']}
+PRIMARY FORMAT CARD TYPE: `{fmt_cfg['card_type']}`
+RECENCY CONTEXT: {recency['label']} (current date: {CURRENT_MONTH_YEAR}). Label prior-year baselines explicitly.
 BANNED AI CLICHES & JARGON (ZERO tolerance): {", ".join(BANNED_CLICHES + PLAIN_HINGLISH_BANNED_JARGON)}.
 
 {lang_directive}
 
-v5.3 CHAI-TAPRI PLAIN HINGLISH, AUDIENCE PSYCHOLOGY & COMMENT-FIRST RULES (NON-NEGOTIABLE):
-- Include Matrix fields in JSON: `narrative_trap`, `signal`, `untangled_reality`, `tactical_teaching`: {{"name": "...", "rule": "..."}}, `execution_move_24h`, `self_assessment_cta`.
-- 8th-grade Plain Hinglish: ZERO unexplained finance/corporate/legal/AI jargon (no raw 'corpus', 'sovereign allocation', 'asymmetric leverage', 'cognitive friction', 'arbitrage', 'complexity aversion', 'liquidity fencing', 'macro tailwind', 'unit economics', 'paradigm shift', 'regulatory arbitrage'). Translate essential terms in next 4-6 words with everyday Indian analogies ('market ka safety locker', 'chhota risk, bada fayda', 'dimag ka aalas').
-- Keep exact official terms/circular numbers inside the A4 Dossier PDF, NOT cluttering spoken dialogue.
-- Short conversational sentences: **6-12 words per clause (hard cap 14 words)**. Use natural pauses via `—`, `,`, `?` and micro-beats ('Socho ek second...', 'Asli khel yahan hai...').
+v6.0 "VERIFIED DARK SYSTEMS" & 4-BEAT SHADOW-TO-LEVERAGE ARC (NON-NEGOTIABLE):
+- Include Matrix fields in JSON: `format_archetype`: "{format_archetype}", `persona_name`: "{persona_name}", `narrative_trap`, `signal`, `untangled_reality`, `tactical_teaching`: {{"name": "...", "rule": "..."}}, `execution_move_24h`, `self_assessment_cta`.
+- 8th-grade Chai-Tapri Plain Hinglish for cold dark-system storytelling: short 6-14 word clauses, natural pauses (`—`, `,`, `?`), zero unexplained jargon.
 - BAN weak bulletin/textbook openers ('SEBI ne circular nikala...', 'RBI ne...', 'Aaj hum baat karenge...', 'Globalization aur technology...', 'Is chapter mein...').
-- Scene 1 (0-3s): Viewer-first pattern-interrupt hook tied directly to the viewer's own money, work, time, or mindset.
-- Scene 2: Relatable everyday tension ("ye aapke saath bhi hota hai") + verified proof anchored to primary report/filing.
-- Scene 3: Hidden mechanism underneath in plain cause -> effect steps.
-- Scene 4: Real result, honest limits, Law Card + `execution_move_24h` + honest India parallel when citing US regulators.
-- Scene 5 (final 5-7s): **Topic-specific 1-word debate or self-test comment trigger** AND explicitly instruct viewers: `"Neeche comment mein 1 word likho."` (e.g. 'SAFE' ya 'BUILD' — invent words specific to THIS story!). Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
+- **Beat 1 — The Illusion (Scene 1, 0-5s):** Attack the comfortable norm or surface narrative immediately.
+- **Beat 2 — The Origin & Hidden Mechanism (Deep Core, middle scenes):** Trace documented origin/incentive + step-by-step machine mechanics with verified numbers, named entities, and primary proof.
+- **Beat 3 — The Unseen Cost & Verified Counter-Reality:** Show how the crowd pays (salary, autonomy, purchasing power), while honestly reconciling verified counter-evidence strictly relevant to THIS topic ONLY (zero unrelated industry bleed!).
+- **Beat 4 — The System-Cracking Lever & Blunt Debate (final 2 scenes):** Deliver 1 concrete mental model, capital shift, or automation move + Law Card + `execution_move_24h`, ending with a topic-specific 1-word debate AND explicitly speaking `"Neeche comment mein 1 word likho."`.
+- Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
 - `social_metadata.pinned_comment`: FULL 1-sentence provocative debate question ending with the two 1-word choices (NEVER just 1 word!).
-- Also populate structured v5.4 Amplified Dossier fields: `comparison_rows` (2-4 rows separating 2023-2025 baseline vs 2026 live numbers & India vs Global angle) and `viewer_takeaway_6_12m` (concrete 6-12 month implication for Indian professionals/builders/investors).
+- Also populate structured Amplified Dossier fields: `comparison_rows` (2-4 rows with `metric`, `baseline_or_old`, `current_2026`, `delta_or_takeaway`, `dimension`, `baseline_2023_2025`, `india_angle`, `global_angle`) and `viewer_takeaway_6_12m`.
 
 {script_directive}
 USER GUIDANCE: {instructions or "None"}
@@ -1981,6 +2079,8 @@ AUDITED EVIDENCE: {json.dumps(audit, ensure_ascii=False)}
 
 Return STRICT JSON only:
 {{
+  "format_archetype": "{format_archetype}",
+  "persona_name": "{persona_name}",
   "editorial": {{
     "headline": "",
     "summary": "",
@@ -1993,9 +2093,15 @@ Return STRICT JSON only:
     "title": "", "description": "", "event_date": "",
     "event_location": "Global / India", "entities": [], "geographic_scope": "global"
   }},
-  "cross_domain_chain": ["Trigger", "Constraint", "Power/Margin Shift", "Leverage"],
+  "cross_domain_chain": ["Illusion", "Origin / Mechanism", "Unseen Cost", "System-Cracking Lever"],
+  "narrative_trap": "",
+  "signal": "",
+  "untangled_reality": "",
+  "tactical_teaching": {{"name": "", "rule": ""}},
+  "execution_move_24h": "",
+  "self_assessment_cta": "",
   "comparison_rows": [
-    {{"dimension": "Metric / Aspect", "baseline_2023_2025": "Prior baseline", "current_2026": "2026 live figure", "india_angle": "India parallel", "global_angle": "Global benchmark"}}
+    {{"metric": "Metric / Aspect", "baseline_or_old": "Historical baseline", "current_2026": "2026 live figure", "delta_or_takeaway": "Key delta / takeaway", "dimension": "Metric / Aspect", "baseline_2023_2025": "Historical baseline", "india_angle": "India parallel", "global_angle": "Global benchmark"}}
   ],
   "viewer_takeaway_6_12m": "Concrete 6-12 month practical move for Indian professionals/builders/investors",
   "scenes": [
@@ -2019,11 +2125,11 @@ Return STRICT JSON only:
         "prompt": flow_prompt,
         "mode": "deep",
         "response_json": True,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 12000,
     }, timeout=180).get("parsed") or {}
 
-    # Gemini Pass 3: Art Director (Theme-Adaptive + Explainers + Real Cutouts + FROZEN FLUX Cover)
-    print("Gemini Pass 3/3: Editorial theme, HTML/SVG explainers, real cutouts & FLUX cover brief")
+    # Gemini Pass 3: Art Director (3 Niche Visual Worlds + 5 Format Cards + 2-4 Cutouts + FLUX Cover)
+    print(f"Gemini Pass 3/3: {persona_name} visual world, {format_archetype} layout card, 2-4 cutouts & FLUX cover")
     valid_sources_brief = [
         {
             "source_id": s["source_id"],
@@ -2037,27 +2143,35 @@ Return STRICT JSON only:
     ]
     director_prompt = f"""{CREATOR_PERSONA_PROMPT}
 
-You are an elite Editorial Art Director for Engine 1 v4 (full-bleed 1080x1920 vertical HTML/CSS/GSAP documentary — NEVER flat black).
-Choose the single best topic-matched `visual_theme`:
-- `editorial_news` (warm newsprint cream, crimson + antique gold — news, public stories, broadsheet explainers)
-- `infra_tech` (Prussian slate-navy blueprint, electric amber + cyan-teal — grid, chips, AI, energy, telecom)
-- `markets_capital` (deep forest-emerald, brushed brass — capital flows, earnings, valuations, margins)
-- `policy_power` (stone parchment dossier, vermilion + steel blue — RBI/SEBI circulars, regulation, law, courts)
-- `mindset_agency` (warm smoked-espresso ochre, terracotta + gold — psychology, habits, biases, decision frameworks)
+You are the Art Director for Engine 1 v6.0 ("Verified Dark Systems").
+ACTIVE IDENTITY: **{persona_name}** ({niche_cfg['name']} — default theme `{niche_cfg['default_theme']}`)
+VISUAL THEME DEFAULT: `{job.get('visual_theme') or niche_cfg['default_theme']}` (keep niche identity locked unless user overrode:
+- `infra_tech`: Cyber-Noir Terminal — obsidian `#070B10` + electric cyan `#38BDF8`/`#00E5FF`, `SYS // CASE FILE`
+- `markets_capital`: Classified Financial Dossier — charcoal slate `#0D0F12` + brushed gold `#EAB308`/`#D4AF37` + alert crimson `#EF4444`
+- `mindset_agency`: Dark Archival Study — espresso-black `#0E0A08` + parchment ivory `#F5EFE2` + muted crimson/antique gold `#991B1B`/`#C8A252`)
 
+FORMAT ARCHETYPE: **`{format_archetype}`** — MUST include at least ONE dedicated `{fmt_cfg['card_type']}` explainer card matching this episode's format!
 Assign strong atmospheric, niche-matched `visual_query` prompts for every scene (2-4 concrete visual nouns).
 Recommended visual domain cues for {niche_cfg['name']}: {niche_cfg['broll_cue']}.
 NEVER use fruit, food, beach, vacation, party, or pet stock keywords.
-Attach `article_cutout.show: true` on 2 scenes (using REAL `source_id` values with verified dates when available).
-Attach crisp HTML/SVG `explainer` cards on 2-3 scenes choosing from these 5 templates:
-1. `{{"type": "flowchart", "kicker": "MECHANISM", "title": "...", "steps": [{{"label": "Trigger", "detail": "..."}}, {{"label": "Constraint", "detail": "..."}}, {{"label": "Shift", "detail": "..."}}, {{"label": "Outcome", "detail": "..."}}]}}`
-2. `{{"type": "comparison_bars", "kicker": "FORECAST SHIFT", "title": "...", "delta_badge": "+94%", "bars": [{{"label": "...", "value": 13.56, "display": "13.56 GW", "highlight": false}}, {{"label": "...", "value": 26.3, "display": "26.3 GW", "highlight": true}}], "note": "..."}}`
-3. `{{"type": "analogy_card", "kicker": "MENTAL MODEL", "title": "...", "everyday_label": "EVERYDAY ANALOGY", "everyday_text": "...", "mechanism_label": "SYSTEM MECHANISM", "mechanism_text": "...", "takeaway": "..."}}`
-4. `{{"type": "stakeholder_map", "kicker": "INCENTIVE MAP", "title": "...", "cost_bearer": "...", "cost_detail": "...", "bottleneck_holder": "...", "bottleneck_detail": "...", "margin_capturer": "...", "margin_detail": "...", "note": "..."}}`
-5. `{{"type": "case_timeline", "kicker": "DATE TRAIL", "title": "...", "events": [{{"date": "REAL SOURCE DATE", "label": "...", "source": "...", "is_recent": false}}, {{"date": "REAL SOURCE DATE", "label": "...", "source": "...", "is_recent": true}}], "note": "..."}}`
+For deeper Reels (>=7 scenes / >=75s), attach `article_cutout.show: true` on **2 to 4 scenes** (using REAL non-social `source_id` values with verified dates).
+Attach crisp HTML/SVG `explainer` cards on 3-4 scenes using these templates:
+- FORMAT CARDS (include `{fmt_cfg['card_type']}`!):
+  * `{{"type": "money_trail", "kicker": "MONEY TRAIL", "title": "...", "nodes": [{{"role": "HABIT / NARRATIVE", "actor": "...", "note": "..."}}, {{"role": "FUNDING SOURCE", "actor": "...", "note": "..."}}, {{"role": "WHO PROFITS", "actor": "...", "note": "..."}}], "note": "..."}}`
+  * `{{"type": "then_vs_now", "kicker": "THEN VS NOW", "title": "...", "delta_badge": "...", "then_label": "THEN // YEAR", "then_text": "...", "then_source": "...", "now_label": "NOW // 2026", "now_text": "...", "now_source": "..."}}`
+  * `{{"type": "what_they_say_vs_mean", "kicker": "DECODED", "title": "...", "say_label": "WHAT THEY SAY", "say_text": "...", "mean_label": "WHAT THE DATA MEANS", "mean_text": "...", "source": "..."}}`
+  * `{{"type": "myth_flip", "kicker": "MYTH FLIP", "title": "...", "myth_text": "...", "record_text": "...", "source": "..."}}`
+  * `{{"type": "playbook_steps", "kicker": "BLUEPRINT", "title": "...", "steps": [{{"label": "STEP 01", "detail": "..."}}, {{"label": "STEP 02", "detail": "..."}}, {{"label": "STEP 03", "detail": "..."}}, {{"label": "HOW TO BREAK IT", "detail": "..."}}]}}`
+- CORE EXPLAINERS:
+  * `{{"type": "flowchart", "kicker": "MECHANISM", "title": "...", "steps": [{{"label": "...", "detail": "..."}}]}}`
+  * `{{"type": "comparison_bars", "kicker": "DATA SHIFT", "title": "...", "delta_badge": "...", "bars": [{{"label": "...", "value": 10, "display": "10", "highlight": false}}], "note": "..."}}`
+  * `{{"type": "stakeholder_map", "kicker": "INCENTIVE MAP", "title": "...", "cost_bearer": "...", "cost_detail": "...", "bottleneck_holder": "...", "bottleneck_detail": "...", "margin_capturer": "...", "margin_detail": "...", "note": "..."}}`
+  * `{{"type": "case_timeline", "kicker": "DATE TRAIL", "title": "...", "events": [{{"date": "REAL SOURCE DATE", "label": "...", "source": "...", "is_recent": false}}], "note": "..."}}`
+  * `{{"type": "law_card", "badge": "SYSTEM LEVER", "name": "...", "rule": "...", "execution_move_24h": "..."}}`
 
+Preserve ALL 6-12 scenes from FLOW DRAFT (never compress back to 5!).
 Keep `on_screen_text` to **2-5 words MAX** (kinetic beats only).
-Design a **minimalist 9:16 Cover** (`cover_config`) — 2-4 BOLD words, 1 accent_word, matte-black `#0A0A0A` FLUX prompt with ZERO text/letters.
+Design a **minimalist 9:16 Cover** (`cover_config`) — 2-4 BOLD words, 1 accent_word, matte dark macro FLUX prompt with ZERO text/letters.
 
 PILLAR: {pillar['name']} (id {pillar['id']})
 LANGUAGE: {language}
@@ -2071,8 +2185,10 @@ Return STRICT JSON only:
   "pillar_id": {pillar['id']},
   "domain": "{pillar['name']}",
   "subdomain": "concise sub-angle",
-  "mode": "Analysis",
-  "visual_theme": "editorial_news|infra_tech|markets_capital|policy_power|mindset_agency",
+  "mode": "Investigation",
+  "format_archetype": "{format_archetype}",
+  "persona_name": "{persona_name}",
+  "visual_theme": "{job.get('visual_theme') or niche_cfg['default_theme']}",
   "recency_mode": "{recency['mode']}",
   "recency_label": "{recency['label']}",
   "event": {{ ... }},
@@ -2085,7 +2201,7 @@ Return STRICT JSON only:
   "execution_move_24h": "One concrete move a viewer can execute within 24 hours",
   "self_assessment_cta": "Short 1-word debate prompt",
   "comparison_rows": [
-    {{"metric": "Metric / Aspect", "baseline_or_old": "2023-2025 baseline", "current_2026": "2026 live reading", "delta_or_takeaway": "Key delta / India takeaway", "dimension": "Metric / Aspect", "baseline_2023_2025": "2023-2025 baseline", "india_angle": "India parallel", "global_angle": "Global benchmark"}}
+    {{"metric": "Metric / Aspect", "baseline_or_old": "Historical baseline", "current_2026": "2026 live reading", "delta_or_takeaway": "Key delta / takeaway", "dimension": "Metric / Aspect", "baseline_2023_2025": "Historical baseline", "india_angle": "India parallel", "global_angle": "Global benchmark"}}
   ],
   "viewer_takeaway_6_12m": "Concrete 6-12 month practical implication for Indian professionals/builders/investors",
   "verification": {{
@@ -2147,18 +2263,23 @@ Return STRICT JSON only:
         "prompt": director_prompt,
         "mode": "deep",
         "response_json": True,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 12000,
     }, timeout=180).get("parsed") or {}
 
     if script_mode == "verbatim" and custom_script:
         flow_scenes = flow.get("scenes") or []
         final_scenes = final_draft.get("video_script") or []
-        if len(flow_scenes) == 5 and len(final_scenes) == 5:
+        if flow_scenes and len(flow_scenes) == len(final_scenes):
             for fs, ds in zip(flow_scenes, final_scenes):
                 if fs.get("spoken_text"):
                     ds["spoken_text"] = fs["spoken_text"]
                     ds["spoken_display"] = fs.get("spoken_display") or fs["spoken_text"]
                     ds["tts_script"] = fs.get("tts_script") or fs["spoken_text"]
+
+    final_draft["format_archetype"] = str(final_draft.get("format_archetype") or format_archetype).strip().lower()
+    if final_draft["format_archetype"] not in FORMAT_ARCHETYPES:
+        final_draft["format_archetype"] = format_archetype
+    final_draft["persona_name"] = str(final_draft.get("persona_name") or persona_name).strip()
 
     final_draft = rewrite_cliches_if_needed(origin, token, final_draft, script_mode)
     final_draft = run_editorial_audit_pass(origin, token, final_draft, sources, script_mode, language)
@@ -2231,21 +2352,21 @@ Return STRICT JSON only:
 
 
 DURATION_TIERS = {
-    "tight_insight": {"min_s": 30, "max_s": 38, "min_words": 75, "max_words": 95},
-    "standard_breakdown": {"min_s": 39, "max_s": 48, "min_words": 98, "max_words": 120},
-    "deep_chain": {"min_s": 49, "max_s": 58, "min_words": 122, "max_words": 145},
+    "sharp_expose": {"min_s": 50, "max_s": 70, "min_scenes": 6, "max_scenes": 7, "min_words": 140, "max_words": 185},
+    "deep_dossier": {"min_s": 72, "max_s": 105, "min_scenes": 7, "max_scenes": 9, "min_words": 186, "max_words": 275},
+    "full_architecture": {"min_s": 106, "max_s": 142, "min_scenes": 9, "max_scenes": 12, "min_words": 276, "max_words": 360},
 }
 
 
 def select_duration_tier(topic: str, instructions: str = "", source_count: int = 0) -> dict[str, Any]:
-    """Deterministic 0-token duration tier selector (strictly 30s-58s)."""
+    """v6.0 dynamic duration tier selector (50s-142s, 6-12 scenes, hard ceiling <=148.0s)."""
     txt = f"{topic} {instructions}".lower()
-    if any(k in txt for k in ("deep", "system", "chain", "policy", "regulation", "history", "war", "insolvency", "architecture", "framework")) or source_count >= 10:
-        tier = "deep_chain"
-    elif any(k in txt for k in ("quick", "stat", "myth", "single", "brief", "habit", "bias", "rule", "one ")) and len(txt) < 120:
-        tier = "tight_insight"
+    if any(k in txt for k in ("full", "history", "architecture", "system", "propaganda", "empire", "policy", "regulation", "playbook", "framework", "deep")) or source_count >= 7:
+        tier = "full_architecture" if (source_count >= 9 or "full" in txt or "complete" in txt) else "deep_dossier"
+    elif any(k in txt for k in ("quick", "short", "brief", "single", "one ")) and len(txt) < 100 and source_count < 4:
+        tier = "sharp_expose"
     else:
-        tier = "standard_breakdown"
+        tier = "deep_dossier"
     return {"tier": tier, **DURATION_TIERS[tier]}
 
 
@@ -2588,7 +2709,7 @@ Return STRICT JSON only:
         "recency_label": f"THE HIDDEN LIBRARY · {title} · Ch {chapter_num}",
         "visual_theme": resolved_theme,
         "language": language,
-        "runner": "github_book_studio_v5.4",
+        "runner": "github_book_studio_v6.0",
     }, timeout=120)
     return delivered
 
@@ -2692,7 +2813,7 @@ def main() -> None:
             "recency_label": recency["label"],
             "visual_theme": draft.get("visual_theme", NICHES.get(pillar.get("niche") or "automation_edge", NICHES["automation_edge"])["default_theme"]),
             "language": (draft.get("metadata") or {}).get("language", "hinglish"),
-            "runner": "github_deep_research_v5.4",
+            "runner": "github_deep_research_v6.0",
         }, timeout=120)
         if delivered.get("news_id"):
             draft["news_id"] = delivered["news_id"]

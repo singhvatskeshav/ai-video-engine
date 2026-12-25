@@ -1,8 +1,33 @@
-// AI Video Intelligence Engine — Engine 1 v5.3
-// 3-Niche Media Ecosystem: Automation Edge (9:16) + Capital Code (9:16) + Hidden Library Book Studio (16:9, 60.5-119.5s)
+// AI Video Intelligence Engine — Engine 1 v6.0 ("Verified Dark Systems")
+// 3 Distinct Niche Identities: The System Architect (9:16) + The Forensic Auditor (9:16) + The Midnight Archivist (16:9 Books)
 // Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
 
-const SPEC_VERSION = "2026-12-25-engine1-v5.4";
+const SPEC_VERSION = "2026-12-25-engine1-v6.0";
+
+const FORMAT_ARCHETYPES = ["villains_playbook", "who_paid_for_this", "then_vs_now", "what_they_say_vs_mean", "myth_flip"];
+const NICHE_FORMAT_ROTATION = {
+  automation_edge: ["what_they_say_vs_mean", "villains_playbook", "then_vs_now", "who_paid_for_this", "myth_flip"],
+  capital_code: ["who_paid_for_this", "what_they_say_vs_mean", "then_vs_now", "myth_flip", "villains_playbook"],
+  hidden_library: ["myth_flip", "then_vs_now", "villains_playbook", "who_paid_for_this", "what_they_say_vs_mean"],
+};
+
+function selectFormatArchetype(nicheId, history = [], explicit = "") {
+  const exp = String(explicit || "").trim().toLowerCase();
+  if (FORMAT_ARCHETYPES.includes(exp)) return exp;
+  const order = NICHE_FORMAT_ROTATION[nicheId] || NICHE_FORMAT_ROTATION.automation_edge;
+  let lastFmt = "";
+  for (let i = (history || []).length - 1; i >= 0; i -= 1) {
+    const h = history[i];
+    const hFmt = String(h?.format_archetype || "").trim().toLowerCase();
+    const hNiche = String(h?.niche || "").trim().toLowerCase();
+    if (FORMAT_ARCHETYPES.includes(hFmt) && (!hNiche || hNiche === nicheId)) {
+      lastFmt = hFmt;
+      break;
+    }
+  }
+  const idx = order.indexOf(lastFmt);
+  return idx >= 0 ? order[(idx + 1) % order.length] : order[0];
+}
 
 const MUSIC_LIBRARY_MAP = {
   automation_edge: { clean: "tech_pulse_clean", urgent: "tech_pulse_clean", investigative: "tech_investigative", reflective: "tech_pulse_clean" },
@@ -70,16 +95,19 @@ const NICHES = {
     format: "reel_1080p",
     aspect: "9:16",
     resolution: "1080x1920",
-    min_duration_sec: 30.0,
-    max_duration_sec: 59.0,
-    target_duration_label: "45-55s",
+    min_duration_sec: 50.0,
+    max_duration_sec: 148.0,
+    target_duration_label: "50-142s (6-12 scenes)",
+    persona_name: "The System Architect",
+    header_tag: "SYS // CASE FILE",
+    chrome_style: "terminal_cyan",
     default_theme: "infra_tech",
     default_voice_rate: "+7%",
     default_sarvam_pace: 1.10,
-    focus: "AI tools & practical demos, AI agents & autonomous workflows, automation replacing repetitive work, cloud/open-source/zero-cost tools, robotics & AI business opportunities.",
-    search_seed: "AI agents workflow automation open source developer tools robotics practical benchmark",
-    tone_hint: "Crisp mechanical builder explaining how to save real hours — zero hype, show real limits honestly.",
-    structure_hint: "0-2s surprising outcome -> 2-8s recognizable manual pain -> 8-25s practical mechanism/demo -> 25-38s real result & honest limits -> 38-50s usable takeaway + 1-word comment trigger.",
+    focus: "AI systems & agent architectures, automation replacing obedient repetitive roles, vendor lock-in vs open-source leverage, robotics & operator blueprints.",
+    search_seed: "AI agents workflow automation architecture benchmark lock-in open source primary report",
+    tone_hint: "The System Architect — cold systems engineer dissecting how institutions automate obedient roles and handing over the concrete operator blueprint.",
+    structure_hint: "Beat 1 The Illusion (0-5s) -> Beat 2 Origin & Hidden Architecture -> Beat 3 Unseen Cost & Verified Counter-Reality -> Beat 4 System-Cracking Operator Blueprint + blunt 1-word debate.",
   },
   capital_code: {
     id: "capital_code",
@@ -94,16 +122,19 @@ const NICHES = {
     format: "reel_1080p",
     aspect: "9:16",
     resolution: "1080x1920",
-    min_duration_sec: 35.0,
-    max_duration_sec: 59.0,
-    target_duration_label: "45-55s",
+    min_duration_sec: 50.0,
+    max_duration_sec: 148.0,
+    target_duration_label: "50-142s (6-12 scenes)",
+    persona_name: "The Forensic Auditor",
+    header_tag: "DOSSIER // FOLLOW THE CAPITAL",
+    chrome_style: "dossier_gold",
     default_theme: "markets_capital",
     default_voice_rate: "+7%",
     default_sarvam_pace: 1.10,
-    focus: "Indian & global economics, RBI/SEBI/policy shifts, corporate strategy, billion-dollar decisions, unit economics & margins, M&A, wealth & capital allocation.",
-    search_seed: "RBI SEBI policy economics corporate earnings margins M&A strategy primary filing report",
-    tone_hint: "Calm strategic analyst decoding how money and incentives really move — plain words, sharp proof.",
-    structure_hint: "0-3s financial contradiction/question -> 3-10s stakes -> 10-28s hidden mechanism underneath -> 28-42s verified proof & business implication -> 42-55s mindset shift + 1-word comment trigger.",
+    focus: "Indian & global capital flows, RBI/SEBI/policy control, balance sheets, debt loops, corporate architecture, incentives, margins, M&A & asymmetric insider rules.",
+    search_seed: "RBI SEBI policy balance sheet corporate filings margins capital allocation primary report",
+    tone_hint: "The Forensic Auditor — calm financial investigator tracing the money trail, balance sheets, debt loops, and asymmetric rules behind primary filings.",
+    structure_hint: "Beat 1 The Illusion (0-5s) -> Beat 2 Follow The Money & Balance-Sheet Mechanism -> Beat 3 Who Pays & Verified Counter-Reality -> Beat 4 Asymmetric Capital Lever + blunt 1-word debate.",
   },
   hidden_library: {
     id: "hidden_library",
@@ -121,13 +152,16 @@ const NICHES = {
     min_duration_sec: 60.5,
     max_duration_sec: 119.5,
     target_duration_label: "75-110s",
+    persona_name: "The Midnight Archivist",
+    header_tag: "ARCHIVE // CHAPTER & LAW",
+    chrome_style: "archival_noir",
     default_theme: "mindset_agency",
     default_voice_rate: "+4%",
     default_sarvam_pace: 1.05,
-    focus: "50-Book Candidate Syllabus, chapter-by-chapter episodes, psychology, power, strategy, philosophy & mental models.",
-    search_seed: "classic strategy psychology philosophy book thesis mental model primary analysis",
-    tone_hint: "Quiet, human, authoritative storyteller — natural breathing pauses, zero textbook tone.",
-    structure_hint: "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> 15-35s core diagram -> 35-60s story/source note -> 60-82s Law Card + 24H MOVE -> 82-110s mindset shift + next chapter teaser + 1-word comment trigger.",
+    focus: "50-Book Candidate Syllabus, documented manuals of mind, crowd psychology, propaganda, power, strategy & modern system-cracking formulas.",
+    search_seed: "classic psychology propaganda strategy power book thesis primary historical analysis",
+    tone_hint: "The Midnight Archivist — calm, slightly ominous midnight storyteller opening documented manuals of mind and power and turning them into modern leverage.",
+    structure_hint: "0-5s contrarian hook -> 5-15s mystery & book/chapter anchor -> 15-35s core diagram -> 35-60s archival story/source note -> 60-82s Law Card + 24H MOVE -> 82-110s mindset shift + next chapter teaser + 1-word comment trigger.",
   },
 };
 const NICHE_IDS = ["automation_edge", "capital_code", "hidden_library"];
@@ -287,11 +321,12 @@ const EDITORIAL_RULES_TEXT = [
   ...ADVANCED_RULES.map((r, i) => `B${i + 1}. ${r}`),
 ].join("\n");
 
-const CREATOR_PERSONA_PROMPT = `CREATOR PERSONA & EDITORIAL STANDARD (NON-NEGOTIABLE):
-- Personality: High-agency, mentally tough, calm, observant, unsentimental, focused on real-world leverage rather than passive complaints or hype.
-- Thinking pattern: Second-order systems thinking — trace Trigger -> Physical/Structural Constraint -> Hidden Power or Margin Shift -> Consequence rather than repeating surface headlines.
-- Voice & cadence: Sharp, analytical, concise, varied sentence length, grounded in verified numbers and real publication dates — human investigative-documentary tone, zero robotic cadence.
-- Fact discipline: Separate verified facts from projections, caveats, and early-stage plans plainly. Always name whether a number is actual, forecast, or single-company disclosure.
+const CREATOR_PERSONA_PROMPT = `CREATOR PERSONA — "VERIFIED DARK SYSTEMS" (@integrate.ais):
+- Tagline: "Systems over effort. Leverage over noise. Think sharper or get replaced."
+- Personality: Cold, surgical, unsentimental systems investigator — NEVER a polite business news anchor. Expose hidden incentives, documented propaganda/psychological engineering, corporate architecture, and systemic shifts.
+- Proof Discipline (ZERO fake conspiracies): Anchor every claim to Tier-0/1 primary filings, official reports, or documented historical manuals. Always name whether a figure is actual, forecast, or single-company disclosure.
+- Thinking pattern: Illusion -> Origin & Hidden Mechanism -> Unseen Cost & Verified Counter-Reality -> System-Cracking Lever.
+- Voice & cadence: Sharp, calm, plain 8th-grade Hinglish clauses (6-14 words/clause), varied rhythm, zero filler, zero robotic cadence.
 - Anti-cliché enforcement: ZERO generic AI/finance tropes (no "Here is what most investors miss", "In gold rushes", "What nobody talks about", "In today's fast-paced world", "game-changer", "let's dive in", clickbait exaggeration).
 - Pronunciation care: When Indian financial/unit terms appear (crore, lakh, Indian entities), write spoken text naturally (e.g. "33,000 crore rupees" vs compact visual badge "₹33,000 cr").`;
 
@@ -611,16 +646,21 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v5.4 — 3-Niche Ecosystem: Automation Edge (9:16) · Capital Code (9:16) · Hidden Library (16:9)",
+        engine: "Engine 1 v6.0 — Verified Dark Systems",
         spec_version: SPEC_VERSION,
         brand: { name: BRAND_NAME, handle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)) },
         default_language: DEFAULT_LANGUAGE,
+        format_archetypes: FORMAT_ARCHETYPES,
         niches: 3,
         niche_registry: NICHE_IDS.map((id) => ({
           id,
           name: NICHES[id].name,
+          persona_name: NICHES[id].persona_name,
+          header_tag: NICHES[id].header_tag,
+          chrome_style: NICHES[id].chrome_style,
           slot_ist: NICHES[id].slot_ist,
           aspect: NICHES[id].aspect,
+          max_duration_sec: NICHES[id].max_duration_sec,
           default_theme: NICHES[id].default_theme,
           core_question: NICHES[id].core_question,
         })),
@@ -892,7 +932,7 @@ export default {
           try {
             aiResp = await env.AI.run(modelUsed, {
               messages: [{ role: "user", content: aiPrompt }],
-              max_tokens: 1600,
+              max_tokens: 4000,
               temperature: 0.1,
             });
           } catch {
@@ -2933,7 +2973,7 @@ async function handleTelegramUpdate(update, env, origin) {
       const cursor = await getPillarCursor(env);
       const nextPillar = PILLARS[cursor];
       await sendTelegramText(env,
-        `Engine 1 v5.4 is live — 3-Niche Media Ecosystem (${BRAND_HANDLE}).\n\n` +
+        `Engine 1 v6.0 — Verified Dark Systems is live (${BRAND_HANDLE}).\n\n` +
         "Schedule:\n" +
         "• 9:00 AM IST -> THE AUTOMATION EDGE (9:16 · infra_tech)\n" +
         "• 3:00 PM IST -> THE CAPITAL CODE (9:16 · markets_capital)\n" +
@@ -3053,7 +3093,7 @@ async function handleTelegramUpdate(update, env, origin) {
       const activeBook = books[bookCur.book_index];
       const bookChLbl = activeBook?.chapter_count ? `Ch ${bookCur.chapter_index}/${activeBook.chapter_count}` : `Ch ${bookCur.chapter_index}`;
       const lines = [
-        "ENGINE 1 v5.4 STATUS",
+        "ENGINE 1 v6.0 STATUS",
         "Schedule: 9 AM Automation Edge (9:16) · 3 PM Capital Code (9:16) · 9 PM Hidden Library (16:9)",
         `Book Studio: ${books.length} in syllabus · ${bookCur.completed_books.length} done` +
           (activeBook ? ` · "${activeBook.title}" ${bookChLbl}` : " · empty"),
@@ -3879,24 +3919,25 @@ Return STRICT JSON:
   const audit = await callGeminiJson(env, auditPrompt, { mode: "deep", maxOutputTokens: 4096 });
 
   // Pass 2: Observatory documentary script + zoomed proof cards + FLUX cover brief
+  const activeFmt = selectFormatArchetype(pillar.niche || (pillar.id === 2 ? "capital_code" : "automation_edge"), history);
   const verbatimRule = script_mode === "verbatim"
-    ? `CRITICAL VERBATIM LOCK: Preserve the user's EXACT spoken words below inside video_script[].spoken_text (split neatly across 5 scenes, DO NOT rewrite or invent words!). Custom script: """${custom_script}"""`
+    ? `CRITICAL VERBATIM LOCK: Preserve the user's EXACT spoken words below inside video_script[].spoken_text (split neatly across 6-12 scenes <=142s, DO NOT rewrite or invent words!). Custom script: """${custom_script}"""`
     : (script_mode === "polish"
-      ? `POLISH MODE: Keep the user's core ideas, voice, and structure while tightening phrasing to 42-50 seconds (**100-122 spoken words**) and verifying claims. Custom script: """${custom_script}"""`
-      : "Write an original 42-50 second (**STRICTLY 100-122 spoken words** across EXACTLY 5 scenes) observatory documentary script.");
+      ? `POLISH MODE: Keep the user's core ideas, voice, and structure across 6-12 dynamic scenes (50-142s, hard ceiling <=148.0s) and verify every claim. Custom script: """${custom_script}"""`
+      : "Write an original Verified Dark Systems deep-dive script across **6-12 dynamic scenes** (`140-360+` spoken words, target `50-142s`, hard ceiling `<=148.0s`). Take the full room verified proof earns.");
 
   const scriptPrompt = `${CREATOR_PERSONA_PROMPT}
 ${VOICE_STYLE_CARD_HINT}
 
-You are a sharp, conversational Hinglish scriptwriter (Chai-Tapri clarity — simple words, smart ideas).
-RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}). Prefer ${new Date().getUTCFullYear() - 1}-${new Date().getUTCFullYear()} primary sources; label any 2024 landmark study as baseline.
-TONE: ${pillar.tone_hint} — insightful, human, calm, zero shouting, zero robotic AI clichés (${BANNED_CLICHES.join(", ")}).
-STRUCTURE (strictly 9:16 Reel, 45-55s target, NEVER over 59 seconds):
-- Scene 1 (0:00-0:07): Viewer-first pattern-interrupt hook (sharp question, contrarian truth, or everyday mistake tied to viewer's money/work/time). BAN weak openers ("SEBI ne circular...", "RBI ne...", "Aaj hum baat karenge...").
-- Scene 2 (0:07-0:17): Relatable tension + verified proof card (plain Hinglish! Official circular numbers stay inside the A4 PDF).
-- Scene 3 (0:17-0:28): Hidden mechanism underneath (simple cause -> effect, node-by-node flowchart).
-- Scene 4 (0:28-0:39): Real result, honest limits & India parallel (8-14 words max per sentence, zero unexplained jargon).
-- Scene 5 (0:39-0:50): Mindset shift + topic-specific 1-word debate/self-test comment trigger (e.g. 'SAFE' ya 'BUILD' — NEVER hardcode those exact words unless they fit this topic!). Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
+ACTIVE IDENTITY: ${pillar.short_name} — ${pillar.tone_hint}
+FORMAT ARCHETYPE: ${activeFmt}
+RECENCY CONTEXT: ${recencyLabel} (current date: ${currentMonthYear()}). Label prior-year baselines explicitly.
+ZERO AI CLICHÉS (${BANNED_CLICHES.join(", ")}).
+4-BEAT SHADOW-TO-LEVERAGE ARC (9:16 Reel, dynamic 6-12 scenes, hard ceiling <= 148.0s):
+- Beat 1 — The Illusion (0-5s): Attack the comfortable norm or surface narrative immediately (zero bulletin intros).
+- Beat 2 — The Origin & Hidden Mechanism (middle scenes): Verified numbers, named entities, 2-4 real/ivory cutouts + 1 format card (${activeFmt}).
+- Beat 3 — The Unseen Cost & Verified Counter-Reality: Who pays the bill, honestly reconciling counter-evidence strictly relevant to THIS topic ONLY.
+- Beat 4 — The System-Cracking Lever & Blunt Debate: 1 concrete lever + Law Card + spoken "Neeche comment mein 1 word likho." + full 1-sentence PINNED COMMENT.
 
 ${verbatimRule}
 
@@ -3908,7 +3949,8 @@ Return STRICT JSON:
   "domain": "${pillar.name}",
   "subdomain": "specific sub-angle",
   "category": "pillar_${pillar.id}",
-  "mode": "Analysis",
+  "mode": "Investigation",
+  "format_archetype": "${activeFmt}",
   "event": { "title": "", "description": "", "event_date": "", "event_location": "Global/India", "entities": [], "geographic_scope": "" },
   "editorial": { "headline": "", "summary": "", "why_it_matters": "", "implications": [], "limitations": [], "future_outlook": "" },
   "cross_domain_chain": ["A", "B", "C", "Leverage"],
@@ -4130,7 +4172,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     creationMode: isBookPayload ? "book_chapter" : (payload.creation_mode || "topic"),
     recencyMode: payload.recency_mode || payload.draft?.recency_mode || "deep_research",
     recencyLabel: payload.recency_label || payload.draft?.recency_label || "",
-    runner: payload.runner || (isBookPayload ? "github_book_studio_v5.4" : "github_deep_research_v5.4"),
+    runner: payload.runner || (isBookPayload ? "github_book_studio_v6.0" : "github_deep_research_v6.0"),
     brandHandle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)),
   });
   draft.research_sources = sources;
@@ -4335,8 +4377,8 @@ function normalizeDraft(input, sources, options = {}) {
       : "Recency mode: Deep Research — foundational dates allowed"
   );
 
-  const isBook = String(input.content_kind || previousDraft?.content_kind || creationMode || "").toLowerCase() === "book_chapter"
-    || (Array.isArray(input.video_script) && input.video_script.length === 6);
+  const explicitKind = String(input.content_kind || previousDraft?.content_kind || creationMode || "").toLowerCase();
+  const isBook = explicitKind === "book_chapter" || Boolean(input.book_id || input.book_title || previousDraft?.book_id);
   const resolvedPillarId = isBook
     ? null
     : ([1, 2, 3].includes(Number(input.pillar_id || previousDraft?.pillar_id || pillarId))
@@ -4345,9 +4387,14 @@ function normalizeDraft(input, sources, options = {}) {
   const pillar = isBook ? null : PILLARS[resolvedPillarId - 1];
   const nowIso = new Date().toISOString();
 
-  const expectedScenes = isBook ? 6 : 5;
-  const incomingScenes = Array.isArray(input.video_script) ? input.video_script.slice(0, expectedScenes) : [];
-  if (incomingScenes.length !== expectedScenes) throw new Error(`${isBook ? "Book chapter" : "Reel"} draft must contain exactly ${expectedScenes} scenes`);
+  const rawIncoming = Array.isArray(input.video_script) ? input.video_script : [];
+  const incomingScenes = isBook ? rawIncoming.slice(0, 6) : rawIncoming.slice(0, 12);
+  if (isBook && incomingScenes.length !== 6) {
+    throw new Error("Book chapter draft must contain exactly 6 scenes");
+  }
+  if (!isBook && (incomingScenes.length < 5 || incomingScenes.length > 12)) {
+    throw new Error(`Reel draft must contain 6-12 scenes (or 5 legacy), got ${incomingScenes.length}`);
+  }
 
   const sourceList = Array.isArray(sources) ? sources : [];
   const sourceById = new Map(sourceList.map((s) => [String(s.source_id), s]));
@@ -4448,13 +4495,14 @@ function normalizeDraft(input, sources, options = {}) {
       };
     }
   }
-  // v5.4: Enforce 1-2 cutout scenes per Reel (never >2)
+  // v6.0: Allow 2-4 cutout scenes on deeper Reels (>=7 scenes), 1-2 on shorter 5-6 scene Reels
   if (!isBook) {
+    const maxCuts = normalizedScenes.length >= 7 ? 4 : 2;
     let seenCuts = 0;
     for (const sc of normalizedScenes) {
       if (sc.article_cutout?.show) {
         seenCuts += 1;
-        if (seenCuts > 2) sc.article_cutout = { show: false };
+        if (seenCuts > maxCuts) sc.article_cutout = { show: false };
       }
     }
   }
@@ -4474,8 +4522,8 @@ function normalizeDraft(input, sources, options = {}) {
   if (isBook) {
     if (wordCount < 165) pacingNote = `Pacing note: ${wordCount} spoken words may land under 60.5s (target 190-255 words for 75-110s).`;
     else if (wordCount > 265) pacingNote = `Pacing note: ${wordCount} spoken words may approach/exceed 119.5s (target 190-255 words for 75-110s).`;
-  } else if (wordCount > 128) {
-    pacingNote = `Pacing note: ${wordCount} spoken words may run over 52s (target 100-122 words).`;
+  } else if (wordCount > 410) {
+    pacingNote = `Pacing note: ${wordCount} spoken words may approach the 148.0s Reel ceiling (target 140-360 words).`;
   }
 
   const lawFromScene = extractLawCardFromScenes(normalizedScenes);
@@ -4534,6 +4582,10 @@ function normalizeDraft(input, sources, options = {}) {
     content_kind: isBook ? "book_chapter" : "reel",
     niche: resolvedNicheObj.id,
     niche_label: resolvedNicheObj.name,
+    persona_name: String(input.persona_name || previousDraft?.persona_name || resolvedNicheObj.persona_name || "").slice(0, 80),
+    format_archetype: FORMAT_ARCHETYPES.includes(String(input.format_archetype || previousDraft?.format_archetype || "").toLowerCase())
+      ? String(input.format_archetype || previousDraft?.format_archetype).toLowerCase()
+      : "",
     music_track: musicPick.music_track,
     music_mood: musicPick.music_mood,
     tavily_credits_used: Number(input.tavily_credits_used ?? input.tavily_credits_est ?? previousDraft?.tavily_credits_used ?? 0) || 0,
@@ -5566,14 +5618,14 @@ function buildBriefPdf(draft) {
     }
 
     // SECTION 4: COUNTER-EVIDENCE & RISK BOX (EDITOR LENS)
-    section("4. COUNTER-EVIDENCE & RISK BOX (EDITOR LENS)");
     const contras = deduplicateCaveats(draft.verification?.contradictions || []);
     const lims = deduplicateCaveats([...(draft.verification?.limitations_and_uncertainty || []), ...(draft.editorial?.limitations || [])]);
     const riskLines = [...contras.map((c) => `Counter-Evidence: ${c}`), ...lims.slice(0, 6).map((l) => `Risk / Limit: ${l}`)];
-    if (!riskLines.length) riskLines.push("Monitor denominators, base rates, layoffs, and policy changes before claiming finality.");
+    if (!riskLines.length) riskLines.push("Monitor denominators, base rates, incentives, and policy or execution shifts before claiming finality.");
     const riskWrapped = riskLines.slice(0, 7).flatMap((rl) => wrapText(sanitizePdfText(`- ${rl}`), 92));
     const boxH = Math.min(200, Math.max(26, riskWrapped.length * 11.0 + 14));
-    ensureSpace(boxH + 10);
+    ensureSpace(boxH + 38);
+    section("4. COUNTER-EVIDENCE & RISK BOX (EDITOR LENS)");
     stream += `0.988 0.955 0.935 rg\n${MX} ${y - boxH + 6} ${CW} ${boxH} re f\n0.72 0.26 0.18 RG\n0.9 w\n${MX} ${y - boxH + 6} ${CW} ${boxH} re S\n`;
     riskWrapped.slice(0, Math.floor((boxH - 10) / 11.0)).forEach((ln, li) => {
       stream += pdfText("/F1", 7.6, MX + 10, y - 8 - li * 11.0, ln, [0.44, 0.16, 0.10]);
@@ -5613,9 +5665,9 @@ function buildBriefPdf(draft) {
     y -= 4;
 
     // SECTION 7: DATA QUALITY INSPECTOR AUDIT STAMP
-    section("7. DATA QUALITY INSPECTOR AUDIT STAMP");
     const stampH = 74;
-    ensureSpace(stampH + 12);
+    ensureSpace(stampH + 40);
+    section("7. DATA QUALITY INSPECTOR AUDIT STAMP");
     const stampBg = (typeof insp.score === "number" && insp.score >= 7.5) ? "0.935 0.968 0.945" : "0.985 0.960 0.910";
     const stampBorder = (typeof insp.score === "number" && insp.score >= 7.5) ? "0.18 0.46 0.28" : "0.72 0.48 0.10";
     stream += `${stampBg} rg\n${MX} ${y - stampH + 6} ${CW} ${stampH} re f\n${stampBorder} RG\n1.0 w\n${MX} ${y - stampH + 6} ${CW} ${stampH} re S\n`;
