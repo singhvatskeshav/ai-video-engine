@@ -80,7 +80,7 @@ GOLD_RGB = (212, 175, 55)
 CRIMSON = (178, 58, 58, 255)
 CRIMSON_RGB = (178, 58, 58)
 
-SPEC_VERSION = "2026-12-25-engine1-v5.3"
+SPEC_VERSION = "2026-12-25-engine1-v5.3.1"
 TARGET_ENCODE_MB = 42.0
 TARGET_ENCODE_BYTES = int(TARGET_ENCODE_MB * 1024 * 1024)
 MAX_REEL_SECONDS = 58.5
@@ -337,51 +337,128 @@ def download_flux_cover_bg(draft: dict[str, Any], dest: Path) -> bool:
     return False
 
 
-def make_procedural_canvas(size: tuple[int, int], destination: Path, seed_offset: int, crimson_hint: bool = False) -> Path:
+COVER_NICHE_STYLES: dict[str, dict[str, Any]] = {
+    "automation_edge": {
+        "eyebrow": "AUTOMATION EDGE",
+        "base_rgb": (11, 19, 32),        # matte graphite / midnight-slate
+        "spot_rgb": (24, 52, 86),        # cool cobalt studio spotlight
+        "rim_rgb": (56, 189, 248),       # #38BDF8 electric ice-blue
+        "secondary_rgb": (203, 213, 225), # #CBD5E1 icy silver
+        "accent_rgba": (56, 189, 248, 255),
+        "accent_hex": "#38BDF8",
+        "scrim_rgb": (9, 15, 26),
+    },
+    "capital_code": {
+        "eyebrow": "CAPITAL CODE",
+        "base_rgb": (10, 23, 19),        # matte deep emerald / obsidian
+        "spot_rgb": (22, 56, 45),        # emerald directional spotlight
+        "rim_rgb": (212, 175, 55),       # #D4AF37 restrained gold
+        "secondary_rgb": (226, 232, 240), # platinum
+        "accent_rgba": (212, 175, 55, 255),
+        "accent_hex": "#D4AF37",
+        "scrim_rgb": (8, 18, 15),
+    },
+    "hidden_library": {
+        "eyebrow": "HIDDEN LIBRARY",
+        "base_rgb": (21, 16, 12),        # matte obsidian / dark walnut
+        "spot_rgb": (48, 34, 24),        # warm walnut directional spotlight
+        "rim_rgb": (201, 164, 92),       # #C9A45C antique gold / bronze
+        "secondary_rgb": (235, 222, 198), # warm parchment cream
+        "accent_rgba": (201, 164, 92, 255),
+        "accent_hex": "#C9A45C",
+        "scrim_rgb": (16, 12, 9),
+    },
+}
+
+
+def resolve_cover_niche(draft: dict[str, Any]) -> str:
+    if str(draft.get("content_kind") or "").strip().lower() == "book_chapter":
+        return "hidden_library"
+    raw = str(draft.get("niche") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in COVER_NICHE_STYLES:
+        return raw
+    if "automation" in raw or "edge" in raw:
+        return "automation_edge"
+    if "capital" in raw or "code" in raw:
+        return "capital_code"
+    if "hidden" in raw or "library" in raw or "book" in raw:
+        return "hidden_library"
+    pid = int(draft.get("pillar_id") or 1)
+    if pid == 2:
+        return "capital_code"
+    if pid == 3:
+        return "hidden_library"
+    return "automation_edge"
+
+
+def make_procedural_canvas(
+    size: tuple[int, int],
+    destination: Path,
+    seed_offset: int,
+    crimson_hint: bool = False,
+    *,
+    niche: str = "",
+) -> Path:
+    """Studio-grade offline cover backdrop: directional radial spotlight + fine editorial film grain (ZERO flat black, ZERO grids)."""
+    from PIL import ImageFilter
+
     width, height = size
-    base = Image.new("RGB", (width, height), MATTE_BLACK)
-    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    gdraw = ImageDraw.Draw(glow)
+    style = COVER_NICHE_STYLES.get(niche) or COVER_NICHE_STYLES["capital_code"]
+    base_rgb = style["base_rgb"]
+    spot_rgb = style["spot_rgb"]
+    rim_rgb = (178, 58, 58) if (crimson_hint and niche != "automation_edge") else style["rim_rgb"]
+    sec_rgb = style["secondary_rgb"]
 
-    rng = random.Random(2026 + seed_offset * 31)
-    cx = int(width * (0.28 + 0.44 * ((seed_offset * 37) % 100) / 100.0))
-    cy = int(height * (0.30 + 0.42 * ((seed_offset * 53) % 100) / 100.0))
-    max_r = int(max(width, height) * 0.56)
-    tint = (178, 58, 58) if crimson_hint else (212, 175, 55)
-    for step in range(28, 0, -1):
-        r = int(max_r * (step / 28.0))
-        alpha = max(1, int(7 * (1.0 - step / 30.0)))
-        gdraw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*tint, alpha))
+    rng = random.Random(2026 + seed_offset * 37)
+    # 1. Quarter-res silky base gradient + directional off-center studio spotlight (0 banding, 0 grids!)
+    sw, sh = max(1, width // 4), max(1, height // 4)
+    base_s = Image.new("RGBA", (sw, sh), (*base_rgb, 255))
+    bdraw = ImageDraw.Draw(base_s, "RGBA")
+    for y in range(sh):
+        u = y / float(max(1, sh - 1))
+        col = (
+            int(base_rgb[0] + (spot_rgb[0] - base_rgb[0]) * (u * 0.45)),
+            int(base_rgb[1] + (spot_rgb[1] - base_rgb[1]) * (u * 0.45)),
+            int(base_rgb[2] + (spot_rgb[2] - base_rgb[2]) * (u * 0.45)),
+            255,
+        )
+        bdraw.line([(0, y), (sw, y)], fill=col)
 
-    cx2 = int(width * (0.72 - 0.35 * ((seed_offset * 19) % 100) / 100.0))
-    cy2 = int(height * 0.72)
-    r2_max = int(max(width, height) * 0.42)
-    for step in range(20, 0, -1):
-        r = int(r2_max * (step / 20.0))
-        alpha = max(1, int(5 * (1.0 - step / 22.0)))
-        gdraw.ellipse((cx2 - r, cy2 - r, cx2 + r, cy2 + r), fill=(36, 48, 66, alpha))
+    # Off-center directional studio key light (upper-right / lower-edge rim falloff)
+    spot_s = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(spot_s, "RGBA")
+    key_x = int(sw * (0.72 if seed_offset % 2 == 0 else 0.28))
+    key_y = int(sh * 0.34)
+    kr = int(max(sw, sh) * 0.62)
+    sdraw.ellipse((key_x - kr, key_y - kr, key_x + kr, key_y + kr), fill=(*spot_rgb, 155))
+    # Focused rim accent bloom along side/lower edge
+    rim_x = int(sw * (0.82 if seed_offset % 2 == 0 else 0.18))
+    rim_y = int(sh * 0.78)
+    rr = int(max(sw, sh) * 0.40)
+    sdraw.ellipse((rim_x - rr, rim_y - rr, rim_x + rr, rim_y + rr), fill=(*rim_rgb, 56))
+    # Subtle soft secondary atmospheric kiss
+    sec_r = int(max(sw, sh) * 0.28)
+    sdraw.ellipse((key_x - sec_r, key_y - sec_r, key_x + sec_r, key_y + sec_r), fill=(*sec_rgb, 20))
 
-    step = max(110, width // 9)
-    for x in range(0, width, step):
-        gdraw.line([(x, 0), (x, height)], fill=(255, 255, 255, 8), width=1)
-    for y in range(0, height, step):
-        gdraw.line([(0, y), (width, y)], fill=(255, 255, 255, 8), width=1)
+    spot_blur = spot_s.filter(ImageFilter.GaussianBlur(radius=42))
+    composited_s = Image.alpha_composite(base_s, spot_blur)
+    composited = composited_s.resize((width, height), Image.Resampling.BICUBIC)
 
-    for _ in range(3200):
+    # 2. Fine tactile editorial film grain (monochrome organic micro-texture)
+    grain = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(grain, "RGBA")
+    pixel_count = min(22000, int((width * height) * 0.011))
+    for _ in range(pixel_count):
         px = rng.randrange(0, width)
         py = rng.randrange(0, height)
-        s = rng.randrange(22, 58)
-        gdraw.point((px, py), fill=(s, s, s, 52))
+        if rng.random() > 0.5:
+            gdraw.point((px, py), fill=(255, 255, 255, rng.randrange(8, 22)))
+        else:
+            gdraw.point((px, py), fill=(0, 0, 0, rng.randrange(10, 26)))
 
-    for _ in range(26):
-        bx = rng.randrange(60, width - 60)
-        by = rng.randrange(120, height - 120)
-        br = rng.randrange(2, 6)
-        gdraw.ellipse((bx - br, by - br, bx + br, by + br), fill=(*tint, rng.randrange(18, 52)))
-
-    composited = Image.alpha_composite(base.convert("RGBA"), glow).convert("RGB")
+    final_img = Image.alpha_composite(composited, grain).convert("RGB")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    composited.save(destination, format="PNG")
+    final_img.save(destination, format="PNG")
     return destination
 
 
@@ -396,11 +473,13 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
         return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
 
     is_light = bool(theme.get("is_light"))
-    accent_rgb = _hex_rgb(theme.get("accent", "#D4AF37"))
-    accent2_rgb = _hex_rgb(theme.get("accent_secondary", "#5EA884"))
-    bg_rgb = _hex_rgb(theme.get("bg_start", "#0E201B"))
+    hl_style = COVER_NICHE_STYLES["hidden_library"]
+    has_override_theme = bool(str(draft.get("visual_look_override") or "").strip())
+    accent_rgb = _hex_rgb(theme.get("accent", "#C9A45C")) if has_override_theme else hl_style["rim_rgb"]
+    accent2_rgb = _hex_rgb(theme.get("accent_secondary", "#5EA884")) if has_override_theme else hl_style["secondary_rgb"]
+    bg_rgb = _hex_rgb(theme.get("bg_start", "#15100C")) if has_override_theme else hl_style["base_rgb"]
     ink_rgb = _hex_rgb(theme.get("ink", "#F5F1E6"))
-    muted_rgb = _hex_rgb(theme.get("ink_muted", "#A9C2B6"))
+    muted_rgb = _hex_rgb(theme.get("ink_muted", "#D4C4A8"))
     accent_rgba = (*accent_rgb, 255)
 
     if cover_bg_path and cover_bg_path.exists():
@@ -419,7 +498,7 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
         canvas = raw.crop((left, top, left + w, top + h)).convert("RGBA")
     else:
         fallback = output_png.with_name("book-cover-fallback-bg.png")
-        make_themed_backdrop_plate(theme, fallback, seed_offset=int(draft.get("chapter_number") or 1) + 77, width=w, height=h)
+        make_procedural_canvas((w, h), fallback, seed_offset=int(draft.get("chapter_number") or 1) + 77, niche="hidden_library")
         canvas = Image.open(fallback).convert("RGBA")
         fallback.unlink(missing_ok=True)
 
@@ -447,7 +526,7 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
     title_font = resized_font(128, extra_bold=True)
     meta_font = resized_font(28, bold=False)
 
-    eyebrow = f"BOOK  ·  CH {ch_num:02d}" + (f"  ·  {ch_title[:30]}" if ch_title else "")
+    eyebrow = f"HIDDEN LIBRARY  ·  BOOK  ·  CH {ch_num:02d}" + (f"  ·  {ch_title[:24]}" if ch_title else "")
     draw.text((140, 118), eyebrow, font=eyebrow_font, fill=accent_rgba)
     bw = draw.textlength(brand_h, font=eyebrow_font)
     draw.text((w - 96 - bw, 118), brand_h, font=eyebrow_font, fill=(*accent_rgb, 225))
@@ -478,12 +557,15 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
 
 
 def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, output_png: Path) -> Path:
-    """FROZEN: Create razor-sharp minimalist 1080x1920 Reel/Shorts Cover PNG (zero AI-rendered text)."""
+    """Create razor-sharp niche-locked minimalist 1080x1920 Reel/Shorts Cover PNG (zero AI-rendered text)."""
     if str(draft.get("content_kind") or "").lower() == "book_chapter":
         return render_book_landscape_cover(draft, cover_bg_path, output_png)
     cover_cfg = draft.get("cover_config") or {}
-    is_crimson = cover_cfg.get("tone_badge") == "crimson"
-    accent_color = CRIMSON if is_crimson else GOLD
+    niche_key = resolve_cover_niche(draft)
+    style = COVER_NICHE_STYLES[niche_key]
+    accent_color = style["accent_rgba"]
+    secondary_rgba = (*style["secondary_rgb"], 215)
+    scrim_rgb = style["scrim_rgb"]
 
     if cover_bg_path and cover_bg_path.exists():
         raw = Image.open(cover_bg_path).convert("RGB")
@@ -501,34 +583,30 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
         canvas = raw.crop((left, top, left + WIDTH, top + HEIGHT)).convert("RGBA")
     else:
         fallback = output_png.with_name("cover-fallback-bg.png")
-        make_procedural_canvas((WIDTH, HEIGHT), fallback, seed_offset=int(draft.get("pillar_id") or 1) + 10, crimson_hint=is_crimson)
+        make_procedural_canvas(
+            (WIDTH, HEIGHT),
+            fallback,
+            seed_offset=int(draft.get("pillar_id") or 1) + 10,
+            crimson_hint=(cover_cfg.get("tone_badge") == "crimson" and niche_key != "automation_edge"),
+            niche=niche_key,
+        )
         canvas = Image.open(fallback).convert("RGBA")
         fallback.unlink(missing_ok=True)
 
+    # Smooth parabolic directional readability scrim (zero horizontal banding lines!)
     scrim = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(scrim)
     for row in range(0, HEIGHT, 4):
         y_norm = row / float(HEIGHT)
-        if y_norm < 0.42:
-            a = int(175 * ((1.0 - y_norm / 0.42) ** 1.35) + 32)
-        elif y_norm > 0.62:
-            a = int(205 * (((y_norm - 0.62) / 0.38) ** 1.25) + 32)
-        else:
-            a = 38
-        sdraw.rectangle((0, row, WIDTH, min(HEIGHT, row + 4)), fill=(10, 10, 10, min(230, a)))
+        dist = abs(y_norm - 0.50) * 2.0
+        a = int(20 + 145 * (dist ** 2.2))
+        sdraw.rectangle((0, row, WIDTH, min(HEIGHT, row + 4)), fill=(*scrim_rgb, min(185, a)))
 
     img = Image.alpha_composite(canvas, scrim)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    niche_eyebrows = {
-        "automation_edge": "AUTOMATION EDGE",
-        "capital_code": "CAPITAL CODE",
-        "hidden_library": "HIDDEN LIBRARY",
-    }
-    pillar_names = {1: "AUTOMATION EDGE", 2: "CAPITAL CODE", 3: "HIDDEN LIBRARY"}
-    niche_key = str(draft.get("niche") or "").strip().lower()
-    eyebrow = niche_eyebrows.get(niche_key) or pillar_names.get(int(draft.get("pillar_id") or 1), "INTELLIGENCE BRIEF")
-    brand = str((draft.get("video_config") or {}).get("brand_handle") or "").strip().upper()
+    eyebrow = style["eyebrow"]
+    brand = str((draft.get("video_config") or {}).get("brand_handle") or BRAND_HANDLE).strip().upper()
     eyebrow_text = f"{brand}  ·  {eyebrow}" if brand else eyebrow
 
     eyebrow_font = resized_font(30, bold=True)
@@ -541,19 +619,21 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
         title_font = resized_font(98, extra_bold=True)
         lines = wrap_lines(draw, title_text, title_font, WIDTH - 140)[:3]
 
-    bar_w = 120
-    draw.rectangle(((WIDTH - bar_w) // 2, 230, (WIDTH + bar_w) // 2, 237), fill=accent_color)
+    bar_w = 128
+    draw.rectangle(((WIDTH - bar_w) // 2, 230, (WIDTH + bar_w) // 2, 236), fill=accent_color)
     ew = draw.textlength(eyebrow_text, font=eyebrow_font)
     draw.text(((WIDTH - ew) / 2.0, 262), eyebrow_text, font=eyebrow_font, fill=accent_color)
 
     line_h = title_font.size + 14
     block_h = len(lines) * line_h
-    title_y = max(380, int(HEIGHT * 0.56) - block_h // 2)
+    title_y = max(380, int(HEIGHT * 0.54) - block_h // 2)
     end_y = draw_accented_lines(
         draw, lines, str(cover_cfg.get("accent_word") or ""), accent_color,
         (70, title_y), title_font, line_gap=14, center=True, canvas_w=WIDTH,
     )
-    draw.rectangle(((WIDTH - 140) // 2, end_y + 24, (WIDTH + 140) // 2, end_y + 32), fill=accent_color)
+    # Crisp bottom dual-tone underline (niche accent + subtle silver/platinum hairline)
+    draw.rectangle(((WIDTH - 148) // 2, end_y + 24, (WIDTH + 148) // 2, end_y + 31), fill=accent_color)
+    draw.rectangle(((WIDTH - 80) // 2, end_y + 40, (WIDTH + 80) // 2, end_y + 42), fill=secondary_rgba)
 
     output_png.parent.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").save(output_png, format="PNG", optimize=True)

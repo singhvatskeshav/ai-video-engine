@@ -2,7 +2,7 @@
 // 3-Niche Media Ecosystem: Automation Edge (9:16) + Capital Code (9:16) + Hidden Library Book Studio (16:9, 60.5-119.5s)
 // Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
 
-const SPEC_VERSION = "2026-12-25-engine1-v5.3";
+const SPEC_VERSION = "2026-12-25-engine1-v5.3.1";
 
 const NICHES = {
   automation_edge: {
@@ -553,7 +553,7 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v5.3 — 3-Niche Ecosystem: Automation Edge (9:16) · Capital Code (9:16) · Hidden Library (16:9)",
+        engine: "Engine 1 v5.3.1 — 3-Niche Ecosystem: Automation Edge (9:16) · Capital Code (9:16) · Hidden Library (16:9)",
         spec_version: SPEC_VERSION,
         brand: { name: BRAND_NAME, handle: trimEnv(env.BRAND_HANDLE) || BRAND_HANDLE },
         default_language: DEFAULT_LANGUAGE,
@@ -3785,9 +3785,9 @@ Return STRICT JSON:
   },
   "cover_config": {
     "title": "2-4 WORD BOLD TITLE",
-    "accent_word": "1 word from title for gold highlight",
-    "tone_badge": "gold|crimson",
-    "flux_prompt": "minimalist dark luxury moody editorial photograph, matte black background #0A0A0A, single iconic physical subject representing the topic, dramatic rim lighting, subtle warm gold highlights, shallow depth of field, NO text, NO words, NO letters, NO watermark, vertical 9:16 composition"
+    "accent_word": "1 word from title for niche-colored highlight",
+    "tone_badge": "ice_blue|gold|antique_gold",
+    "flux_prompt": "Macro editorial studio photograph (85mm lens, f/2.0 shallow depth of field), ONE bespoke tactile real-world physical object derived directly from THIS video's exact title and tension (never wheat, coins, or generic templates), dramatic directional rim light matching active niche palette (automation_edge: matte graphite/midnight-slate with cool cobalt rim light; capital_code: matte deep emerald/obsidian with warm platinum/gold rim light; hidden_library: matte obsidian/walnut with antique candlelight/bronze rim light), hero object edge-framed in lower-left, lower-right, or side third with clean matte dark negative space in center for typography, NO empty striped walls, NO flat grids, NO 90% pitch-black void, NO neon cyberpunk clutter, NO faces, NO text, NO letters, NO numbers, NO watermarks, vertical 9:16 composition"
   },
   "video_config": {
     "format": "reel_1080p",
@@ -3819,21 +3819,144 @@ JSON:`;
   return callGeminiJson(env, scriptPrompt, { mode: "deep", maxOutputTokens: 8192 });
 }
 
-function buildDefaultFluxPrompt(draft) {
-  if (draft?.content_kind === "book_chapter") {
-    const bookTitle = String(draft.book_title || draft.book_master_map?.title || draft.editorial?.headline || "classic strategy book").slice(0, 80);
-    const domain = String(draft.domain || "strategy and knowledge").slice(0, 60);
-    const look = String(draft.visual_look_override || draft.visual_theme || "editorial documentary").slice(0, 60);
-    return `Cinematic widescreen 16:9 YouTube documentary thumbnail background representing the concepts of ${bookTitle} (${domain}), ${look} aesthetic, single iconic sculptural object under dramatic rim light, rich layered atmospheric depth, generous clean dark negative space on left and upper third for typography, zero text, zero words, zero letters, zero watermark, landscape 16:9`;
+const COVER_STUDIO_PALETTES = {
+  automation_edge: {
+    surface: "matte graphite and midnight-slate surface",
+    rim: "cool cobalt and electric ice-blue directional studio rim light",
+    accent_hex: "#38BDF8",
+  },
+  capital_code: {
+    surface: "matte deep emerald and dark obsidian stone surface",
+    rim: "restrained warm platinum and brushed-gold directional studio rim light",
+    accent_hex: "#D4AF37",
+  },
+  hidden_library: {
+    surface: "matte obsidian and dark walnut wood surface",
+    rim: "warm antique candlelight and aged bronze directional studio rim light",
+    accent_hex: "#C9A45C",
+  },
+};
+
+function _titleHash(str) {
+  let h = 2166136261;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
-  const subject = String(draft.editorial?.headline || draft.domain || "global infrastructure").slice(0, 110);
-  return `Minimalist dark luxury moody editorial photograph representing ${subject}, matte black background #0A0A0A, single dramatic iconic subject with warm gold rim lighting, ultra clean negative space at top and bottom, cinematic depth of field, zero text, zero letters, zero watermark, vertical 9:16`;
+  return Math.abs(h >>> 0);
 }
 
-async function generateFluxCoverAsset(env, newsId, fluxPrompt, origin) {
+function deriveCoverHeroObject(title, contextText = "", nicheId = "automation_edge") {
+  const combined = `${title || ""} ${contextText || ""}`.toLowerCase();
+  const h = _titleHash(`${title || ""}|${nicheId}`);
+  const placements = ["lower-right third", "lower-left third", "right side third", "left side third"];
+  const placement = placements[h % placements.length];
+
+  const rules = [
+    [/\b(excel|sheet|spreadsheet|copy[- ]?paste|manual|workflow|automate|automation|task|hours?|time|schedule|cron|pipeline)\b/, [
+      "macro brushed-steel interlocking gears beside a milled aluminum toggle lever",
+      "precision CNC-machined matte-titanium stopwatch mechanism partially open with exposed steel springs",
+      "heavy anodized-graphite mechanical relay switch paired with brushed stainless steel rods",
+    ]],
+    [/\b(fiber|fibre|optic|network|agent|cloud|server|api|code|terminal|llm|prompt|model|gpu|chip|silicon|wafer|data|software|app)\b/, [
+      "macro translucent fiber-optic cable bundle tipped with cool refracted light points",
+      "micro-etched raw silicon wafer die angled sharply on dark anodized aluminum",
+      "machined matte-black server heatsink fins catching razor-thin directional rim light",
+    ]],
+    [/\b(robot|robotics|factory|hardware|drone|humanoid|actuator|sensor|manufacturing)\b/, [
+      "articulated matte-titanium robotic joint piston with fine knurled steel rings",
+      "precision harmonic-drive actuator gear resting on dark slate stone",
+    ]],
+    [/\b(prism|fracture|break|shatter|bubble|crash|trap|illusion|myth|risk|blind|error|mistake|fail|crisis|shock|disrupt)\b/, [
+      "fractured smoked-glass optical prism splitting a single crisp studio beam",
+      "cracked tempered architectural glass slab standing upright in directional rim light",
+    ]],
+    [/\b(bank|rbi|sebi|sec|fed|interest|rate|liquidity|vault|credit|loan|debt|deposit|lock|safe|policy|law|rule|regulation|court|circular|tax|tariff)\b/, [
+      "heavy brushed-brass vault locking wheel showing fine machined grooves",
+      "carved dark marble seal stamp resting beside thick folded cotton-rag ledger sheets",
+      "machined steel padlock shackle illuminated along one crisp chamfered edge",
+    ]],
+    [/\b(margin|revenue|profit|price|pricing|valuation|equity|ipo|merger|m&a|acquisition|capital|market|economy|economic|wealth|money|billion|crore|fund|investor|earnings|unit)\b/, [
+      "stacked matte-obsidian architectural ledger blocks balanced across a brushed platinum fulcrum",
+      "precision brass balance scale beam holding a dark slate counterweight block",
+      "tiered frosted-glass and dark-emerald architectural monolith bars catching subtle rim highlights",
+    ]],
+    [/\b(chess|power|strategy|war|statecraft|machiavelli|kautilya|sun\s+tzu|monopoly|zero\s+to\s+one|compete|competition|leverage|game|moat|outsider)\b/, [
+      "weighted matte-bronze king chess piece casting a long crisp angled shadow",
+      "sculpted dark obsidian rook piece beside a tarnished brass compass dial",
+    ]],
+    [/\b(mind|psychology|bias|habit|focus|attention|decision|think|thinking|brain|ego|patience|execution|calm|discipline|stoic|philosophy)\b/, [
+      "open antique brass pocket-watch escapement showing crisp balance wheel geometry",
+      "heavy smoked-quartz hourglass half-filled with fine matte charcoal sand",
+    ]],
+    [/\b(book|chapter|library|pages?|author|story|essay|history|letter|manuscript|note|archive)\b/, [
+      "macro leather-bound hardcover spine corner with deckled cream page edges and aged brass bookmark",
+      "stack of matte clothbound archival volumes with textured linen fibers catching warm rim light",
+    ]],
+  ];
+
+  for (const [re, options] of rules) {
+    if (re.test(combined)) {
+      return { hero_object: options[h % options.length], placement };
+    }
+  }
+
+  // Dynamic title-hashed fallback pool (never a single static object!)
+  const poolByNiche = {
+    automation_edge: [
+      "machined anodized-aluminum rotary dial with subtle chamfered light edge",
+      "precision brushed-steel caliper jaws resting on dark graphite plate",
+      "bundled braided matte-black coaxial cables terminating in brushed steel connectors",
+    ],
+    capital_code: [
+      "heavy brushed-platinum domino slab poised upright beside dark marble blocks",
+      "architectural fluted obsidian column fragment lit along its carved ridges",
+      "machined solid-brass drafting compass angled over dark emerald matte slate",
+    ],
+    hidden_library: [
+      "vintage brass magnifying glass rim resting over textured linen-bound book edge",
+      "weathered bronze astrolabe ring angled on dark walnut wood grain",
+      "carved smoked-walnut chess knight positioned against textured parchment folds",
+    ],
+  };
+  const pool = poolByNiche[nicheId] || poolByNiche.capital_code;
+  return { hero_object: pool[h % pool.length], placement };
+}
+
+function buildDefaultFluxPrompt(draft) {
+  const isBook = draft?.content_kind === "book_chapter";
+  const nicheId = isBook
+    ? "hidden_library"
+    : resolveNicheById(draft?.niche, draft?.pillar_id || 1, "reel").id;
+  const pal = COVER_STUDIO_PALETTES[nicheId] || COVER_STUDIO_PALETTES.capital_code;
+  const titleSeed = isBook
+    ? `${draft?.book_title || draft?.book_master_map?.title || ""} ${draft?.chapter_title || ""} ${draft?.cover_config?.title || ""}`
+    : `${draft?.cover_config?.title || ""} ${draft?.editorial?.headline || ""}`;
+  const tensionSeed = isBook
+    ? `${draft?.narrative_trap || ""} ${draft?.domain || ""}`
+    : `${draft?.narrative_trap || ""} ${draft?.editorial?.summary || ""} ${draft?.signal || ""}`;
+  const { hero_object, placement } = deriveCoverHeroObject(titleSeed, tensionSeed, nicheId);
+  const cleanSubject = String(titleSeed || draft?.domain || "editorial insight").replace(/\s+/g, " ").trim().slice(0, 72);
+  const compClause = isBook
+    ? `landscape 16:9 widescreen composition, hero object edge-framed in the right third leaving generous clean matte dark negative space across the left and center thirds for typography`
+    : `vertical 9:16 composition, hero object edge-framed in the ${placement} leaving generous clean matte dark negative space across the center for typography`;
+
+  return [
+    `Macro editorial studio photograph inspired by "${cleanSubject}"`,
+    `featuring ${hero_object}`,
+    `shot on 85mm macro lens, shallow depth of field (f/2.0 soft bokeh), rich tactile real-world material textures`,
+    `dramatic directional studio rim light (${pal.rim}) on a ${pal.surface}`,
+    compClause,
+    `STRICTLY NO empty striped walls, NO generic flat grids, NO 90% pitch-black void, NO neon cyberpunk clutter, NO faces, NO text, NO letters, NO numbers, NO watermarks`,
+  ].join(", ");
+}
+
+async function generateFluxCoverAsset(env, newsId, fluxPrompt, origin, nicheId = "") {
   if (!env.AI || !env.VIDEO_DRAFTS) return null;
   try {
-    const cleanPrompt = `${String(fluxPrompt || "").slice(0, 600)}, NO text, NO words, NO letters, NO logo, matte black shadows #0A0A0A, moody editorial lighting`;
+    const pal = COVER_STUDIO_PALETTES[nicheId] || COVER_STUDIO_PALETTES.capital_code;
+    const cleanPrompt = `${String(fluxPrompt || "").slice(0, 900)}, 85mm macro editorial studio lighting, ${pal.rim}, ${pal.surface}, edge-framed composition with clean matte dark negative space for typography, NO empty striped walls, NO flat grids, NO 90% pitch-black void, NO neon cyberpunk clutter, NO faces, NO text, NO words, NO letters, NO numbers, NO logo, NO watermark`;
     // Schema allows only `prompt` (1..2048 chars) and `steps` (<=8); do NOT send `seed` (causes error 5006).
     const aiResp = await env.AI.run(FLUX_MODEL, {
       prompt: cleanPrompt.slice(0, 2000),
@@ -3885,6 +4008,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     draft.news_id,
     draft.cover_config.flux_prompt || buildDefaultFluxPrompt(draft),
     origin,
+    draft.niche,
   );
   if (cover) {
     draft.cover_config.cover_asset_url = cover.url;
@@ -4320,8 +4444,8 @@ function normalizeDraft(input, sources, options = {}) {
     cover_config: {
       title: String(rawCover.title || prevCover.title || "WATCH CLOSER").toUpperCase().slice(0, 42),
       accent_word: String(rawCover.accent_word || prevCover.accent_word || "").toUpperCase().slice(0, 24),
-      tone_badge: rawCover.tone_badge === "crimson" ? "crimson" : "gold",
-      flux_prompt: String(rawCover.flux_prompt || prevCover.flux_prompt || buildDefaultFluxPrompt({ ...input, content_kind: isBook ? "book_chapter" : "reel", book_title: resolvedBookTitle, domain: bookDomain })).slice(0, 600),
+      tone_badge: rawCover.tone_badge === "crimson" ? "crimson" : (resolvedNicheObj.id === "automation_edge" ? "ice_blue" : (resolvedNicheObj.id === "hidden_library" ? "antique_gold" : "gold")),
+      flux_prompt: String(rawCover.flux_prompt || prevCover.flux_prompt || buildDefaultFluxPrompt({ ...input, niche: resolvedNicheObj.id, pillar_id: resolvedPillarId, content_kind: isBook ? "book_chapter" : "reel", book_title: resolvedBookTitle, domain: bookDomain })).slice(0, 950),
       cover_asset_url: rawCover.cover_asset_url || prevCover.cover_asset_url || "",
       cover_exp: rawCover.cover_exp || prevCover.cover_exp || 0,
     },
