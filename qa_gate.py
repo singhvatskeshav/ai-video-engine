@@ -18,8 +18,11 @@ Checks:
 from __future__ import annotations
 
 import argparse
+import cmath
 import json
+import math
 import re
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -234,6 +237,128 @@ def check_frame_array_lower_deck(img: Image.Image, *, content_kind: str = "reel"
     return {"ok": not is_blank, **stats, "crop_y0": y0, "crop_y1": h}
 
 
+def _fft_power_radix2(samples: list[float]) -> list[float]:
+    """Iterative radix-2 Cooley-Tukey FFT power spectrum (pure stdlib, zero numpy needed)."""
+    n = len(samples)
+    a = [complex(x, 0.0) for x in samples]
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    while length <= n:
+        half = length >> 1
+        wlen = cmath.exp(-2j * math.pi / length)
+        for i in range(0, n, length):
+            w = 1.0 + 0.0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    half_n = n // 2 + 1
+    return [a[i].real * a[i].real + a[i].imag * a[i].imag for i in range(half_n)]
+
+
+def detect_continuous_drone(video_or_audio_path: Path, *, max_seconds: float = 45.0) -> dict[str, Any]:
+    """Detect continuous narrow-band synthetic beep/sine drone via STFT persistence."""
+    sr = 8000
+    win = 512
+    try:
+        with tempfile.TemporaryDirectory(prefix="engine1-spec-") as tmp:
+            wav_path = Path(tmp) / "audio.wav"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(video_or_audio_path),
+                    "-t", f"{max_seconds:.1f}", "-ac", "1", "-ar", str(sr),
+                    "-c:a", "pcm_s16le", str(wav_path),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+            raw = wav_path.read_bytes()
+    except Exception:
+        return {"checked": False, "drone_detected": False, "single_bin_persist": 0.0, "steady_tonal_share": 0.0, "worst_hz": 0.0, "env_cv": 1.0}
+
+    data_idx = raw.find(b"data")
+    if data_idx < 0 or len(raw) < data_idx + 10:
+        return {"checked": False, "drone_detected": False, "single_bin_persist": 0.0, "steady_tonal_share": 0.0, "worst_hz": 0.0, "env_cv": 1.0}
+    pcm_bytes = raw[data_idx + 8:]
+    n_samp = len(pcm_bytes) // 2
+    if n_samp < win * 4:
+        return {"checked": False, "drone_detected": False, "single_bin_persist": 0.0, "steady_tonal_share": 0.0, "worst_hz": 0.0, "env_cv": 1.0}
+
+    samples = [v / 32768.0 for v in struct.unpack(f"<{n_samp}h", pcm_bytes[: n_samp * 2])]
+    hann = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (win - 1))) for i in range(win)]
+    # Sample up to 120 evenly spaced frames across the audio for speed + accuracy
+    max_start = n_samp - win
+    step = max(256, max_start // 120)
+    n_bins = win // 2 + 1
+    persist_counts = [0] * n_bins
+    frame_specs: list[list[float]] = []
+    rms_list: list[float] = []
+    for s in range(0, max_start, step):
+        seg = samples[s: s + win]
+        rms = math.sqrt(sum(x * x for x in seg) / win)
+        if rms < 0.002:
+            continue
+        rms_list.append(rms)
+        pwr = _fft_power_radix2([seg[i] * hann[i] for i in range(win)])
+        total = sum(pwr) + 1e-12
+        norm = [p / total for p in pwr]
+        frame_specs.append(norm)
+        for bi, val in enumerate(norm):
+            if val > 0.14:
+                persist_counts[bi] += 1
+
+    n_frames = len(frame_specs)
+    if n_frames < 8:
+        return {"checked": True, "drone_detected": False, "single_bin_persist": 0.0, "steady_tonal_share": 0.0, "worst_hz": 0.0, "env_cv": 1.0}
+
+    # Check only drone-prone band (70..3000 Hz)
+    min_bin = max(1, int(70.0 * win / sr))
+    max_bin = min(n_bins - 1, int(3000.0 * win / sr))
+    best_bin = max(range(min_bin, max_bin + 1), key=lambda b: persist_counts[b])
+    single_bin_persist = persist_counts[best_bin] / n_frames
+    worst_hz = best_bin * sr / win
+
+    p25_idx = max(0, int(n_frames * 0.25))
+    p25_vals: list[float] = []
+    for b in range(min_bin, max_bin + 1):
+        col = sorted(fr[b] for fr in frame_specs)
+        p25_vals.append(col[p25_idx])
+    p25_vals.sort(reverse=True)
+    steady_tonal_share = sum(p25_vals[:3])
+
+    mean_rms = sum(rms_list) / len(rms_list)
+    var_rms = sum((r - mean_rms) ** 2 for r in rms_list) / len(rms_list)
+    env_cv = math.sqrt(var_rms) / (mean_rms + 1e-6)
+
+    # Narrow-band constant synthetic beep/drone: fixed bin dominates >=72% of frames AND steady share >=0.30 AND flat envelope
+    drone_detected = bool(single_bin_persist >= 0.72 and steady_tonal_share >= 0.30 and env_cv < 0.35)
+    # Also catch loud single-frequency constant whine riding quietly underneath dynamic speech
+    if single_bin_persist >= 0.88 and worst_hz >= 100.0:
+        drone_detected = True
+
+    return {
+        "checked": True,
+        "drone_detected": drone_detected,
+        "single_bin_persist": round(single_bin_persist, 3),
+        "steady_tonal_share": round(steady_tonal_share, 3),
+        "worst_hz": round(worst_hz, 1),
+        "env_cv": round(env_cv, 3),
+    }
+
+
 def evaluate_video_qa(
     video_path: Path,
     *,
@@ -283,6 +408,10 @@ def evaluate_video_qa(
     audio_levels = measure_audio_levels(video_path) if media["has_audio"] else {"ok": False, "mean_volume_db": -99.0, "max_volume_db": -99.0, "integrated_lufs": -99.0}
     if media["has_audio"] and not audio_levels["ok"]:
         issues.append(f"audio_too_quiet_or_silent (mean={audio_levels['mean_volume_db']}dB, max={audio_levels['max_volume_db']}dB)")
+
+    drone_check = detect_continuous_drone(video_path) if media["has_audio"] else {"checked": False, "drone_detected": False}
+    if drone_check.get("drone_detected"):
+        issues.append(f"synthetic_drone_detected (hz={drone_check.get('worst_hz')}, persist={drone_check.get('single_bin_persist')})")
 
     if min_proof_font_px is not None and min_proof_font_px < MIN_PROOF_FONT_PX:
         warnings.append(f"proof_font_below_30px ({min_proof_font_px:.1f}px)")
@@ -399,6 +528,8 @@ def evaluate_video_qa(
         "is_light_theme": is_light_theme,
         "media": media,
         "audio_levels": audio_levels,
+        "drone_check": drone_check,
+        "drone_detected": bool(drone_check.get("drone_detected", False)),
         "longest_voice_silence_ms": longest_voice_silence_ms,
         "min_proof_font_px": min_proof_font_px,
         "caption_safe_ok": caption_safe_ok,

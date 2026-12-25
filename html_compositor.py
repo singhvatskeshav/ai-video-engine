@@ -438,16 +438,29 @@ def _build_zoomed_quote_card_html(cap_meta: dict[str, Any], scene: dict[str, Any
         f'</div>'
     ) if key_fig else ""
 
+    clean_pub = re.sub(r"\s*\([^)]*\)\s*$", "", str(cutout.get("publisher") or cap_meta.get("publisher") or "SOURCE")).strip().upper()[:26]
+    src_url = str(cutout.get("url") or cap_meta.get("url") or "").strip()
+    domain_lbl = ""
+    if src_url.startswith("http"):
+        from urllib.parse import urlparse as _up
+        domain_lbl = _up(src_url).netloc.replace("www.", "")[:30]
+    niche_key = str(scene.get("niche") or "").strip().lower()
+    hl_cls = "zq-hl zq-hl-blue" if niche_key == "automation_edge" else "zq-hl zq-hl-yellow"
+    quote_html = quote_html.replace('class="zq-hl"', f'class="{hl_cls}"')
     html_out = (
         f'<div class="zq-stage" id="cutout-stage">'
-        f'  <div class="zq-card" id="cutout-card">'
+        f'  <div class="zq-card zq-ivory" id="cutout-card">'
         f'    <div class="zq-clip"></div>'
-        f'    <div class="zq-accent-bar"></div>'
-        f'    <div class="zq-masthead">'
-        f'      <div class="zq-pub"><span class="zq-kind">{kind}</span> {_esc(re.sub(r"\\s*\\([^)]*\\)\\s*$", "", str(cutout.get("publisher") or cap_meta.get("publisher") or "SOURCE")).strip().upper()[:26])}</div>'
+        f'    <div class="zq-browser-bar">'
+        f'      <div class="zq-dots"><span></span><span></span><span></span></div>'
+        f'      <div class="zq-url">{_esc(domain_lbl or clean_pub.lower())}</div>'
         f'      <div class="zq-date">{pub_date}</div>'
         f'    </div>'
-        f'    <div class="zq-verified-tag">VERIFIED EXCERPT</div>'
+        f'    <div class="zq-accent-bar"></div>'
+        f'    <div class="zq-masthead">'
+        f'      <div class="zq-pub"><span class="zq-kind">{kind}</span> {_esc(clean_pub)}</div>'
+        f'      <div class="zq-verified-tag">VERIFIED EXCERPT</div>'
+        f'    </div>'
         f'    <div class="zq-quote">&ldquo;{quote_html}&rdquo;</div>'
         f'    {badge_html}'
         f'  </div>'
@@ -530,7 +543,7 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
         cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", spoken)
         if len(cta_pair) >= 2:
             opt_a, opt_b = _esc(cta_pair[0]), _esc(cta_pair[1])
-            q_lead = re.sub(r"(?:comment\s+mein|neeche\s+(?:sirf\s+)?(?:1|ek)\s+word|neeche\s+sirf|comment\s+1\s+word).*$", "", spoken, flags=re.IGNORECASE).strip()
+            q_lead = re.sub(r"(?:neeche\s+comment|comment\s+mein|neeche\s+(?:sirf\s+)?(?:1|ek)\s+word|neeche\s+sirf|comment\s+1\s+word).*$", "", spoken, flags=re.IGNORECASE).strip()
             if not q_lead:
                 q_lead = headline
             elif len(q_lead) > 95:
@@ -952,29 +965,25 @@ def _prepare_book_landscape_composition_dir(
     background: linear-gradient(135deg, var(--bg-start) 0%, var(--bg-end) 100%);
   }}
 
-  .bg-mover {{ position: absolute; inset: -90px; width: 2100px; height: 1260px; overflow: hidden; z-index: 1; opacity: {max(0.28, float(theme["broll_opacity"]))}; mix-blend-mode: {mix_mode}; }}
+  .bg-mover {{ position: absolute; inset: -90px; width: 2100px; height: 1260px; overflow: hidden; z-index: 1; opacity: {0.42 if theme["is_light"] else 0.72}; mix-blend-mode: normal; }}
   #bg-video, .bg-media-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }}
   .bg-tint {{
     position: absolute; inset: 0; z-index: 2; pointer-events: none;
-    background:
-      radial-gradient(ellipse 980px 580px at 26% 34%, {theme["accent"]}26 0%, transparent 72%),
-      radial-gradient(ellipse 1020px 640px at 78% 72%, {theme["accent_secondary"]}26 0%, transparent 72%);
+    background: {"rgba(244,239,230,0.34)" if theme["is_light"] else "rgba(8,12,16,0.22)"};
   }}
-  .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.90; {tex_css} }}
+  .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.28; {tex_css} }}
   .grain-layer {{
-    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.055;
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
     background-image: url("{grain_svg}"); background-size: 220px 220px;
     mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
   }}
   .vignette-layer {{
     position: absolute; inset: 0; z-index: 4; pointer-events: none;
-    background: {"radial-gradient(ellipse 84% 78% at 50% 48%, transparent 56%, rgba(42,30,18,0.22) 100%)" if theme["is_light"] else "radial-gradient(ellipse 84% 78% at 50% 46%, transparent 50%, rgba(18,12,8,0.48) 100%)"};
+    background: {"radial-gradient(ellipse 78% 76% at 50% 46%, rgba(244,239,230,0.08) 0%, rgba(42,30,18,0.26) 100%)" if theme["is_light"] else "radial-gradient(ellipse 76% 74% at 50% 46%, rgba(0,0,0,0.20) 0%, rgba(0,0,0,0.32) 60%, rgba(0,0,0,0.62) 100%)"};
   }}
   .lower-wash {{
     position: absolute; left: 0; right: 0; top: 760px; bottom: 0; z-index: 5; pointer-events: none;
-    background: {theme["lower_wash"]}; opacity: 0.56;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 28%, black 100%);
-    mask-image: linear-gradient(to bottom, transparent 0%, black 28%, black 100%);
+    background: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.28) 54%, rgba(0,0,0,0.55) 100%); opacity: {0.18 if theme["is_light"] else 0.70};
   }}
   .depth-mote {{ position: absolute; border-radius: 999px; background: var(--accent); opacity: 0.22; z-index: 6; pointer-events: none; }}
 
@@ -1120,26 +1129,46 @@ def _prepare_book_landscape_composition_dir(
   .tl-lbl {{ font-size: 22px; font-weight: 700; color: var(--ink); }}
   .tl-src {{ font-family: var(--font-mono); font-size: 15px; color: var(--ink-muted); }}
 
-  /* Zoomed Quote / Source Note Card */
+  /* High-Contrast Off-White/Ivory Tactile Press Clipping / Browser Cutout (16:9) */
   .zq-stage {{ width: 100%; display: flex; align-items: center; justify-content: center; }}
-  .zq-card {{ width: 100%; max-width: 1000px; background: var(--surface); border: 2px solid var(--border-strong); border-radius: 20px; padding: 40px 44px; box-shadow: {card_shadow}; position: relative; }}
-  .zq-clip {{ position: absolute; top: -11px; left: 50%; transform: translateX(-50%) rotate(-1.2deg); width: 112px; height: 22px; border-radius: 3px; background: {"rgba(197,150,36,0.52)" if theme["is_light"] else "rgba(212,175,55,0.44)"}; border: 1px solid var(--border-strong); }}
-  .zq-accent-bar {{ position: absolute; top: 0; left: 0; right: 0; height: 8px; border-radius: 18px 18px 0 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }}
-  .zq-masthead {{ display: flex; justify-content: space-between; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1.5px solid var(--border); }}
-  .zq-pub {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 10px; }}
-  .zq-kind {{ padding: 4px 10px; border-radius: 5px; background: var(--accent); color: {"#FFF" if theme["is_light"] else "#0D1310"}; font-size: 14px; font-weight: 800; }}
-  .zq-date {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--accent-2); }}
-  .zq-verified-tag {{ display: inline-block; margin-bottom: 14px; padding: 4px 10px; border-radius: 4px; border: 1.5px solid var(--accent-2); color: var(--accent-2); font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 1.5px; }}
-  .zq-quote {{ font-family: var(--font-display); font-size: 38px; font-weight: 600; line-height: 1.32; color: var(--ink); }}
+  .zq-card {{
+    width: 100%; max-width: 1000px; background: linear-gradient(160deg, #FCFBF7 0%, #F3EDE0 100%);
+    color: #1A1A1A; border: 1px solid rgba(28, 25, 23, 0.18); border-radius: 14px;
+    padding: 0 0 34px; box-shadow: 0 22px 48px rgba(0, 0, 0, 0.48), 0 6px 16px rgba(0, 0, 0, 0.28);
+    position: relative; overflow: visible; transform: rotate(-1.2deg);
+  }}
+  .zq-clip {{ position: absolute; top: -12px; left: 50%; transform: translateX(-50%) rotate(1.5deg); width: 112px; height: 22px; border-radius: 3px; background: rgba(212, 175, 55, 0.56); border: 1px solid rgba(28, 25, 23, 0.22); z-index: 6; }}
+  .zq-browser-bar {{
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 24px; background: #EAE3D2; border-bottom: 1px solid rgba(28, 25, 23, 0.14);
+    border-radius: 13px 13px 0 0;
+  }}
+  .zq-dots {{ display: flex; gap: 7px; }}
+  .zq-dots span {{ width: 10px; height: 10px; border-radius: 999px; background: rgba(28, 25, 23, 0.24); display: inline-block; }}
+  .zq-dots span:first-child {{ background: #D9534F; }}
+  .zq-dots span:nth-child(2) {{ background: #E6A23C; }}
+  .zq-dots span:last-child {{ background: #3C9A5F; }}
+  .zq-url {{ flex: 1; font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: #3D3832; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }}
+  .zq-accent-bar {{ height: 5px; width: 100%; background: linear-gradient(90deg, var(--accent), #1A1A1A); }}
+  .zq-masthead {{ display: flex; align-items: center; justify-content: space-between; padding: 20px 40px 14px; margin-bottom: 14px; border-bottom: 2px solid #1C1917; }}
+  .zq-pub {{ font-family: var(--font-mono); font-size: 18px; font-weight: 800; color: #1C1917; display: flex; align-items: center; gap: 10px; }}
+  .zq-kind {{ padding: 4px 10px; border-radius: 4px; background: #1C1917; color: #FAF7F0; font-size: 13px; font-weight: 800; letter-spacing: 1px; }}
+  .zq-date {{ font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: #4B453E; }}
+  .zq-verified-tag {{ display: inline-block; padding: 4px 10px; border-radius: 4px; border: 1.5px solid #1C1917; color: #1C1917; font-family: var(--font-mono); font-size: 12px; font-weight: 800; letter-spacing: 1.4px; }}
+  .zq-quote {{ font-family: 'SourceSerif4HF', 'FrauncesHF', 'PlayfairHF', 'TiroDevHF', serif; font-size: 38px; font-weight: 600; line-height: 1.32; color: #1A1A1A; padding: 0 40px; }}
   .zq-hl {{
-    background: linear-gradient(to right, var(--hl-fill), var(--hl-fill)) no-repeat left center / 0% 100%;
-    color: var(--ink); padding: 3px 8px; margin: 0 -2px;
-    border-bottom: 4px solid var(--hl-bar); border-radius: 5px;
+    background: linear-gradient(to right, rgba(253, 224, 71, 0.62), rgba(253, 224, 71, 0.62)) no-repeat left center / 0% 100%;
+    color: #111111; padding: 3px 8px; margin: 0 -2px;
+    border-bottom: 4px solid #CA8A04; border-radius: 5px;
     -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }}
-  .zq-badge {{ margin-top: 22px; display: inline-flex; align-items: baseline; gap: 14px; padding: 12px 22px; border-radius: 12px; background: var(--surface-glass); border: 2px solid var(--accent); }}
+  .zq-hl-blue {{
+    background: linear-gradient(to right, rgba(56, 189, 248, 0.42), rgba(56, 189, 248, 0.42)) no-repeat left center / 0% 100%;
+    border-bottom-color: #0284C7;
+  }}
+  .zq-badge {{ margin: 22px 40px 0; display: inline-flex; align-items: baseline; gap: 14px; padding: 12px 22px; border-radius: 10px; background: #141413; border: 2px solid var(--accent); }}
   .zq-fig {{ font-family: var(--font-display); font-size: 46px; font-weight: 800; color: var(--accent); }}
-  .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: var(--ink-muted); }}
+  .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: #EAE4D8; }}
   .cutout-stage {{ position: relative; width: 100%; display: flex; align-items: center; justify-content: center; }}
   .cutout-card {{ position: relative; border-radius: 14px; overflow: hidden; background: #FFF; border: 2.5px solid var(--border-strong); box-shadow: {card_shadow}; }}
   .cutout-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }}
@@ -1590,35 +1619,32 @@ def prepare_scene_composition_dir(
     background: linear-gradient(155deg, var(--bg-start) 0%, var(--bg-end) 100%);
   }}
 
-  /* Full-bleed motion + depth layers Y=0..1920 (PURE atmospheric bleed in Y=1248..1920!) */
+  /* Full-bleed motion + crisp radial edge-vignette (ZERO heavy foggy wash over B-roll!) */
   .bg-mover {{
     position: absolute; inset: -90px; width: 1260px; height: 2100px;
-    overflow: hidden; z-index: 1; opacity: {max(0.28, float(theme["broll_opacity"]))};
-    mix-blend-mode: {mix_mode};
+    overflow: hidden; z-index: 1; opacity: {0.42 if theme["is_light"] else 0.78};
+    mix-blend-mode: normal;
   }}
   #bg-video, .bg-media-img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }}
   .bg-tint {{
     position: absolute; inset: 0; z-index: 2; pointer-events: none;
-    background:
-      radial-gradient(ellipse 760px 620px at 46% 36%, {theme["accent"]}26 0%, transparent 72%),
-      radial-gradient(ellipse 880px 760px at 54% 82%, {theme["accent_secondary"]}28 0%, transparent 72%);
+    background: {"rgba(244,239,230,0.34)" if theme["is_light"] else "rgba(8,12,16,0.22)"};
   }}
-  .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.94; {tex_css} }}
+  .texture-layer {{ position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0.24; {tex_css} }}
   .grain-layer {{
-    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.055;
+    position: absolute; inset: -60px; z-index: 4; pointer-events: none; opacity: 0.04;
     background-image: url("{grain_svg}"); background-size: 220px 220px;
     mix-blend-mode: {"multiply" if theme["is_light"] else "screen"};
   }}
   .vignette-layer {{
     position: absolute; inset: 0; z-index: 4; pointer-events: none;
-    background: {"radial-gradient(ellipse 84% 78% at 50% 48%, transparent 56%, rgba(42,30,18,0.22) 100%)" if theme["is_light"] else "radial-gradient(ellipse 84% 78% at 50% 46%, transparent 50%, rgba(18,12,8,0.48) 100%)"};
+    background: {"radial-gradient(ellipse 78% 76% at 50% 46%, rgba(244,239,230,0.08) 0%, rgba(42,30,18,0.28) 100%)" if theme["is_light"] else "radial-gradient(ellipse 74% 72% at 50% 44%, rgba(0,0,0,0.20) 0%, rgba(0,0,0,0.32) 58%, rgba(0,0,0,0.62) 100%)"};
   }}
   .lower-wash {{
-    position: absolute; left: 0; right: 0; top: 1120px; bottom: 0;
-    z-index: 5; pointer-events: none; background: {theme["lower_wash"]};
-    opacity: 0.56;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 100%);
-    mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 100%);
+    position: absolute; left: 0; right: 0; top: 1060px; bottom: 0;
+    z-index: 5; pointer-events: none;
+    background: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.30) 48%, rgba(0,0,0,0.58) 100%);
+    opacity: {0.16 if theme["is_light"] else 0.72};
   }}
   .depth-mote {{
     position: absolute; border-radius: 999px; background: var(--accent);
@@ -1709,49 +1735,66 @@ def prepare_scene_composition_dir(
   .es-name {{ font-family: var(--font-mono); font-size: 20px; font-weight: 700; letter-spacing: 1.8px; color: var(--ink); }}
   .es-handle {{ color: var(--accent); text-transform: none; letter-spacing: 0.4px; }}
 
-  /* Zoomed Mobile-Readable Proof Quote Card (>=38px text!) */
+  /* High-Contrast Off-White/Ivory Tactile Press Clipping / Browser Cutout (9:16, >=38px!) */
   .zq-stage {{ width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
-  /* Crisp razor-sharp foreground cards (1px high-contrast border, ZERO blur over text!) */
   .zq-card {{
-    width: 812px; background: var(--surface); border: 1px solid var(--border-strong);
-    border-radius: 18px; padding: 38px 40px 36px; box-shadow: {card_shadow}; position: relative; overflow: visible;
+    width: 812px; background: linear-gradient(160deg, #FCFBF7 0%, #F3EDE0 100%);
+    color: #1A1A1A; border: 1px solid rgba(28, 25, 23, 0.18); border-radius: 14px;
+    padding: 0 0 34px; box-shadow: 0 24px 54px rgba(0, 0, 0, 0.54), 0 6px 18px rgba(0, 0, 0, 0.30);
+    position: relative; overflow: visible; transform: rotate(-1.2deg);
   }}
   .zq-clip {{
-    position: absolute; top: -11px; left: 50%; transform: translateX(-50%) rotate(-1.2deg);
-    width: 112px; height: 22px; border-radius: 3px;
-    background: {"rgba(197,150,36,0.52)" if theme["is_light"] else "rgba(212,175,55,0.44)"};
-    border: 1px solid var(--border-strong); z-index: 6;
+    position: absolute; top: -12px; left: 50%; transform: translateX(-50%) rotate(1.6deg);
+    width: 118px; height: 22px; border-radius: 3px;
+    background: rgba(212, 175, 55, 0.58);
+    border: 1px solid rgba(28, 25, 23, 0.22); z-index: 6;
   }}
-  .zq-verified-tag {{
-    display: inline-block; margin-bottom: 14px; padding: 4px 10px; border-radius: 4px;
-    border: 1.5px solid var(--accent-2); color: var(--accent-2);
-    font-family: var(--font-mono); font-size: 13px; font-weight: 700; letter-spacing: 1.6px;
+  .zq-browser-bar {{
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 24px; background: #EAE3D2; border-bottom: 1px solid rgba(28, 25, 23, 0.14);
+    border-radius: 13px 13px 0 0;
   }}
-  .zq-accent-bar {{ position: absolute; top: 0; left: 0; right: 0; height: 9px; border-radius: 16px 16px 0 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }}
+  .zq-dots {{ display: flex; gap: 7px; }}
+  .zq-dots span {{ width: 11px; height: 11px; border-radius: 999px; background: rgba(28, 25, 23, 0.24); display: inline-block; }}
+  .zq-dots span:first-child {{ background: #D9534F; }}
+  .zq-dots span:nth-child(2) {{ background: #E6A23C; }}
+  .zq-dots span:last-child {{ background: #3C9A5F; }}
+  .zq-url {{ flex: 1; font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: #3D3832; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }}
+  .zq-accent-bar {{ height: 6px; width: 100%; background: linear-gradient(90deg, var(--accent), #1C1917); }}
   .zq-masthead {{
     display: flex; align-items: center; justify-content: space-between;
-    padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1.5px solid var(--border);
+    padding: 20px 38px 14px; margin-bottom: 16px; border-bottom: 2px solid #1C1917;
   }}
-  .zq-pub {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; letter-spacing: 0.8px; color: var(--ink); display: flex; align-items: center; gap: 10px; }}
-  .zq-kind {{ padding: 4px 10px; border-radius: 5px; background: var(--accent); color: {"#FFF" if theme["is_light"] else "#0D1310"}; font-size: 14px; font-weight: 800; letter-spacing: 1.2px; }}
-  .zq-date {{ font-family: var(--font-mono); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent-2); letter-spacing: 0.5px; }}
+  .zq-pub {{ font-family: var(--font-mono); font-size: 18px; font-weight: 800; letter-spacing: 0.6px; color: #1C1917; display: flex; align-items: center; gap: 10px; }}
+  .zq-kind {{ padding: 4px 10px; border-radius: 4px; background: #1C1917; color: #FAF7F0; font-size: 13px; font-weight: 800; letter-spacing: 1.2px; }}
+  .zq-date {{ font-family: var(--font-mono); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; color: #4B453E; letter-spacing: 0.4px; }}
+  .zq-verified-tag {{
+    display: inline-block; padding: 4px 10px; border-radius: 4px;
+    border: 1.5px solid #1C1917; color: #1C1917;
+    font-family: var(--font-mono); font-size: 12px; font-weight: 800; letter-spacing: 1.4px;
+  }}
   .zq-quote {{
-    font-family: var(--font-display); font-size: 40px; font-weight: 600; line-height: 1.30;
-    letter-spacing: -0.02em; color: var(--ink); text-wrap: pretty;
+    font-family: 'SourceSerif4HF', 'FrauncesHF', 'PlayfairHF', 'TiroDevHF', serif;
+    font-size: 40px; font-weight: 600; line-height: 1.32; padding: 0 38px;
+    letter-spacing: -0.02em; color: #1A1A1A; text-wrap: pretty;
   }}
   .zq-hl {{
-    background: linear-gradient(to right, var(--hl-fill), var(--hl-fill)) no-repeat left center / 0% 100%;
-    color: var(--ink); padding: 3px 8px; margin: 0 -2px;
-    border-bottom: 4px solid var(--hl-bar); border-radius: 5px;
+    background: linear-gradient(to right, rgba(253, 224, 71, 0.62), rgba(253, 224, 71, 0.62)) no-repeat left center / 0% 100%;
+    color: #111111; padding: 3px 8px; margin: 0 -2px;
+    border-bottom: 4px solid #CA8A04; border-radius: 5px;
     -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }}
+  .zq-hl-blue {{
+    background: linear-gradient(to right, rgba(56, 189, 248, 0.42), rgba(56, 189, 248, 0.42)) no-repeat left center / 0% 100%;
+    border-bottom-color: #0284C7;
+  }}
   .zq-badge {{
-    margin-top: 26px; display: inline-flex; align-items: baseline; gap: 14px;
-    padding: 12px 22px; border-radius: 12px; background: var(--surface-glass);
+    margin: 24px 38px 0; display: inline-flex; align-items: baseline; gap: 14px;
+    padding: 12px 22px; border-radius: 10px; background: #141413;
     border: 2px solid var(--accent);
   }}
   .zq-fig {{ font-family: var(--font-display); font-size: 48px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--accent); line-height: 1; }}
-  .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; letter-spacing: 1.2px; color: var(--ink-muted); text-transform: uppercase; }}
+  .zq-lbl {{ font-family: var(--font-mono); font-size: 16px; font-weight: 700; letter-spacing: 1.2px; color: #EAE4D8; text-transform: uppercase; }}
 
   /* Real PDF / tight cutout */
   .cutout-stage {{ position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }}
@@ -2033,8 +2076,8 @@ def prepare_scene_composition_dir(
     tl.set('#layer-cutout', {{ autoAlpha: 0 }}, 0);
     tl.fromTo('#layer-cutout', {{ autoAlpha: 0 }}, {{ autoAlpha: 1, duration: 0.12 }}, Math.max(0, CUTOUT_START - 0.04));
     tl.fromTo('#cutout-card',
-      {{ opacity: 0, y: 40, rotation: SCENE_DIR * 1.4, scale: 0.94 }},
-      {{ opacity: 1, y: 0, rotation: 0, scale: 1.0, duration: 0.48, ease: 'power4.out' }}, CUTOUT_START);
+      {{ opacity: 0, y: 40, rotation: -3.2, scale: 0.94 }},
+      {{ opacity: 1, y: 0, rotation: -1.2, scale: 1.0, duration: 0.48, ease: 'power4.out' }}, CUTOUT_START);
     const dim = document.getElementById('cutout-dim');
     if (dim) tl.fromTo(dim, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.35, ease: 'power2.inOut' }}, CUTOUT_START + 0.38);
     const img = document.getElementById('cutout-img');
@@ -2438,22 +2481,30 @@ def mux_scene_audio(
     theme: dict[str, Any],
     scene_index: int = 1,
     ambient_audio: bool = True,
+    music_track_path: Path | None = None,
     has_cutout: bool = False,
     has_explainer: bool = False,
     explainer_type: str = "",
     flowchart_steps: int = 0,
     is_closing: bool = False,
     audio_sample_rate: int = 44100,
-    target_lufs: float = -14.0,
+    target_lufs: float = -14.5,
 ) -> dict[str, Any]:
-    """Mix voiceover + phone-audible -24 dB ambient bed + crisp micro-SFX (clean abrupt tail cut!)."""
+    """Mix voiceover + gentle non-continuous micro-SFX (v5.4: ZERO synthetic sine/noise drone!).
+
+    When `music_track_path` is passed directly, mixes real CC0/PD music with FFmpeg sidechaincompress
+    ducking (-20 dB under speech, rising to -15 dB in pauses). Otherwise render.py applies one seamless
+    ducked music bed across the full concatenated video so music never restarts at scene cuts.
+    """
     inputs = ["-i", str(visual_mp4)]
     filters: list[str] = []
     mix_inputs: list[str] = []
     sr = int(audio_sample_rate)
+    next_input_idx = 1
 
     if voice_path and voice_path.exists():
         inputs += ["-i", str(voice_path)]
+        next_input_idx += 1
         # Broadcast High-Energy Audio Chain: HPF 80Hz -> +2dB presence lift 3.2kHz -> light acompressor -> loudnorm
         filters.append(
             f"[1:a]apad=pad_dur=0.65,atrim=0:{duration:.2f},"
@@ -2468,63 +2519,62 @@ def mux_scene_audio(
         mix_inputs.append("[sp]")
 
     sfx_count = 0
-    # 0:00 soft punchy bass hit on Scene 1 (audible harmonic overtone for phone speakers!)
+    # 0:00 soft brief accent hit on Scene 1 (non-continuous, 0.35s)
     if scene_index == 1:
         filters.append(
-            f"aevalsrc='0.34*sin(2*PI*(95-38*t)*t)*exp(-8*t)+0.16*sin(2*PI*180*t)*exp(-22*t)':s={sr}:d=0.45,"
-            f"lowpass=f=360,volume=0.42,aformat=sample_rates={sr}:channel_layouts=stereo[bass]"
+            f"aevalsrc='0.26*sin(2*PI*(92-36*t)*t)*exp(-10*t)+0.12*sin(2*PI*176*t)*exp(-24*t)':s={sr}:d=0.35,"
+            f"lowpass=f=340,volume=0.34,aformat=sample_rates={sr}:channel_layouts=stereo[bass]"
         )
         mix_inputs.append("[bass]")
         sfx_count += 1
     else:
-        # Clean transition whoosh on scene cut
+        # Subtle short transition air brush on scene cut (0.24s)
         filters.append(
-            f"anoisesrc=c=pink:r={sr}:d=0.30,bandpass=f=1350:w=900,"
-            f"afade=t=in:st=0:d=0.04,afade=t=out:st=0.14:d=0.16,"
-            f"volume=0.22,aformat=sample_rates={sr}:channel_layouts=stereo[whoosh]"
+            f"anoisesrc=c=pink:r={sr}:d=0.24,bandpass=f=1300:w=850,"
+            f"afade=t=in:st=0:d=0.04,afade=t=out:st=0.10:d=0.14,"
+            f"volume=0.16,aformat=sample_rates={sr}:channel_layouts=stereo[whoosh]"
         )
         mix_inputs.append("[whoosh]")
         sfx_count += 1
 
-    # Highlight/UI crisp click on proof cutout or stat badge
+    # Soft UI click on proof cutout or data chart (0.08s)
     if has_cutout or explainer_type in ("comparison_bars", "stakeholder_map", "case_timeline"):
         click_ms = 2480 if duration >= 5.8 else 650
         filters.append(
-            f"aevalsrc='0.28*sin(2*PI*980*t)*exp(-48*t)+0.14*sin(2*PI*1850*t)*exp(-85*t)':s={sr}:d=0.10,"
-            f"adelay={click_ms}|{click_ms},volume=0.26,aformat=sample_rates={sr}:channel_layouts=stereo[uiclick]"
+            f"aevalsrc='0.22*sin(2*PI*960*t)*exp(-56*t)':s={sr}:d=0.08,"
+            f"adelay={click_ms}|{click_ms},volume=0.18,aformat=sample_rates={sr}:channel_layouts=stereo[uiclick]"
         )
         mix_inputs.append("[uiclick]")
         sfx_count += 1
 
-    # Muted thud on EACH flowchart node reveal beat
+    # Soft muted thud on EACH flowchart node reveal beat (0.18s)
     if explainer_type == "flowchart" and flowchart_steps > 0:
         exp_start = 2.25 if duration >= 5.6 else 0.18
         beat_len = max(1.6, duration - exp_start - 0.25) / flowchart_steps
         for si in range(flowchart_steps):
             ms = int(round((exp_start + si * beat_len) * 1000))
             filters.append(
-                f"aevalsrc='0.30*sin(2*PI*(128-42*t)*t)*exp(-18*t)':s={sr}:d=0.22,"
-                f"adelay={ms}|{ms},volume=0.30,aformat=sample_rates={sr}:channel_layouts=stereo[fth{si}]"
+                f"aevalsrc='0.24*sin(2*PI*(124-40*t)*t)*exp(-22*t)':s={sr}:d=0.18,"
+                f"adelay={ms}|{ms},volume=0.22,aformat=sample_rates={sr}:channel_layouts=stereo[fth{si}]"
             )
             mix_inputs.append(f"[fth{si}]")
             sfx_count += 1
 
-    # Audible-on-phone minimalist ambient bed calibrated to -24 dB under normalized narration
-    bed_target_rel_db = -24.0
-    if ambient_audio:
-        freqs = theme.get("ambient_freq") or [110.0, 164.81, 220.0]
-        f0 = max(100.0, float(freqs[0]))
-        f1 = max(150.0, float(freqs[1]))
-        f2 = max(200.0, float(freqs[2]))
-        tail_cut = "afade=t=in:st=0:d=0.18" if is_closing else f"afade=t=in:st=0:d=0.25,afade=t=out:st={max(0.2, duration - 0.12):.2f}:d=0.12"
+    # Optional per-scene real music bed (ONLY when music_track_path is explicitly provided; ZERO synthetic sine drone!)
+    used_music_file = ""
+    if ambient_audio and music_track_path and Path(music_track_path).exists():
+        inputs += ["-stream_loop", "-1", "-i", str(music_track_path)]
+        m_idx = next_input_idx
+        used_music_file = Path(music_track_path).stem
+        filters.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=0:normalize=0,asplit=2[vo_main][vo_sc]")
         filters.append(
-            f"aevalsrc='(0.32*sin(2*PI*{f0:.2f}*t)+0.28*sin(2*PI*{f1:.2f}*t)+0.22*sin(2*PI*{f2:.2f}*t)"
-            f"+0.12*sin(2*PI*{f1*2:.2f}*t))*(0.72+0.28*sin(2*PI*0.24*t))':s={sr}:d={duration:.2f},"
-            f"lowpass=f=540,volume=0.14,{tail_cut},aformat=sample_rates={sr}:channel_layouts=stereo[amb]"
+            f"[{m_idx}:a]atrim=0:{duration:.2f},aresample={sr},aformat=sample_rates={sr}:channel_layouts=stereo,"
+            f"volume=-15dB,afade=t=in:st=0:d=0.25,afade=t=out:st={max(0.2, duration - 0.25):.2f}:d=0.25[mus_raw]"
         )
-        mix_inputs.append("[amb]")
-
-    filters.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=0:normalize=0[afinal]")
+        filters.append("[mus_raw][vo_sc]sidechaincompress=threshold=0.025:ratio=6:attack=60:release=420:makeup=1[mus_duck]")
+        filters.append(f"[vo_main][mus_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7[afinal]")
+    else:
+        filters.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=0:normalize=0[afinal]")
 
     subprocess.run(
         [
@@ -2548,6 +2598,8 @@ def mux_scene_audio(
         "voice_mean_db": round(voice_db, 2),
         "mixed_mean_db": round(out_db, 2),
         "ambient_enabled": ambient_audio,
-        "ambient_target_rel_db": bed_target_rel_db if ambient_audio else None,
+        "synthetic_drone_removed": True,
+        "music_track": used_music_file or "applied_at_concat",
+        "music_ducking": bool(used_music_file),
         "sfx_count": sfx_count,
     }

@@ -2,7 +2,59 @@
 // 3-Niche Media Ecosystem: Automation Edge (9:16) + Capital Code (9:16) + Hidden Library Book Studio (16:9, 60.5-119.5s)
 // Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
 
-const SPEC_VERSION = "2026-12-25-engine1-v5.3.1";
+const SPEC_VERSION = "2026-12-25-engine1-v5.4";
+
+const MUSIC_LIBRARY_MAP = {
+  automation_edge: { clean: "tech_pulse_clean", urgent: "tech_pulse_clean", investigative: "tech_investigative", reflective: "tech_pulse_clean" },
+  capital_code: { investigative: "doc_cello_tension", urgent: "doc_cello_tension", reflective: "boardroom_minimal", clean: "boardroom_minimal" },
+  hidden_library: { reflective: "warm_cinema_ambient", clean: "warm_cinema_ambient", investigative: "philosophical_minimal", urgent: "philosophical_minimal" },
+};
+
+function selectMusicTrack(nicheId, textBlob = "", explicitTrack = "") {
+  const valid = new Set(["tech_pulse_clean", "tech_investigative", "doc_cello_tension", "boardroom_minimal", "warm_cinema_ambient", "philosophical_minimal"]);
+  const nKey = MUSIC_LIBRARY_MAP[nicheId] ? nicheId : "automation_edge";
+  const low = String(textBlob || "").toLowerCase();
+  let mood = (nKey === "hidden_library" || nKey === "capital_code") ? "reflective" : "clean";
+  if (/(crash|scam|fraud|layoff|crisis|risk|trap|shock|warning|debt|loss|ban|fine|audit|leak|tariff|rbi|sebi|power|machiavelli|kautilya|war)/.test(low)) {
+    mood = "investigative";
+  } else if (/(breaking|urgent|fast|deadline|replace|today|24h)/.test(low)) {
+    mood = "urgent";
+  }
+  const exp = String(explicitTrack || "").trim().toLowerCase().replace(/\.mp3$/i, "");
+  return { music_track: valid.has(exp) ? exp : MUSIC_LIBRARY_MAP[nKey][mood], music_mood: mood };
+}
+
+function ensureFullPinnedComment(rawPinned, ctaPair = [], { headline = "", isBook = false } = {}) {
+  let cleaned = String(rawPinned || "").trim().replace(/^["']+|["']+$/g, "");
+  cleaned = cleaned.replace(/\b(follow\s+me|follow\s+for\s+more|like\s+and\s+subscribe|subscribe\s+karo|like\s+karo|share\s+karo)\b/gi, "").replace(/\s{2,}/g, " ").trim();
+  const words = cleaned.match(/[A-Za-z0-9']+/g) || [];
+  const truncated = words.length < 6 || !cleaned.includes("?");
+  if (!truncated) {
+    if (ctaPair.length >= 2) {
+      const [a, b] = [ctaPair[0].toUpperCase(), ctaPair[1].toUpperCase()];
+      if (!cleaned.toUpperCase().includes(a) || !cleaned.toUpperCase().includes(b)) {
+        return `${cleaned} Reply with 1 word: '${a}' or '${b}'?`;
+      }
+    }
+    return cleaned.slice(0, 320);
+  }
+  if (ctaPair.length >= 2) {
+    const [a, b] = [ctaPair[0].toUpperCase(), ctaPair[1].toUpperCase()];
+    return `Honest call on ${isBook ? "this chapter" : "this shift"}: are you picking '${a}' or '${b}' — and why in 1 line?`;
+  }
+  const bit = String(headline || "").replace(/\s+/g, " ").trim().slice(0, 52).replace(/[.,:;!?]+$/, "");
+  return bit
+    ? `Where do you stand on '${bit}' — drop 1 word and your biggest reason below?`
+    : "Which side of this trade-off actually holds up in real life — drop 1 word and why below?";
+}
+
+function withTimeout(promise, ms, label = "timeout") {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 const NICHES = {
   automation_edge: {
@@ -802,20 +854,50 @@ export default {
         const body = JSON.parse(rawBody || "{}");
 
         if (step === "tavily-search") {
-          const results = await searchTavily(env, String(body.query || ""), {
+          const out = await searchTavily(env, String(body.query || ""), {
             maxResults: Number(body.max_results) || 6,
             includeDomains: Array.isArray(body.include_domains) ? body.include_domains : undefined,
+            excludeDomains: Array.isArray(body.exclude_domains) ? body.exclude_domains : undefined,
             topic: body.topic === "news" ? "news" : "general",
-            searchDepth: body.search_depth === "basic" ? "basic" : "advanced",
+            searchDepth: body.search_depth === "advanced" ? "advanced" : "basic",
+            includeRawContent: body.include_raw_content === "markdown" ? "markdown" : Boolean(body.include_raw_content),
+            includePublishedDate: body.include_published_date !== false,
+            includeUsage: body.include_usage !== false,
             timeRange: typeof body.time_range === "string" ? body.time_range : null,
             filterByPublishedDate: Boolean(body.filter_by_published_date),
+            returnMeta: true,
           });
-          return json({ ok: true, results });
+          return json({ ok: true, results: out.results, usage_credits: out.usage_credits });
         }
         if (step === "tavily-extract") {
-          const urls = Array.isArray(body.urls) ? body.urls.slice(0, 3).map(String) : [];
-          const extracted = await extractTavilyUrls(env, urls);
-          return json({ ok: true, results: extracted });
+          const urls = Array.isArray(body.urls) ? body.urls.slice(0, 5).map(String) : [];
+          const out = await extractTavilyUrls(env, urls, {
+            extractDepth: body.extract_depth === "advanced" ? "advanced" : "basic",
+            includeUsage: body.include_usage !== false,
+            returnMeta: true,
+          });
+          return json({ ok: true, results: out.results, usage_credits: out.usage_credits });
+        }
+        if (step === "ai-patch") {
+          if (!env.AI) return json({ ok: false, error: "Workers AI binding unavailable" }, 503);
+          const aiPrompt = String(body.prompt || "").slice(0, 14000);
+          let aiResp = null;
+          const modelUsed = "@cf/openai/gpt-oss-120b";
+          try {
+            aiResp = await env.AI.run(modelUsed, {
+              messages: [{ role: "user", content: aiPrompt }],
+              max_tokens: 1600,
+              temperature: 0.1,
+            });
+          } catch {
+            aiResp = await env.AI.run(modelUsed, { input: aiPrompt });
+          }
+          const rawTxt = String(aiResp?.response || aiResp?.output_text || aiResp?.choices?.[0]?.message?.content || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp || {})));
+          let parsed = null;
+          if (body.response_json !== false) {
+            try { parsed = parseJsonSafe(rawTxt); } catch { parsed = null; }
+          }
+          return json({ ok: true, model: modelUsed, text: rawTxt, parsed });
         }
         if (step === "gemini") {
           const wantJson = body.response_json !== false;
@@ -2669,8 +2751,17 @@ function parsePatchCommand(text) {
   const t = String(text || "").trim();
   const rangeMatch = t.match(/^(?:tweak|patch|fix|edit)\s+(\d+:\d+(?:\.\d+)?\s*[-–to]+\s*\d+:\d+(?:\.\d+)?)\s*[:\-]\s*(.+)$/i);
   if (rangeMatch) return { kind: "range", patch_range: rangeMatch[1].replace(/\s+/g, ""), instruction: rangeMatch[2].trim() };
-  const sceneMatch = t.match(/^(?:tweak|patch|fix|edit)\s+scene\s*([1-5])\s*[:\-]\s*(.+)$/i);
+  const sceneMatch = t.match(/^(?:tweak|patch|fix|edit)\s+scene\s*([1-6])\s*[:\-]\s*(.+)$/i);
   if (sceneMatch) return { kind: "scene", patch_scenes: sceneMatch[1], instruction: sceneMatch[2].trim() };
+  // v5.4: auto-map natural tweak phrases when user omits the "Tweak scene N:" prefix!
+  const natScene = t.match(/^(?:please\s+)?(?:make|change|fix|edit|rewrite|shorten|sharpen|tighten|update|tweak|improve)\s+(?:scene|beat)\s*([1-6])\b[:\-\s]*(.+)$/i);
+  if (natScene) return { kind: "scene", patch_scenes: natScene[1], instruction: natScene[2].trim() || t };
+  if (/^(?:please\s+)?(?:sharpen|tighten|rewrite|fix|change|make)\s+(?:the\s+)?hook\b/i.test(t) && t.length < 180) {
+    return { kind: "scene", patch_scenes: "1", instruction: t };
+  }
+  if (/^(?:please\s+)?(?:sharpen|tighten|rewrite|fix|change|shorten|update)\s+(?:the\s+)?(?:ending|cta|last\s+line|closing)\b/i.test(t) && t.length < 180) {
+    return { kind: "scene", patch_scenes: "5", instruction: t };
+  }
   return null;
 }
 
@@ -2835,7 +2926,7 @@ async function handleTelegramUpdate(update, env, origin) {
       const cursor = await getPillarCursor(env);
       const nextPillar = PILLARS[cursor];
       await sendTelegramText(env,
-        `Engine 1 v5.3 is live — 3-Niche Media Ecosystem (${BRAND_HANDLE}).\n\n` +
+        `Engine 1 v5.4 is live — 3-Niche Media Ecosystem (${BRAND_HANDLE}).\n\n` +
         "Schedule:\n" +
         "• 9:00 AM IST -> THE AUTOMATION EDGE (9:16 · infra_tech)\n" +
         "• 3:00 PM IST -> THE CAPITAL CODE (9:16 · markets_capital)\n" +
@@ -2955,7 +3046,7 @@ async function handleTelegramUpdate(update, env, origin) {
       const activeBook = books[bookCur.book_index];
       const bookChLbl = activeBook?.chapter_count ? `Ch ${bookCur.chapter_index}/${activeBook.chapter_count}` : `Ch ${bookCur.chapter_index}`;
       const lines = [
-        "ENGINE 1 v5.3 STATUS",
+        "ENGINE 1 v5.4 STATUS",
         "Schedule: 9 AM Automation Edge (9:16) · 3 PM Capital Code (9:16) · 9 PM Hidden Library (16:9)",
         `Book Studio: ${books.length} in syllabus · ${bookCur.completed_books.length} done` +
           (activeBook ? ` · "${activeBook.title}" ${bookChLbl}` : " · empty"),
@@ -3103,10 +3194,17 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       return;
     }
 
-    // Free-form Dual-Mode Book Router (strict isolation: NEVER inherits active news draft unless explicitly requested!)
+    // Free-form Dual-Mode Book Router (10s timeout guard so replies never stall/drop silently!)
     const syllabus = await loadBookSyllabus(env);
     if (shouldCheckFreeformBookRouter(userText, syllabus)) {
-      const parsedBook = await parseFreeformBookPrompt(env, userText, syllabus, currentDraft);
+      let parsedBook = null;
+      try {
+        parsedBook = await withTimeout(parseFreeformBookPrompt(env, userText, syllabus, currentDraft), 10000, "book_router_timeout");
+      } catch (err) {
+        logError("book router timed out or failed", err);
+        await sendTelegramText(env, "Book routing took too long just now — your active draft is safe. Try again in a moment (or use /next_chapter).");
+        return;
+      }
       if (parsedBook.intent === "draft_book_now" && parsedBook.book_title) {
         const res = await startOnDemandBookChapterJob(env, origin, parsedBook, currentDraft);
         if (res.ok) {
@@ -3165,8 +3263,18 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       // If parsedBook.intent is tweak_active or pillar_research, fall through seamlessly!
     }
 
-    // Immediate acknowledgment (<2s UX rule) before Gemini routing
-    const intent = await interpretUserPrompt(env, userText, currentDraft);
+    // Conversational/command router with strict 10s guard (NEVER drops silently on slow Gemini!)
+    let intent = null;
+    try {
+      intent = await withTimeout(interpretUserPrompt(env, userText, currentDraft), 10000, "router_timeout");
+    } catch (err) {
+      logError("interpretUserPrompt timed out or failed", err);
+      const hint = currentDraft
+        ? `Quick reply timed out (Gemini slow). Your draft "${currentDraft.editorial?.headline || "active"}" is safe! You can say "Tweak scene 1: ...", "Switch theme to ...", "Status", or "Generate video".`
+        : "Quick reply timed out (Gemini slow). Try sending your topic again, or use /research, /next_chapter, or /status.";
+      await sendTelegramText(env, hint);
+      return;
+    }
 
     if (intent.action === "APPROVE_VIDEO") {
       if (isExplicitVideoApproval(userText)) {
@@ -3633,17 +3741,23 @@ function deduplicateSources(items) {
 async function searchTavily(env, query, options = {}) {
   const apiKey = trimEnv(env.TAVILY_API_KEY);
   const topic = options.topic === "news" ? "news" : "general";
+  const depth = options.searchDepth === "advanced" ? "advanced" : "basic";
   const payload = {
     api_key: apiKey,
     query: String(query || "").slice(0, 380),
     topic,
-    search_depth: options.searchDepth === "basic" ? "basic" : "advanced",
+    search_depth: depth,
     max_results: Math.min(Math.max(Number(options.maxResults) || 6, 1), 10),
     include_answer: false,
-    include_raw_content: false,
+    include_raw_content: options.includeRawContent === "markdown" ? "markdown" : Boolean(options.includeRawContent),
+    include_published_date: options.includePublishedDate !== false,
+    include_usage: options.includeUsage !== false,
   };
   if (Array.isArray(options.includeDomains) && options.includeDomains.length) {
     payload.include_domains = options.includeDomains;
+  }
+  if (Array.isArray(options.excludeDomains) && options.excludeDomains.length) {
+    payload.exclude_domains = options.excludeDomains;
   }
   if (options.timeRange && ["day", "week", "month", "year"].includes(options.timeRange)) {
     payload.time_range = options.timeRange;
@@ -3656,8 +3770,10 @@ async function searchTavily(env, query, options = {}) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (response.status === 400 && payload.filter_by_published_date) {
+  if (response.status === 400 && (payload.filter_by_published_date || payload.include_raw_content === "markdown" || payload.include_published_date)) {
     delete payload.filter_by_published_date;
+    if (payload.include_raw_content === "markdown") payload.include_raw_content = true;
+    delete payload.include_published_date;
     response = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -3666,7 +3782,7 @@ async function searchTavily(env, query, options = {}) {
   }
   if (!response.ok) throw new Error(`Tavily search failed (${response.status})`);
   const data = await response.json();
-  return (data.results || []).filter((item) => item?.url && item?.title).map((item, idx) => {
+  const results = (data.results || []).filter((item) => item?.url && item?.title).map((item, idx) => {
     const url = String(item.url).slice(0, 1500);
     const excerpt = normalizeExcerptText(String(item.content || "").slice(0, 1400));
     const kind = classifySourceKind({ url }, topic === "news" ? "news" : "deep_research");
@@ -3681,25 +3797,35 @@ async function searchTavily(env, query, options = {}) {
       published_date: pubDate,
       date_pill: pubDate,
       excerpt,
+      raw_content: item.raw_content ? String(item.raw_content).slice(0, 3000) : "",
     };
   });
+  const usageCredits = Number(data?.usage?.credits) || (depth === "advanced" ? 2 : 1);
+  return options.returnMeta ? { results, usage_credits: usageCredits } : results;
 }
 
-async function extractTavilyUrls(env, urls) {
+async function extractTavilyUrls(env, urls, options = {}) {
   const apiKey = trimEnv(env.TAVILY_API_KEY);
-  const valid = urls.filter((u) => /^https?:\/\//i.test(u)).slice(0, 3);
-  if (!valid.length) return [];
+  const valid = urls.filter((u) => /^https?:\/\//i.test(u)).slice(0, 5);
+  if (!valid.length) return options.returnMeta ? { results: [], usage_credits: 0 } : [];
   const response = await fetch("https://api.tavily.com/extract", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ api_key: apiKey, urls: valid }),
+    body: JSON.stringify({
+      api_key: apiKey,
+      urls: valid,
+      extract_depth: options.extractDepth === "advanced" ? "advanced" : "basic",
+      include_usage: options.includeUsage !== false,
+    }),
   });
-  if (!response.ok) return [];
+  if (!response.ok) return options.returnMeta ? { results: [], usage_credits: 0 } : [];
   const data = await response.json();
-  return (data.results || []).map((item) => ({
+  const results = (data.results || []).map((item) => ({
     url: String(item.url || ""),
     raw_content: String(item.raw_content || "").slice(0, 4500),
   }));
+  const usageCredits = Number(data?.usage?.credits) || 1;
+  return options.returnMeta ? { results, usage_credits: usageCredits } : results;
 }
 
 function publisherFromUrl(value) {
@@ -3997,7 +4123,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     creationMode: isBookPayload ? "book_chapter" : (payload.creation_mode || "topic"),
     recencyMode: payload.recency_mode || payload.draft?.recency_mode || "deep_research",
     recencyLabel: payload.recency_label || payload.draft?.recency_label || "",
-    runner: payload.runner || (isBookPayload ? "github_book_studio_v5.3" : "github_deep_research_v5.3"),
+    runner: payload.runner || (isBookPayload ? "github_book_studio_v5.4" : "github_deep_research_v5.4"),
     brandHandle: trimEnv(env.BRAND_HANDLE),
   });
   draft.research_sources = sources;
@@ -4300,6 +4426,16 @@ function normalizeDraft(input, sources, options = {}) {
       callout_label: "",
     };
   }
+  // v5.4: Enforce 1-2 cutout scenes per Reel (never >2)
+  if (!isBook) {
+    let seenCuts = 0;
+    for (const sc of normalizedScenes) {
+      if (sc.article_cutout?.show) {
+        seenCuts += 1;
+        if (seenCuts > 2) sc.article_cutout = { show: false };
+      }
+    }
+  }
 
   const spokenAll = normalizedScenes.map((s) => s.spoken_display || s.spoken_text).join(" ");
   const lowerAll = `${input.editorial?.headline || ""} ${spokenAll}`.toLowerCase();
@@ -4358,11 +4494,30 @@ function normalizeDraft(input, sources, options = {}) {
   const resolvedBookEdition = isBook ? (input.book_edition ?? previousDraft?.book_edition ?? null) : null;
   const resolvedReadingSeq = isBook ? (Number(input.reading_sequence || previousDraft?.reading_sequence || 0) || null) : null;
 
+  const musicPick = selectMusicTrack(
+    resolvedNicheObj.id,
+    `${input.editorial?.headline || ""} ${input.editorial?.summary || ""} ${input.music_mood || ""}`,
+    rawVoiceCfg.music_track || input.music_track || previousDraft?.video_config?.music_track || "",
+  );
+  const lastSpokenForPin = String(normalizedScenes[normalizedScenes.length - 1]?.spoken_display || normalizedScenes[normalizedScenes.length - 1]?.spoken_text || "");
+  const ctaPairForPin = [...lastSpokenForPin.matchAll(/['"]([A-Z]{2,12})['"]/g)].map((m) => m[1]);
+  const fullPinnedComment = ensureFullPinnedComment(
+    input.social_metadata?.pinned_comment || previousDraft?.social_metadata?.pinned_comment || "",
+    ctaPairForPin,
+    { headline: input.editorial?.headline || previousDraft?.editorial?.headline || "", isBook },
+  );
+
   const normalizedDraftObj = {
     news_id: String(previousDraft?.news_id || newsId || `${nowIso.slice(0, 10)}_${crypto.randomUUID().slice(0, 8)}`).slice(0, 80),
     content_kind: isBook ? "book_chapter" : "reel",
     niche: resolvedNicheObj.id,
     niche_label: resolvedNicheObj.name,
+    music_track: musicPick.music_track,
+    music_mood: musicPick.music_mood,
+    tavily_credits_used: Number(input.tavily_credits_used ?? input.tavily_credits_est ?? previousDraft?.tavily_credits_used ?? 0) || 0,
+    inspector_audit: (input.inspector_audit && typeof input.inspector_audit === "object") ? input.inspector_audit : (previousDraft?.inspector_audit || null),
+    comparison_rows: Array.isArray(input.comparison_rows) ? input.comparison_rows.slice(0, 6) : (Array.isArray(previousDraft?.comparison_rows) ? previousDraft.comparison_rows : []),
+    viewer_takeaway_6_12m: trimCleanBoundary(input.viewer_takeaway_6_12m || previousDraft?.viewer_takeaway_6_12m || "", 420),
     pillar_id: isBook ? null : resolvedPillarId,
     slot_ist: isBook ? "9:00 PM IST (The Hidden Library)" : resolvedNicheObj.slot_ist,
     narrative_trap: trimCleanBoundary(input.narrative_trap || previousDraft?.narrative_trap || "", 280),
@@ -4458,13 +4613,15 @@ function normalizeDraft(input, sources, options = {}) {
       voice_rate: /^[+-]?\d{1,2}%$/.test(String(rawVoiceCfg.voice_rate || "")) ? String(rawVoiceCfg.voice_rate) : (previousDraft?.video_config?.voice_rate || (isBook ? "+4%" : "+7%")),
       voice_pitch: /^[+-]?\d{1,2}Hz$/i.test(String(rawVoiceCfg.voice_pitch || "")) ? String(rawVoiceCfg.voice_pitch) : (previousDraft?.video_config?.voice_pitch || (isBook ? "+0Hz" : "-1Hz")),
       ambient_audio: typeof rawVoiceCfg.ambient_audio === "boolean" ? rawVoiceCfg.ambient_audio : (previousDraft?.video_config?.ambient_audio ?? true),
+      music_track: musicPick.music_track,
+      music_mood: musicPick.music_mood,
       brand_handle: String(rawVoiceCfg.brand_handle || previousDraft?.video_config?.brand_handle || brandHandle || BRAND_HANDLE).slice(0, 40),
     },
     video_script: normalizedScenes,
     social_metadata: {
       youtube_title: String(input.social_metadata?.youtube_title || previousDraft?.social_metadata?.youtube_title || input.editorial?.headline || "").slice(0, 100),
       caption: String(input.social_metadata?.caption || previousDraft?.social_metadata?.caption || input.editorial?.summary || "").slice(0, 1500),
-      pinned_comment: String(input.social_metadata?.pinned_comment || previousDraft?.social_metadata?.pinned_comment || "").slice(0, 500),
+      pinned_comment: fullPinnedComment.slice(0, 500),
       tags: normalizeStringArray(input.social_metadata?.tags ?? previousDraft?.social_metadata?.tags, 7, 36),
     },
     metadata: {
@@ -5287,112 +5444,164 @@ function buildBriefPdf(draft) {
       if (s.url) para(s.url, { size: 7.1, leading: 9.6, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
     }
   } else {
-    // Pillar / On-Demand Standalone Research Dossier (ZERO Scene/Storyboard/Pacing clutter!)
-    stream += `0.955 0.949 0.922 rg\n${MX} ${y - 52} ${CW} 58 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 52} ${CW} 58 re S\n`;
+    // v5.4 Amplified 7-Section A4 Research Dossier PDF (2-3 crisp institutional pages!)
+    const insp = draft.inspector_audit || {};
+    const tavUsed = Number(draft.tavily_credits_used ?? insp.tavily_credits_used ?? 0);
     const reelNicheLabel = draft.niche_label || resolveNicheById(draft.niche, draft.pillar_id || 1, "reel").name;
-    stream += pdfText("/F2", 7.8, MX + 10, y - 9, sanitizePdfText(`STATUS: HUMAN REVIEW REQUIRED  |  NICHE: ${reelNicheLabel}  |  MODE: ${draft.creation_mode || "topic"}`).slice(0, 96), [0.08, 0.12, 0.10]);
-    stream += pdfText("/F1", 7.1, MX + 10, y - 21, sanitizePdfText(`Timestamp: ${formatIstStamp(draft.metadata?.created_at)}  |  Sources: ${sources.length}  |  Scope: ${draft.event?.geographic_scope || "global"}`).slice(0, 122), [0.24, 0.26, 0.25]);
-    stream += pdfText("/F1", 7.4, MX + 10, y - 33, sanitizePdfText(`Recency: ${draft.recency_label || draft.recency_mode || "Deep Research"}`).slice(0, 102), [0.24, 0.26, 0.25]);
-    stream += pdfText("/F2", 7.4, MX + 10, y - 45, sanitizePdfText(`Confidence: ${draft.verification?.confidence || "Medium - pending human review"}`).slice(0, 102), [0.38, 0.30, 0.06]);
-    y -= 68;
+    stream += `0.955 0.949 0.922 rg\n${MX} ${y - 54} ${CW} 60 re f\n0.831 0.686 0.216 RG\n0.7 w\n${MX} ${y - 54} ${CW} 60 re S\n`;
+    stream += pdfText("/F2", 7.8, MX + 10, y - 9, sanitizePdfText(`INSTITUTIONAL BRIEF  |  ${reelNicheLabel}  |  MODE: ${draft.creation_mode || "topic"}`).slice(0, 96), [0.08, 0.12, 0.10]);
+    stream += pdfText("/F1", 7.1, MX + 10, y - 21, sanitizePdfText(`Timestamp: ${formatIstStamp(draft.metadata?.created_at)}  |  Sources: ${sources.length}  |  Tavily: ${tavUsed}/3 cr`).slice(0, 118), [0.24, 0.26, 0.25]);
+    const recDisp = String(draft.recency_label || draft.recency_mode || "Deep Research").replace(/^Recency\s+mode:\s*/i, "");
+    stream += pdfText("/F1", 7.2, MX + 10, y - 33, sanitizePdfText(`Recency: ${recDisp}  |  Music: ${draft.video_config?.music_track || "auto"}`).slice(0, 108), [0.24, 0.26, 0.25]);
+    const topScore = typeof insp.score === "number" ? `${insp.score.toFixed(1)}/10 (${insp.verdict || "CHECKED"})` : (draft.verification?.confidence || "Pending Review");
+    stream += pdfText("/F2", 7.3, MX + 10, y - 45, sanitizePdfText(`Inspector Score: ${topScore}  |  Human Approval Required Before Render`).slice(0, 104), [0.38, 0.30, 0.06]);
+    y -= 70;
 
-    section("1. EXECUTIVE BRIEF & CORE THESIS");
-    para(draft.editorial?.summary || "", { label: "Executive Summary" });
-    para(draft.editorial?.why_it_matters || "", { label: "Why It Matters" });
-    if (Array.isArray(draft.event?.entities) && draft.event.entities.length) {
-      para(draft.event.entities.join(", "), { label: "Key Entities", size: 8.0, color: [0.28, 0.30, 0.29] });
-    }
-    y -= 4;
-
-    section("2. SOVEREIGN INTELLIGENCE MATRIX");
-    // Bug 4 fix: NEVER emit generic placeholder text!
-    if (draft.narrative_trap && !/surface consensus claim questioned against primary evidence/i.test(draft.narrative_trap)) {
-      para(draft.narrative_trap, { label: "Narrative Trap to Ignore" });
-    }
-    const signalTxt = draft.signal || (draft.event?.description ? `${draft.event.description} [${draft.event?.event_date || "Date unverified"}]` : "");
-    if (signalTxt) para(signalTxt, { label: "The Signal" });
+    // SECTION 1: EXECUTIVE THESIS & CORE TENSION
+    section("1. EXECUTIVE THESIS & CORE TENSION");
+    para(draft.editorial?.summary || "", { label: "Executive Thesis" });
+    if (draft.signal) para(draft.signal, { label: "Core Signal" });
     if (draft.untangled_reality || draft.editorial?.why_it_matters) {
-      para(draft.untangled_reality || draft.editorial.why_it_matters, { label: "Untangled Reality" });
+      para(draft.untangled_reality || draft.editorial.why_it_matters, { label: "Reconciled Tension" });
     }
     if (Array.isArray(draft.cross_domain_chain) && draft.cross_domain_chain.length) {
-      const cleanChain = draft.cross_domain_chain.map((step) => trimCleanBoundary(step, 360)).filter(Boolean);
-      if (cleanChain.length) {
-        para(cleanChain.join(" -> "), { label: "Chain of Consequence", font: "/F2", size: 8.1 });
-      }
+      const cleanChain = draft.cross_domain_chain.map((step) => trimCleanBoundary(step, 260)).filter(Boolean);
+      if (cleanChain.length) para(cleanChain.join(" -> "), { label: "Mechanism Chain", font: "/F2", size: 8.0 });
     }
     y -= 4;
 
-    section("3. VERIFIED FACTS, DATA & VERBATIM EXCERPTS");
+    // SECTION 2: THEN VS. NOW & INDIA VS. GLOBAL COMPARISON TABLE
+    section("2. THEN VS. NOW & INDIA VS. GLOBAL COMPARISON TABLE");
+    const compRows = Array.isArray(draft.comparison_rows) && draft.comparison_rows.length
+      ? draft.comparison_rows.slice(0, 6)
+      : [
+        {
+          dimension: "Headline Metric",
+          baseline_2023_2025: "Historical baseline (see Ledger)",
+          current_2026: String(draft.signal || draft.editorial?.headline || "2026 live shift").slice(0, 60),
+          india_angle: String(draft.event?.event_location || "India lens").slice(0, 40),
+          global_angle: "Global benchmark",
+        },
+      ];
+    const colX = [MX, MX + 108, MX + 216, MX + 324, MX + 418];
+    const colW = [108, 108, 108, 94, CW - 418];
+    ensureSpace(26 + compRows.length * 28);
+    stream += `0.075 0.145 0.122 rg\n${MX} ${y - 16} ${CW} 18 re f\n`;
+    const headers = ["Dimension", "2023-25 Baseline", "2026 Live", "India Angle", "Global Angle"];
+    headers.forEach((h, ci) => {
+      stream += pdfText("/F2", 7.1, colX[ci] + 4, y - 10, h, [1, 1, 1]);
+    });
+    y -= 18;
+    compRows.forEach((row, ri) => {
+      const cells = [
+        sanitizePdfText(row.dimension || "Factor"),
+        sanitizePdfText(row.baseline_2023_2025 || row.baseline || "Baseline N/A"),
+        sanitizePdfText(row.current_2026 || row.current || "2026 N/A"),
+        sanitizePdfText(row.india_angle || row.india || "India N/A"),
+        sanitizePdfText(row.global_angle || row.global || "Global N/A"),
+      ];
+      const wrapped = cells.map((c, ci) => wrapText(c, Math.max(12, Math.floor(colW[ci] / 4.2))).slice(0, 3));
+      const maxL = Math.max(1, ...wrapped.map((w) => w.length));
+      const rowH = maxL * 9.6 + 8;
+      ensureSpace(rowH + 6);
+      if (ri % 2 === 1) stream += `0.955 0.960 0.950 rg\n${MX} ${y - rowH + 2} ${CW} ${rowH} re f\n`;
+      stream += `0.78 0.80 0.79 RG\n0.4 w\n${MX} ${y - rowH + 2} ${CW} ${rowH} re S\n`;
+      wrapped.forEach((lines, ci) => {
+        lines.forEach((ln, li) => {
+          stream += pdfText(ci === 0 ? "/F2" : "/F1", 6.9, colX[ci] + 4, y - 8 - li * 9.4, ln, [0.14, 0.16, 0.15]);
+        });
+      });
+      y -= rowH;
+    });
+    y -= 8;
+
+    // SECTION 3: VERIFIED DATA LEDGER (claim + domain + publish date + clickable URL + verbatim excerpt)
+    section("3. VERIFIED DATA LEDGER");
     const vClaims = draft.verification?.verified_claims || [];
     if (vClaims.length) {
-      vClaims.forEach((c, i) => {
-        const cite = sources[Math.min(i, Math.max(0, sources.length - 1))]?.source_id || String(i + 1);
-        para(`[${cite}] ${c}`, { indent: 4, size: 8.1 });
+      vClaims.slice(0, 10).forEach((c, i) => {
+        const sMatch = sources[Math.min(i, Math.max(0, sources.length - 1))];
+        const pub = sMatch ? `${sMatch.publisher || "Source"} (${safeDisplaySourceDate(sMatch)})` : "Source pending";
+        para(`[${i + 1}] ${c} — [${pub}]`, { indent: 4, size: 7.9 });
       });
     } else {
-      para("No isolated claim list supplied — review full Source Registry below.", { size: 8.0, color: [0.36, 0.36, 0.36] });
+      para("No isolated claim list supplied — review full source entries below.", { size: 7.9, color: [0.36, 0.36, 0.36] });
     }
-    const excerptSeen = new Set();
-    for (const sc of draft.video_script || []) {
-      const cut = sc?.article_cutout;
-      if (!cut?.show || !cut.highlight_quote) continue;
-      const key = `${cut.publisher}|${String(cut.highlight_quote).slice(0, 60)}`;
-      if (excerptSeen.has(key)) continue;
-      excerptSeen.add(key);
-      const citeId = cut.source_id || "1";
-      const dLabel = safeDisplaySourceDate(cut);
-      para(`"${cut.highlight_quote}" - ${cut.publisher || "Source"} (${dLabel}) [${citeId}]`, {
-        indent: 8, size: 7.9, leading: 11.2, color: [0.16, 0.22, 0.19], label: "Verbatim Excerpt",
-      });
-    }
-    y -= 4;
-
-    section("4. COUNTER-EVIDENCE, CONTRADICTIONS & LIMITATIONS");
-    // Bug 1 & Bug 2 fix: strip ALL pacing/video warnings + deduplicate caveats!
-    const contras = deduplicateCaveats(draft.verification?.contradictions || []);
-    const lims = deduplicateCaveats([
-      ...(draft.verification?.limitations_and_uncertainty || []),
-      ...(draft.editorial?.limitations || []),
-    ]);
-    if (contras.length) {
-      contras.forEach((c) => para(`Contradiction: ${c}`, { indent: 4, size: 8.0, color: [0.50, 0.18, 0.14] }));
-    }
-    if (lims.length) {
-      lims.slice(0, 10).forEach((l) => para(`Limitation / Caveat: ${l}`, { indent: 4, size: 8.0, color: [0.46, 0.26, 0.06] }));
-    }
-    if (!contras.length && !lims.length) {
-      para("No major contradictions recorded; verify denominators, base rates, and update timestamps before citing.", { size: 8.0 });
-    }
-    y -= 4;
-
-    section("5. TACTICAL TEACHING, 24H MOVE & OUTLOOK");
-    // Bug 4 fix: guarantee Tactical Teaching + 24H Move populate whenever present!
-    if (tacticalObj && (tacticalObj.name || tacticalObj.rule)) {
-      para(`${tacticalObj.name || "Operating Law"} - ${tacticalObj.rule || ""}`, { label: "Tactical Teaching", font: "/F2", size: 8.3 });
-    }
-    if (move24h) {
-      para(move24h, { label: "24-Hour Execution Move" });
-    }
-    if (draft.editorial?.future_outlook) {
-      para(draft.editorial.future_outlook, { label: "Outlook / Falsification Signals" });
-    }
-    y -= 4;
-
-    section("6. COMPLETE NUMBERED SOURCE REGISTRY");
-    // Bug 5 fix: sorted by authority tier (Tier 1 -> Tier 2 -> General -> Tier 3/Social), epoch dates rejected!
-    for (const [idx, s] of sources.entries()) {
+    y -= 2;
+    for (const [idx, s] of sources.slice(0, 10).entries()) {
       const kind = s.source_kind || (s.source_type === "video" ? "VIDEO" : "WEB");
       const pubDate = safeDisplaySourceDate(s);
       const tier = authorityTierLabel(s.url || "");
-      const dateInfo = s.date_updated && !isBogusOrEpochDate(s.date_updated, s.url)
-        ? `Pub: ${pubDate} | Upd: ${s.date_updated}`
-        : `Pub: ${pubDate}`;
-      const layer = s.date_layer ? ` | Layer: ${s.date_layer}` : "";
-      para(`[${idx + 1}] [${kind}] ${s.publisher || "Source"} - ${s.title || ""}`, { font: "/F2", size: 7.8, leading: 10.6 });
-      para(`${tier} | ${dateInfo}${layer} | Status: ${pubDate === "Date unverified" ? "Date Unverified" : "Verified"}`, { size: 7.1, leading: 9.6, color: [0.34, 0.36, 0.35], indent: 10 });
-      if (s.url) para(s.url, { size: 7.1, leading: 9.6, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
+      para(`[${idx + 1}] [${kind}] ${s.publisher || "Source"} (${pubDate} · ${tier}) — ${s.title || ""}`, { font: "/F2", size: 7.5, leading: 10.2 });
+      if (s.url) para(s.url, { size: 6.9, leading: 9.2, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
+      if (s.excerpt) para(`"${trimCleanBoundary(s.excerpt, 200)}"`, { size: 7.0, leading: 9.4, color: [0.28, 0.30, 0.29], indent: 10 });
       y -= 2;
     }
+
+    // SECTION 4: COUNTER-EVIDENCE & RISK BOX (EDITOR LENS)
+    section("4. COUNTER-EVIDENCE & RISK BOX (EDITOR LENS)");
+    const contras = deduplicateCaveats(draft.verification?.contradictions || []);
+    const lims = deduplicateCaveats([...(draft.verification?.limitations_and_uncertainty || []), ...(draft.editorial?.limitations || [])]);
+    const riskLines = [...contras.map((c) => `Counter-Evidence: ${c}`), ...lims.slice(0, 6).map((l) => `Risk / Limit: ${l}`)];
+    if (!riskLines.length) riskLines.push("Monitor denominators, base rates, layoffs, and policy changes before claiming finality.");
+    const riskWrapped = riskLines.slice(0, 7).flatMap((rl) => wrapText(sanitizePdfText(`- ${rl}`), 92));
+    const boxH = Math.min(200, Math.max(26, riskWrapped.length * 11.0 + 14));
+    ensureSpace(boxH + 10);
+    stream += `0.988 0.955 0.935 rg\n${MX} ${y - boxH + 6} ${CW} ${boxH} re f\n0.72 0.26 0.18 RG\n0.9 w\n${MX} ${y - boxH + 6} ${CW} ${boxH} re S\n`;
+    riskWrapped.slice(0, Math.floor((boxH - 10) / 11.0)).forEach((ln, li) => {
+      stream += pdfText("/F1", 7.6, MX + 10, y - 8 - li * 11.0, ln, [0.44, 0.16, 0.10]);
+    });
+    y -= boxH + 6;
+
+    // SECTION 5: VIEWER & PRACTICAL TAKEAWAY (VIEWER LENS)
+    ensureSpace(112);
+    section("5. VIEWER & PRACTICAL TAKEAWAY (VIEWER LENS)");
+    if (draft.viewer_takeaway_6_12m) para(draft.viewer_takeaway_6_12m, { label: "6-12 Month Implication", font: "/F2", size: 8.2 });
+    else if (draft.editorial?.why_it_matters) para(draft.editorial.why_it_matters, { label: "Why It Matters (6-12m)" });
+    if (tacticalObj && (tacticalObj.name || tacticalObj.rule)) {
+      para(`${tacticalObj.name || "Operating Law"} - ${tacticalObj.rule || ""}`, { label: "Tactical Law", font: "/F2", size: 8.1 });
+    }
+    if (move24h) para(move24h, { label: "24-Hour Execution Move", size: 8.1 });
+    if (draft.editorial?.future_outlook) para(draft.editorial.future_outlook, { label: "What to Watch Next", size: 8.0 });
+    y -= 4;
+
+    // SECTION 6: CUTOUT & VISUAL EVIDENCE MAP
+    section("6. CUTOUT & VISUAL EVIDENCE MAP");
+    let mappedCount = 0;
+    for (const sc of draft.video_script || []) {
+      const cut = sc?.article_cutout;
+      if (!cut?.show) continue;
+      mappedCount += 1;
+      const dLabel = safeDisplaySourceDate(cut);
+      para(`Scene ${sc.scene} (${normalizeTimeRangeMMSS(sc.time_range)}): ${cut.publisher || "Source"} (${dLabel})`, { font: "/F2", size: 7.9 });
+      if (cut.highlight_phrase || cut.highlight_quote) {
+        para(`Highlight: "${trimCleanBoundary(cut.highlight_phrase || cut.highlight_quote, 140)}"`, { indent: 10, size: 7.4, color: [0.16, 0.22, 0.19] });
+      }
+      if (cut.url) para(cut.url, { indent: 10, size: 7.0, color: [0.12, 0.32, 0.62], linkUrl: cut.url });
+      y -= 2;
+    }
+    if (!mappedCount) {
+      para("No cutout mapped — attach at least 1 Tier-1 source cutout before rendering.", { size: 7.9 });
+    }
+    y -= 4;
+
+    // SECTION 7: DATA QUALITY INSPECTOR AUDIT STAMP
+    section("7. DATA QUALITY INSPECTOR AUDIT STAMP");
+    const stampH = 74;
+    ensureSpace(stampH + 12);
+    const stampBg = (typeof insp.score === "number" && insp.score >= 7.5) ? "0.935 0.968 0.945" : "0.985 0.960 0.910";
+    const stampBorder = (typeof insp.score === "number" && insp.score >= 7.5) ? "0.18 0.46 0.28" : "0.72 0.48 0.10";
+    stream += `${stampBg} rg\n${MX} ${y - stampH + 6} ${CW} ${stampH} re f\n${stampBorder} RG\n1.0 w\n${MX} ${y - stampH + 6} ${CW} ${stampH} re S\n`;
+    const scoreTxt = typeof insp.score === "number" ? `${insp.score.toFixed(1)} / 10` : "Pending (Deterministic)";
+    const verdictTxt = insp.verdict || "PASS_DETERMINISTIC";
+    const modelTxt = `Step A: ${insp.step_a_model || "unset"} | Step B: ${insp.step_b_model || "deterministic"}`;
+    const statsTxt = `Tavily Credits: ${tavUsed}/3  |  Claims Checked: ${insp.verified_claims_count ?? vClaims.length}  |  Auto-Patches: ${insp.patches_count ?? 0}  |  Weak Blogs Stripped: ${insp.weak_blogs_stripped ?? 0}`;
+    const noteTxt = sanitizePdfText(insp.summary_verdict || "Independent verification stamp attached before human approval.").slice(0, 96);
+    stream += pdfText("/F2", 8.6, MX + 12, y - 8, sanitizePdfText(`AUDIT STAMP: ${verdictTxt}  |  CONFIDENCE SCORE: ${scoreTxt}`), [0.08, 0.22, 0.12]);
+    stream += pdfText("/F1", 7.3, MX + 12, y - 24, sanitizePdfText(modelTxt).slice(0, 96), [0.20, 0.24, 0.22]);
+    stream += pdfText("/F2", 7.3, MX + 12, y - 38, sanitizePdfText(statsTxt).slice(0, 98), [0.16, 0.18, 0.17]);
+    stream += pdfText("/F1", 7.2, MX + 12, y - 52, noteTxt, [0.26, 0.28, 0.27]);
+    y -= stampH + 8;
   }
 
   pushPage();

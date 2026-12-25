@@ -605,6 +605,10 @@ def save_research_dossier(
         "verified_excerpts": cutout_quotes,
         "tags": (draft.get("social_metadata") or {}).get("tags") or [],
         "tavily_credits_est": tavily_credits_est,
+        "tavily_credits_used": int(draft.get("tavily_credits_used", tavily_credits_est) or 0),
+        "inspector_audit": draft.get("inspector_audit"),
+        "comparison_rows": draft.get("comparison_rows") or [],
+        "viewer_takeaway_6_12m": draft.get("viewer_takeaway_6_12m", ""),
         "sources": [
             {
                 "source_id": s.get("source_id", ""),
@@ -1318,6 +1322,58 @@ def dedupe_sources(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # Multi-platform gathering + 5-layer date verification
 # ---------------------------------------------------------------------------
 
+TAVILY_MAX_CREDITS_PER_RUN = 3
+TAVILY_EXCLUDE_DOMAINS = [
+    "github.io",
+    "plainenglish.io",
+    "medium.com",
+    "businessplusai.com",
+    "dailyaiibite.com",
+    "substack.com",
+    "quora.com",
+    "reddit.com",
+    "scribd.com",
+    "slideshare.net",
+]
+TAVILY_TIER1_PRIORITY_DOMAINS = [
+    "reuters.com", "bloomberg.com", "ft.com", "economictimes.indiatimes.com",
+    "livemint.com", "moneycontrol.com", "gartner.com", "mckinsey.com",
+    "rbi.org.in", "sebi.gov.in", "sec.gov", "imf.org", "worldbank.org",
+    "business-standard.com", "thehindu.com",
+]
+
+
+def _build_exclude_domains(user_urls: list[str]) -> list[str]:
+    user_hosts = {urlparse(u).netloc.lower().replace("www.", "") for u in (user_urls or []) if u.startswith("http")}
+    return [d for d in TAVILY_EXCLUDE_DOMAINS if not any(h == d or h.endswith("." + d) for h in user_hosts)]
+
+
+def plan_tavily_queries(origin: str, token: str, topic: str, pillar: dict[str, Any], recency: dict[str, Any]) -> tuple[str, str]:
+    """Stage 1 Research Director: plan 2 surgical basic Tavily queries (2 credits total)."""
+    yr = NOW_UTC.year
+    fallback_q1 = f"{topic} {yr} primary data statistics India global comparison"
+    fallback_q2 = f"{topic} {yr - 3} {yr - 1} baseline layoffs risks criticism counter evidence"
+    try:
+        prompt = (
+            f"Plan EXACTLY 2 surgical web-search queries for Tavily basic search (current year: {yr}).\n"
+            f"TOPIC: {topic}\n"
+            f"NICHE: {pillar['name']} — {pillar['focus']}\n"
+            f"RECENCY: {recency['label']}\n\n"
+            "Return STRICT JSON ONLY:\n"
+            '{"query_1_current": "<=16 words: 2026 primary numbers + India vs Global or A vs B comparison",'
+            ' "query_2_counter": "<=16 words: 2023-2025 baseline + counter-evidence, layoffs, failure modes, or criticism"}'
+        )
+        res = call_worker(origin, token, "gemini", {"prompt": prompt, "mode": "fast", "response_json": True, "max_output_tokens": 512}, timeout=40)
+        parsed = res.get("parsed") or {}
+        q1 = str(parsed.get("query_1_current") or "").strip()[:220]
+        q2 = str(parsed.get("query_2_counter") or "").strip()[:220]
+        if q1 and q2:
+            return q1, q2
+    except Exception as exc:
+        print(f"Research Director fallback ({exc.__class__.__name__}) — using deterministic 2-query plan.")
+    return fallback_q1[:220], fallback_q2[:220]
+
+
 def gather_multiplatform_sources(
     origin: str,
     token: str,
@@ -1347,178 +1403,150 @@ def gather_multiplatform_sources(
     if not topic:
         topic = pillar["search_seed"]
 
-    # Tavily credit-budget mode: smart (default) = advanced only on Pass 1 primary, basic on Pass 2/3
-    depth_mode = os.getenv("TAVILY_SEARCH_DEPTH", "smart").strip().lower()
-    if depth_mode not in ("smart", "basic", "advanced"):
-        depth_mode = "smart"
-    p1_depth = "basic" if depth_mode == "basic" else "advanced"
-    p2_depth = "advanced" if depth_mode == "advanced" else "basic"
-    p3_depth = "advanced" if depth_mode == "advanced" else "basic"
+    # v5.4 Zero-Waste Tavily Hard Cap: MAX 3 credits per run (2 basic searches + 1 conditional basic extract <=5 URLs!)
     tavily_credits = 0
-
+    exclude_domains = _build_exclude_domains(user_urls)
     search_topic = custom_script[:180] if creation_mode == "script_verbatim" and custom_script else topic
     primary_list: list[dict[str, Any]] = []
-    video_list: list[dict[str, Any]] = []
     counter_list: list[dict[str, Any]] = []
+    video_list: list[dict[str, Any]] = []
     user_list: list[dict[str, Any]] = []
 
-    search_opts: dict[str, Any] = {
-        "topic": recency["tavily_topic"],
-        "filter_by_published_date": recency["filter_by_published_date"],
-    }
-    if recency.get("time_range"):
-        search_opts["time_range"] = recency["time_range"]
+    q1, q2 = plan_tavily_queries(origin, token, search_topic, pillar, recency)
+    q1_time_range = "month" if recency.get("mode") == "news" else "year"
 
-    # Pass 1: Primary Web, Institutional Reports & Official Datasets
-    print(f"Pass 1 ({p1_depth}): Primary search ({recency['label']}) for '{search_topic[:70]}'")
+    # Query 1 (1 credit — basic, current 2026 data & India vs Global / A vs B comparisons)
+    print(f"Tavily Query 1/2 (basic, 1 cr cap {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q1[:78]}'")
     p1 = call_worker(origin, token, "tavily-search", {
-        "query": f"{search_topic} primary report dataset official study analysis",
-        "max_results": 7,
-        "search_depth": p1_depth,
-        **search_opts,
+        "query": q1,
+        "max_results": 8,
+        "search_depth": "basic",
+        "topic": recency["tavily_topic"],
+        "time_range": q1_time_range,
+        "include_raw_content": "markdown",
+        "include_published_date": True,
+        "include_usage": True,
+        "exclude_domains": exclude_domains,
+        "filter_by_published_date": recency["filter_by_published_date"],
     })
-    tavily_credits += 2 if p1_depth == "advanced" else 1
+    tavily_credits += int(p1.get("usage_credits") or 1)
     for r in (p1.get("results") or []):
         r["pass_origin"] = "primary"
         primary_list.append(r)
 
-    # Pass 2 & 3: Videos + Counter-evidence (reserved quotas — fixes P0-05 truncation!)
-    if creation_mode != "script_verbatim":
-        print(f"Pass 2 ({p2_depth}): YouTube video/interview search")
+    # Query 2 (1 credit — basic, 2023-2025 baseline + counter-evidence/layoffs/failure modes)
+    if creation_mode != "script_verbatim" and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
+        print(f"Tavily Query 2/2 (basic, baseline+counter, {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q2[:78]}'")
         p2 = call_worker(origin, token, "tavily-search", {
-            "query": f"{search_topic} interview analysis documentary explanation",
-            "max_results": 4,
-            "include_domains": ["youtube.com", "youtu.be"],
+            "query": q2,
+            "max_results": 6,
+            "search_depth": "basic",
             "topic": "general",
-            "search_depth": p2_depth,
+            "include_raw_content": "markdown",
+            "include_published_date": True,
+            "include_usage": True,
+            "exclude_domains": exclude_domains,
         })
-        tavily_credits += 2 if p2_depth == "advanced" else 1
+        tavily_credits += int(p2.get("usage_credits") or 1)
         for r in (p2.get("results") or []):
-            r["pass_origin"] = "video"
-            video_list.append(r)
-
-        print(f"Pass 3 ({p3_depth}): Counter-evidence & independent verification search")
-        p3 = call_worker(origin, token, "tavily-search", {
-            "query": f"{search_topic} risks limitations counterargument India global data",
-            "max_results": 4,
-            "search_depth": p3_depth,
-            **search_opts,
-        })
-        tavily_credits += 2 if p3_depth == "advanced" else 1
-        for r in (p3.get("results") or []):
             r["pass_origin"] = "counter_evidence"
             counter_list.append(r)
 
-    # P1-01: Rank Pass 1 & Pass 3 by domain authority tier BEFORE slicing quotas!
-    def _rank_key(item: dict[str, Any]) -> tuple[int, int]:
-        auth = score_domain_authority(str(item.get("url") or ""))
+    def _rank_key(item: dict[str, Any]) -> tuple[int, int, int]:
+        url_str = str(item.get("url") or "").lower()
+        tier1_bonus = 1 if any(d in url_str for d in TAVILY_TIER1_PRIORITY_DOMAINS) else 0
+        auth = score_domain_authority(url_str)
         has_date = 1 if normalize_date_str(str(item.get("published_date") or ""))[0] else 0
-        return (auth, has_date)
+        return (tier1_bonus, auth, has_date)
 
     primary_list.sort(key=_rank_key, reverse=True)
     counter_list.sort(key=_rank_key, reverse=True)
 
-    # Reserve explicit per-pass quotas BEFORE slicing (guarantees counter-evidence reaches Gemini!)
     collected: list[dict[str, Any]] = []
     collected.extend(user_list)
     collected.extend(primary_list[:6])
-    collected.extend(counter_list[:3])
-    collected.extend(video_list[:3])
-    # Fill any slack up to 14 with remaining primary/counter/video results
-    for extra in (primary_list[6:] + counter_list[3:] + video_list[3:]):
-        if len(collected) >= 14:
+    collected.extend(counter_list[:4])
+    for extra in (primary_list[6:] + counter_list[4:]):
+        if len(collected) >= 12:
             break
         collected.append(extra)
 
-    # Extract full text from user-supplied URLs + top 2 institutional articles
-    extract_candidates: list[str] = []
-    for u in user_urls:
-        if not extract_youtube_video_id(u):
-            extract_candidates.append(u)
+    # Optional Credit 3 (Conditional ONLY!): Tavily /extract basic (up to 5 curated Tier-1 URLs = 1 credit)
+    rich_body_hits = sum(
+        1 for it in collected[:5]
+        if len(str(it.get("deep_excerpt") or it.get("raw_content") or it.get("excerpt") or "")) >= 600
+    )
+    need_extract = (rich_body_hits < 2) or bool(user_urls)
+    if need_extract and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
+        extract_candidates: list[str] = []
+        for u in user_urls:
+            if not extract_youtube_video_id(u) and u not in extract_candidates:
+                extract_candidates.append(u)
+        for item in collected:
+            u = str(item.get("url") or "")
+            if u and not extract_youtube_video_id(u) and u not in extract_candidates:
+                extract_candidates.append(u)
+            if len(extract_candidates) >= 5:
+                break
+        if extract_candidates:
+            print(f"Tavily Conditional Credit 3/3: /extract basic on {len(extract_candidates)} curated URL(s)")
+            try:
+                ext = call_worker(origin, token, "tavily-extract", {
+                    "urls": extract_candidates[:5],
+                    "extract_depth": "basic",
+                    "include_usage": True,
+                })
+                tavily_credits += int(ext.get("usage_credits") or 1)
+                ext_map = {str(r.get("url")): str(r.get("raw_content") or "") for r in (ext.get("results") or [])}
+                existing_urls = {str(i.get("url")) for i in collected}
+                for item in collected:
+                    raw = ext_map.get(str(item.get("url")), "")
+                    if raw:
+                        item["deep_excerpt"] = normalize_excerpt_text(raw[:2200])
+                for u in user_urls:
+                    if u in ext_map and u not in existing_urls:
+                        host = urlparse(u).netloc.replace("www.", "") or "User Source"
+                        collected.insert(0, {
+                            "source_type": "article",
+                            "pass_origin": "user",
+                            "title": f"User-supplied source ({host})",
+                            "url": u,
+                            "publisher": host,
+                            "published_date": "",
+                            "excerpt": normalize_excerpt_text(ext_map[u][:1400]),
+                            "deep_excerpt": normalize_excerpt_text(ext_map[u][:2200]),
+                        })
+            except Exception as exc:
+                print(f"Tavily extract skipped ({exc.__class__.__name__})")
+    else:
+        print(f"Tavily Credit 3 saved! ({rich_body_hits} hits already have rich markdown body; credits={tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN})")
+
+    # Carry any inline markdown raw_content returned by basic search into deep_excerpt
     for item in collected:
-        u = str(item.get("url") or "")
-        if u and not extract_youtube_video_id(u) and u not in extract_candidates:
-            extract_candidates.append(u)
-        if len(extract_candidates) >= 3:
-            break
+        if not item.get("deep_excerpt") and item.get("raw_content"):
+            item["deep_excerpt"] = normalize_excerpt_text(str(item["raw_content"])[:2200])
+        item.pop("raw_content", None)
 
-    if extract_candidates:
-        print(f"Pass 4: Deep content extraction on {len(extract_candidates)} URL(s)")
-        try:
-            ext = call_worker(origin, token, "tavily-extract", {"urls": extract_candidates})
-            tavily_credits += 1
-            ext_map = {str(r.get("url")): str(r.get("raw_content") or "") for r in (ext.get("results") or [])}
-            existing_urls = {str(i.get("url")) for i in collected}
-            for item in collected:
-                raw = ext_map.get(str(item.get("url")), "")
-                if raw:
-                    item["deep_excerpt"] = normalize_excerpt_text(raw[:2000])
-            for u in user_urls:
-                if u in ext_map and u not in existing_urls:
-                    host = urlparse(u).netloc.replace("www.", "") or "User Source"
-                    collected.insert(0, {
-                        "source_type": "article",
-                        "pass_origin": "user",
-                        "title": f"User-supplied source ({host})",
-                        "url": u,
-                        "publisher": host,
-                        "published_date": "",
-                        "excerpt": normalize_excerpt_text(ext_map[u][:1400]),
-                        "deep_excerpt": normalize_excerpt_text(ext_map[u][:2000]),
-                    })
-        except Exception as exc:
-            print(f"Tavily extract skipped ({exc.__class__.__name__})")
-
-    # Retrieve real YouTube captions/transcripts (Supadata fallback capped at <=1 per Reel)
-    yt_urls: list[str] = [u for u in user_urls if extract_youtube_video_id(u)]
-    for item in collected:
-        u = str(item.get("url") or "")
-        if extract_youtube_video_id(u) and u not in yt_urls:
-            yt_urls.append(u)
-        if len(yt_urls) >= 3:
-            break
-
-    yt_with_caps = 0
+    tavily_credits = min(TAVILY_MAX_CREDITS_PER_RUN, tavily_credits)
+    # Retrieve YouTube captions ONLY for user-supplied YT URLs (0 extra Tavily credits!)
+    yt_urls: list[str] = [u for u in user_urls if extract_youtube_video_id(u)][:2]
     for yt_url in yt_urls:
         transcript = fetch_youtube_captions(yt_url, max_chars=1500)
         if not transcript:
             continue
-        yt_with_caps += 1
-        matched = False
-        for item in collected:
-            if str(item.get("url")) == yt_url:
-                item["source_type"] = "video"
-                item["transcript_excerpt"] = transcript
-                if not item.get("excerpt") or len(str(item.get("excerpt"))) < 120:
-                    item["excerpt"] = transcript[:900]
-                matched = True
-                break
-        if not matched:
-            collected.insert(0, {
-                "source_type": "video",
-                "pass_origin": "user",
-                "title": f"User-supplied YouTube video ({extract_youtube_video_id(yt_url)})",
-                "url": yt_url,
-                "publisher": "youtube.com",
-                "published_date": "",
-                "excerpt": transcript[:900],
-                "transcript_excerpt": transcript,
-            })
+        collected.insert(0, {
+            "source_type": "video",
+            "pass_origin": "user",
+            "title": f"User-supplied YouTube video ({extract_youtube_video_id(yt_url)})",
+            "url": yt_url,
+            "publisher": "youtube.com",
+            "published_date": "",
+            "excerpt": transcript[:900],
+            "transcript_excerpt": transcript,
+        })
 
-    # P0-06: Cap YouTube items at 2 when zero captions were extracted so dead YT links don't crowd primary reports
-    if yt_with_caps == 0:
-        kept_yt = 0
-        pruned: list[dict[str, Any]] = []
-        for item in collected:
-            if extract_youtube_video_id(str(item.get("url") or "")):
-                if kept_yt >= 2:
-                    continue
-                kept_yt += 1
-            pruned.append(item)
-        collected = pruned
-
-    deduped = dedupe_sources(collected)[:14]
-    print(f"Tavily credit estimate (depth={depth_mode}): ~{tavily_credits} credit(s) | supadata_used={_SUPADATA_STATE['used']}/{SUPADATA_CALLS_CAP}")
+    deduped = dedupe_sources(collected)[:12]
+    print(f"Tavily credits used: {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN} | excluded={len(exclude_domains)} weak domains | supadata={_SUPADATA_STATE['used']}/{SUPADATA_CALLS_CAP}")
     print("Pass 5: Running 5-layer real publication date extraction chain...")
     verified: list[dict[str, Any]] = []
     for item in deduped:
@@ -1657,8 +1685,9 @@ v5.3 CHAI-TAPRI PLAIN HINGLISH, AUDIENCE PSYCHOLOGY & COMMENT-FIRST RULES (NON-N
 - Scene 2: Relatable everyday tension ("ye aapke saath bhi hota hai") + verified proof anchored to primary report/filing.
 - Scene 3: Hidden mechanism underneath in plain cause -> effect steps.
 - Scene 4: Real result, honest limits, Law Card + `execution_move_24h` + honest India parallel when citing US regulators.
-- Scene 5 (final 5-7s): **Topic-specific 1-word debate or self-test comment trigger** (e.g. 'SAFE' ya 'BUILD' — invent words specific to THIS story!). Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
-- `social_metadata.pinned_comment`: provocative short follow-up question ready to pin right after posting to spark reply threads.
+- Scene 5 (final 5-7s): **Topic-specific 1-word debate or self-test comment trigger** AND explicitly instruct viewers: `"Neeche comment mein 1 word likho."` (e.g. 'SAFE' ya 'BUILD' — invent words specific to THIS story!). Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
+- `social_metadata.pinned_comment`: FULL 1-sentence provocative debate question ending with the two 1-word choices (NEVER just 1 word!).
+- Also populate structured v5.4 Amplified Dossier fields: `comparison_rows` (2-4 rows separating 2023-2025 baseline vs 2026 live numbers & India vs Global angle) and `viewer_takeaway_6_12m` (concrete 6-12 month implication for Indian professionals/builders/investors).
 
 {script_directive}
 USER GUIDANCE: {instructions or "None"}
@@ -1679,6 +1708,10 @@ Return STRICT JSON only:
     "event_location": "Global / India", "entities": [], "geographic_scope": "global"
   }},
   "cross_domain_chain": ["Trigger", "Constraint", "Power/Margin Shift", "Leverage"],
+  "comparison_rows": [
+    {{"dimension": "Metric / Aspect", "baseline_2023_2025": "Prior baseline", "current_2026": "2026 live figure", "india_angle": "India parallel", "global_angle": "Global benchmark"}}
+  ],
+  "viewer_takeaway_6_12m": "Concrete 6-12 month practical move for Indian professionals/builders/investors",
   "scenes": [
     {{
       "scene": 1, "time_range": "0:00-0:08",
@@ -1989,21 +2022,24 @@ def run_book_chapter_pipeline(
     need_toc_lookup = (not matched_ch) or (not has_cached_map)
 
     chapter_sources: list[dict[str, Any]] = []
-    if need_toc_lookup:
+    # v5.4 Zero-Waste Lock: standard Niche 3 Book Studio uses 0 Tavily credits unless explicitly forced!
+    if need_toc_lookup and bool(job.get("force_web_lookup")):
         try:
             sr = call_worker(origin, token, "tavily-search", {
                 "query": f'"{title}" "{author}" table of contents chapter {chapter_num} summary',
                 "max_results": 4,
                 "search_depth": "basic",
                 "topic": "general",
+                "exclude_domains": TAVILY_EXCLUDE_DOMAINS,
+                "include_usage": True,
             })
-            tavily_credits += 1
+            tavily_credits += int(sr.get("usage_credits") or 1)
             chapter_sources = sr.get("results") or []
             routing_log.append("tavily_basic:toc_verify(1)")
         except Exception as exc:
             print(f"Book chapter Tavily lookup skipped ({exc.__class__.__name__})")
     else:
-        routing_log.append("cache:verified_chapter(0)")
+        routing_log.append("cache:zero_tavily_book_studio(0)")
 
     # ------------------------------------------------------------------
     # STAGE A — Whole-Book Intelligence (`book_master_map:<book_id>`)
@@ -2229,9 +2265,12 @@ Return STRICT JSON only:
     draft["book_master_map"] = master_map
     draft["routing_receipt"] = routing_log
     draft["tavily_credits_est"] = tavily_credits
+    draft["tavily_credits_used"] = tavily_credits
     book_audit = audit_and_simplify_plain_hinglish(draft, script_mode="")
-    print(f"Book Chapter v5.3 plain Hinglish audit: {json.dumps(book_audit, ensure_ascii=False)}")
-    print(f"Book Chapter v5.3 routing receipt: {routing_log} | Tavily credits: ~{tavily_credits}")
+    from data_inspector import ensure_cta_and_pinned_comment
+    ensure_cta_and_pinned_comment(draft)
+    print(f"Book Chapter v5.4 plain Hinglish audit: {json.dumps(book_audit, ensure_ascii=False)}")
+    print(f"Book Chapter v5.4 routing receipt: {routing_log} | Tavily credits: {tavily_credits}")
 
     delivered = call_worker(origin, token, "deliver", {
         "draft": draft,
@@ -2247,7 +2286,7 @@ Return STRICT JSON only:
         "recency_label": f"THE HIDDEN LIBRARY · {title} · Ch {chapter_num}",
         "visual_theme": resolved_theme,
         "language": language,
-        "runner": "github_book_studio_v5.3",
+        "runner": "github_book_studio_v5.4",
     }, timeout=120)
     return delivered
 
@@ -2307,7 +2346,21 @@ def main() -> None:
         draft["duration_tier"] = dur_tier["tier"]
         draft["routing_receipt"] = routing_log
         draft["tavily_credits_est"] = tavily_credits
-        print(f"ROUTING RECEIPT: {routing_log} | Tavily credits est: ~{tavily_credits}")
+        draft["tavily_credits_used"] = tavily_credits
+        print(f"ROUTING RECEIPT: {routing_log} | Tavily credits: {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}")
+
+        # v5.4 Independent GitHub Actions Data Quality Inspector (Groq 2-step live verification + CF env.AI fallback!)
+        from data_inspector import run_inspection
+        draft, sources, inspector_report = run_inspection(
+            draft,
+            sources,
+            tavily_credits_used=tavily_credits,
+            worker_origin=origin,
+            worker_token=token,
+            user_urls=list(job.get("source_urls") or []),
+            report_path=Path("inspection_report.json"),
+        )
+        print(f"Data Inspector stamped: score={inspector_report['score']}/10 verdict={inspector_report['verdict']}")
 
         dup = compute_duplicate_overlap(
             str((draft.get("editorial") or {}).get("headline") or ""),
@@ -2322,7 +2375,7 @@ def main() -> None:
             lims.append(msg)
             draft["verification"]["limitations_and_uncertainty"] = lims[:20]
 
-        print("Delivering completed draft to Worker (FLUX cover + A4 PDF + Telegram card)...")
+        print("Delivering completed draft to Worker (FLUX cover + Amplified 7-Section A4 PDF + Telegram card)...")
         delivered = call_worker(origin, token, "deliver", {
             "draft": draft,
             "sources": sources,
@@ -2334,7 +2387,7 @@ def main() -> None:
             "recency_label": recency["label"],
             "visual_theme": draft.get("visual_theme", NICHES.get(pillar.get("niche") or "automation_edge", NICHES["automation_edge"])["default_theme"]),
             "language": (draft.get("metadata") or {}).get("language", "hinglish"),
-            "runner": "github_deep_research_v5.3",
+            "runner": "github_deep_research_v5.4",
         }, timeout=120)
         if delivered.get("news_id"):
             draft["news_id"] = delivered["news_id"]

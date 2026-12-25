@@ -80,7 +80,103 @@ GOLD_RGB = (212, 175, 55)
 CRIMSON = (178, 58, 58, 255)
 CRIMSON_RGB = (178, 58, 58)
 
-SPEC_VERSION = "2026-12-25-engine1-v5.3.1"
+SPEC_VERSION = "2026-12-25-engine1-v5.4"
+MUSIC_DIR = Path(__file__).resolve().parent / "assets" / "music"
+MUSIC_LIBRARY: dict[str, dict[str, list[str]]] = {
+    "automation_edge": {
+        "clean": ["tech_pulse_clean"],
+        "urgent": ["tech_pulse_clean"],
+        "investigative": ["tech_investigative"],
+        "reflective": ["tech_pulse_clean"],
+    },
+    "capital_code": {
+        "investigative": ["doc_cello_tension"],
+        "urgent": ["doc_cello_tension"],
+        "reflective": ["boardroom_minimal"],
+        "clean": ["boardroom_minimal"],
+    },
+    "hidden_library": {
+        "reflective": ["warm_cinema_ambient"],
+        "clean": ["warm_cinema_ambient"],
+        "investigative": ["philosophical_minimal"],
+        "urgent": ["philosophical_minimal"],
+    },
+}
+
+
+def select_music_track(niche: str, text_blob: str = "", explicit_track: str = "") -> dict[str, Any]:
+    """Auto-select a real CC0/PD niche music track based on niche + topic emotional mood."""
+    valid_tracks = {
+        "tech_pulse_clean", "tech_investigative",
+        "doc_cello_tension", "boardroom_minimal",
+        "warm_cinema_ambient", "philosophical_minimal",
+    }
+    n_key = str(niche or "automation_edge").strip().lower()
+    if n_key not in MUSIC_LIBRARY:
+        n_key = "hidden_library" if "book" in n_key or "library" in n_key else ("capital_code" if "capital" in n_key or "market" in n_key else "automation_edge")
+
+    low = str(text_blob or "").lower()
+    if any(k in low for k in ("crash", "scam", "fraud", "layoff", "crisis", "risk", "trap", "shock", "warning", "debt", "loss", "ban", "fine", "investigation", "audit", "leak", "tariff", "rbi", "sebi", "power", "machiavelli", "kautilya", "war")):
+        mood = "investigative"
+    elif any(k in low for k in ("breaking", "urgent", "now", "fast", "deadline", "replace", "today", "24h", "drop")):
+        mood = "urgent"
+    else:
+        mood = "reflective" if n_key in ("hidden_library", "capital_code") else "clean"
+
+    exp = str(explicit_track or "").strip().lower().replace(".mp3", "")
+    track_id = exp if exp in valid_tracks else MUSIC_LIBRARY[n_key][mood][0]
+    track_path = MUSIC_DIR / f"{track_id}.mp3"
+    return {
+        "music_track": track_id,
+        "music_mood": mood,
+        "music_path": track_path if track_path.exists() else None,
+    }
+
+
+def apply_ducked_music_bed(
+    input_mp4: Path,
+    output_mp4: Path,
+    music_path: Path | None,
+    *,
+    is_book: bool = False,
+    target_lufs: float = -14.5,
+) -> dict[str, Any]:
+    """Mix one continuous real CC0/PD music loop with FFmpeg sidechaincompress ducking.
+
+    Music sits ~ -15 dB during pauses and ducks cleanly to ~ -20 dB under speech,
+    normalized to -14.5 LUFS broadcast target with video copied bit-exact (`-c:v copy`).
+    """
+    if not music_path or not music_path.exists():
+        shutil.copy2(input_mp4, output_mp4)
+        return {"music_applied": False, "music_track": "", "music_ducking": False}
+    dur = max(1.0, probe_duration(input_mp4))
+    sr = 48000 if is_book else 44100
+    fade_out_st = max(0.3, dur - 1.1)
+    fc = (
+        f"[0:a]aresample={sr},aformat=sample_rates={sr}:channel_layouts=stereo,asplit=2[vo_main][vo_sc];"
+        f"[1:a]atrim=0:{dur:.2f},aresample={sr},aformat=sample_rates={sr}:channel_layouts=stereo,"
+        f"volume=-15dB,afade=t=in:st=0:d=0.45,afade=t=out:st={fade_out_st:.2f}:d=1.05[mus_raw];"
+        f"[mus_raw][vo_sc]sidechaincompress=threshold=0.025:ratio=6:attack=60:release=420:makeup=1[mus_duck];"
+        f"[vo_main][mus_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+        f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=7,aresample={sr}[afinal]"
+    )
+    a_flags = (
+        ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "192k", "-ar", str(sr), "-ac", "2"]
+        if is_book
+        else ["-c:a", "aac", "-b:a", "192k", "-ar", str(sr), "-ac", "2"]
+    )
+    run([
+        "ffmpeg", "-y",
+        "-i", str(input_mp4),
+        "-stream_loop", "-1", "-i", str(music_path),
+        "-filter_complex", fc,
+        "-map", "0:v", "-map", "[afinal]",
+        "-c:v", "copy",
+        *a_flags,
+        "-movflags", "+faststart",
+        str(output_mp4),
+    ], timeout=180)
+    return {"music_applied": True, "music_track": music_path.stem, "music_ducking": True}
 TARGET_ENCODE_MB = 42.0
 TARGET_ENCODE_BYTES = int(TARGET_ENCODE_MB * 1024 * 1024)
 MAX_REEL_SECONDS = 58.5
@@ -652,6 +748,13 @@ BROLL_STOP_WORDS = {
     "automated", "automation", "dashboard", "analytics", "backdrop", "background",
     "subtle", "soft", "rich", "style", "theme", "gold", "brass", "crimson", "slate",
     "parchment", "espresso", "ochre", "blueprint", "light", "bright", "ultra", "4k", "hd",
+    # v5.4: strictly ban CTA/poll/abstract words from ever driving stock B-roll queries!
+    "hype", "hygiene", "safe", "build", "comment", "comments", "choose", "choice", "vote",
+    "poll", "side", "word", "below", "reply", "debate", "follow", "share", "like", "subscribe",
+    "cta", "hook", "trigger", "question", "answer", "mindset", "outcome", "takeaway", "lesson",
+    "real", "honest", "truth", "myth", "secret", "win", "lose", "shift", "edge", "move",
+    "rule", "law", "aap", "kya", "kyun", "kaise", "paisa", "kaam", "dimag", "neeche", "likho",
+    "today", "tomorrow", "now", "next", "future", "versus", "vs", "ya", "or",
 }
 BROLL_GENERIC_FALLBACKS = ("architecture", "office", "business", "city", "technology")
 
@@ -737,25 +840,21 @@ def enhance_broll_layer(src_path: Path, dst_path: Path, *, is_video: bool) -> Pa
 def _simplify_query(query: str) -> list[str]:
     clean = re.sub(r"[^A-Za-z0-9\s]", " ", query or "").strip()
     raw_words = [w for w in clean.split() if len(w) > 2]
-    filtered = [w for w in raw_words if w.lower() not in BROLL_STOP_WORDS]
+    filtered = [w for w in raw_words if w.lower() not in BROLL_STOP_WORDS and is_broll_hit_allowed(w)]
     candidates: list[str] = []
     if filtered:
         candidates.append(" ".join(filtered[:4]))
         if len(filtered) >= 2:
             candidates.append(" ".join(filtered[:2]))
         candidates.append(filtered[0])
-    if raw_words:
-        short_raw = " ".join(raw_words[:3])
-        if short_raw not in candidates:
-            candidates.append(short_raw)
-    # Universal 1-word noun fallback tailored to topic words
-    low_all = " ".join(raw_words).lower()
-    if any(k in low_all for k in ("bank", "finance", "capital", "market", "money", "stock", "salary", "equity", "debt", "audit")):
-        candidates.extend(["finance", "office", "business"])
-    elif any(k in low_all for k in ("grid", "power", "energy", "chip", "data", "server", "ai", "tech", "code")):
-        candidates.extend(["technology", "city", "office"])
-    elif any(k in low_all for k in ("law", "court", "policy", "gov", "tax", "sebi", "rbi", "sec", "rule")):
-        candidates.extend(["architecture", "office", "city"])
+    # Never fall back to raw CTA/abstract words! Only append concrete domain visuals.
+    low_all = " ".join(filtered).lower()
+    if any(k in low_all for k in ("bank", "finance", "capital", "market", "money", "stock", "salary", "equity", "debt", "audit", "trading", "boardroom")):
+        candidates.extend(["financial district skyline", "corporate boardroom", "office"])
+    elif any(k in low_all for k in ("grid", "power", "energy", "chip", "data", "server", "code", "robot", "cloud")):
+        candidates.extend(["dark server room", "engineering office", "city"])
+    elif any(k in low_all for k in ("law", "court", "policy", "gov", "tax", "sebi", "rbi", "sec")):
+        candidates.extend(["architecture", "corporate office", "city"])
     else:
         candidates.extend(BROLL_GENERIC_FALLBACKS[:3])
     return list(dict.fromkeys(c.strip() for c in candidates if c.strip()))
@@ -825,34 +924,45 @@ def pexels_background(query: str, destination: Path, clip_offset: int = 0, *, ni
     api_key = os.getenv("PEXELS_API_KEY", "").strip()
     if not api_key:
         return False
-    try:
-        q = build_broll_queries(query, niche=niche)[0]
-        resp = requests.get(
-            "https://api.pexels.com/videos/search",
-            params={"query": q[:80], "orientation": "landscape" if is_landscape else "portrait", "per_page": 8},
-            headers={"Authorization": api_key},
-            timeout=15,
-        )
-        if not resp.ok:
-            print(f"B-roll [Pexels]: HTTP {resp.status_code}")
-            return False
-        videos = [v for v in (resp.json().get("videos") or []) if is_broll_hit_allowed(str(v.get("url") or ""))]
-        if not videos:
-            return False
-        vid = videos[clip_offset % len(videos)]
-        files = sorted(
-            [f for f in (vid.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("height", 0) >= 720],
-            key=lambda x: abs(int(x.get("width") or (1920 if is_landscape else 1080)) - (1920 if is_landscape else 1080)),
-        )
-        if not files:
-            return False
-        dl = requests.get(files[0]["link"], timeout=45)
-        if dl.ok and len(dl.content) > 80_000:
-            destination.write_bytes(dl.content)
-            print(f"B-roll [Pexels]: selected clip id={vid.get('id')}")
-            return True
-    except Exception as exc:
-        print(f"B-roll [Pexels]: skipped ({exc.__class__.__name__})")
+    want_orient = "landscape" if is_landscape else "portrait"
+    target_w, target_h = (1920, 1080) if is_landscape else (1080, 1920)
+    for q in build_broll_queries(query, niche=niche)[:3]:
+        try:
+            resp = requests.get(
+                "https://api.pexels.com/videos/search",
+                params={"query": q[:80], "orientation": want_orient, "size": "large", "per_page": 10},
+                headers={"Authorization": api_key},
+                timeout=15,
+            )
+            if not resp.ok:
+                print(f"B-roll [Pexels]: query='{q}' HTTP {resp.status_code}")
+                continue
+            videos = [
+                v for v in (resp.json().get("videos") or [])
+                if is_broll_hit_allowed(str(v.get("url") or ""), tags=v.get("tags") or [])
+                and min(int(v.get("width") or 0), int(v.get("height") or 0)) >= 720
+                and ((int(v.get("width") or 0) >= int(v.get("height") or 1)) if is_landscape else (int(v.get("height") or 0) >= int(v.get("width") or 1)))
+            ]
+            if not videos:
+                continue
+            vid = videos[clip_offset % len(videos)]
+            files = sorted(
+                [
+                    f for f in (vid.get("video_files") or [])
+                    if f.get("file_type") == "video/mp4"
+                    and min(int(f.get("width") or 0), int(f.get("height") or 0)) >= 720
+                ],
+                key=lambda x: abs(int(x.get("width") or target_w) - target_w) + abs(int(x.get("height") or target_h) - target_h),
+            )
+            if not files:
+                continue
+            dl = requests.get(files[0]["link"], timeout=45)
+            if dl.ok and len(dl.content) > 100_000:
+                destination.write_bytes(dl.content)
+                print(f"B-roll [Pexels]: selected {want_orient} clip id={vid.get('id')} ({files[0].get('width')}x{files[0].get('height')}) for '{q}'")
+                return True
+        except Exception as exc:
+            print(f"B-roll [Pexels]: skipped ({exc.__class__.__name__})")
     return False
 
 
@@ -1111,9 +1221,18 @@ def capture_web_cutout(cutout: dict[str, Any], out_img: Path, fallback_log: list
                     return None
 
                 page.evaluate("""() => {
+                    // Dismiss cookie/consent buttons cleanly first
+                    const btnRe = /^(accept|accept all|i accept|agree|allow all|reject all|got it|ok|close|dismiss|continue)$/i;
+                    document.querySelectorAll('button, a[role="button"]').forEach(b => {
+                        const txt = (b.innerText || b.getAttribute('aria-label') || '').trim();
+                        if (txt && btnRe.test(txt) && b.offsetParent !== null) {
+                            try { b.click(); } catch (e) {}
+                        }
+                    });
                     const selectors = [
                         '[id*="cookie" i]', '[class*="cookie" i]', '[id*="consent" i]', '[class*="consent" i]',
                         '[class*="newsletter" i]', '[class*="paywall" i]', '[role="dialog"]', '[class*="popup" i]',
+                        '[class*="onetrust" i]', '[id*="onetrust" i]', '[class*="gdpr" i]',
                         'iframe[src*="ads" i]', 'header[class*="sticky" i]', 'header[class*="fixed" i]'
                     ];
                     selectors.forEach(sel => document.querySelectorAll(sel).forEach(el => {
@@ -1225,9 +1344,9 @@ def capture_web_cutout(cutout: dict[str, Any], out_img: Path, fallback_log: list
                 if not geom or not geom.get("clip"):
                     fallback_log.append(f"{domain}: target bbox not found")
                     return None
-                eq_font = float(geom.get("eq_1080_font_px") or 32.0)
-                if eq_font < 30.0:
-                    fallback_log.append(f"{domain}: font_too_small ({eq_font:.1f}px < 30px) -> zoomed quote card")
+                eq_font = float(geom.get("eq_1080_font_px") or 24.0)
+                if eq_font < 18.0:
+                    fallback_log.append(f"{domain}: font_too_small ({eq_font:.1f}px < 18px) -> ivory press cutout")
                     return None
                 clip = geom["clip"]
                 page.screenshot(path=str(out_img), clip=clip, timeout=CAPTURE_TIMEOUT_S * 1000)
@@ -1336,7 +1455,7 @@ def capture_pdf_cutout(cutout: dict[str, Any], out_img: Path, fallback_log: list
             else:
                 clip_rect = fitz.Rect(0, 0, pw_pt, min(ph_pt, pw_pt * 0.68))
 
-            dpi = 300
+            dpi = 200
             scale = dpi / 72.0
             pix = pg.get_pixmap(dpi=dpi, clip=clip_rect, alpha=False, annots=False)
             pix.save(str(out_img))
@@ -1601,15 +1720,18 @@ def build_cutout_capture(scene: dict[str, Any], out_img: Path, theme: dict[str, 
     if is_pdf:
         result = capture_pdf_cutout(cutout, out_img, fallback_log)
         return result if result is not None else render_zoomed_quote_card_meta(cutout)
-    # v4.2: Never render tiny 6px desktop web tables; use crisp zoomed HTML quote card when verbatim quote exists
-    if cutout.get("cutout_type") == "masthead_live":
+    # v5.4: Attempt real Playwright article/proof capture FIRST (cookie-dismissed + crisp crop);
+    # fall back cleanly to high-contrast off-white/ivory tactile press clipping when blocked!
+    if url.startswith("http"):
         result = capture_web_cutout(cutout, out_img, fallback_log)
-        return result if result is not None else render_zoomed_quote_card_meta(cutout)
-    if cutout.get("highlight_quote"):
-        print(f"Cutout [zoomed_quote_card] from {str(cutout.get('publisher') or 'WEB').upper()} | date={recover_display_date(cutout)}")
-        return render_zoomed_quote_card_meta(cutout)
-    result = capture_web_cutout(cutout, out_img, fallback_log)
-    return result if result is not None else render_zoomed_quote_card_meta(cutout)
+        if result is not None:
+            result["highlight_quote"] = normalize_excerpt_text(str(cutout.get("highlight_quote") or ""))
+            result["url"] = url
+            return result
+    print(f"Cutout [ivory_press_fallback] from {str(cutout.get('publisher') or 'WEB').upper()} | date={recover_display_date(cutout)}")
+    meta = render_zoomed_quote_card_meta(cutout)
+    meta["url"] = url
+    return meta
 
 
 # ---------------------------------------------------------------------------
@@ -1947,12 +2069,18 @@ async def make_voice_with_timings(
     try:
         import edge_tts  # type: ignore
 
+        has_devanagari = bool(re.search(r"[\u0900-\u097F]", prepared_tts))
         default_order = (
-            [voice, "hi-IN-MadhurNeural", "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural"]
-            if language == "hinglish"
-            else [voice, "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural", "en-US-ChristopherNeural"]
+            [voice, "hi-IN-MadhurNeural", "en-US-AndrewMultilingualNeural"]
+            if (language == "hinglish" and has_devanagari)
+            else (
+                [voice, "hi-IN-MadhurNeural", "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural"]
+                if language == "hinglish"
+                else [voice, "en-IN-PrabhatNeural", "en-US-AndrewMultilingualNeural", "en-US-ChristopherNeural"]
+            )
         )
-        voices = list(dict.fromkeys(v for v in default_order if v))
+        voices = list(dict.fromkeys(v for v in default_order if v and not (has_devanagari and v == "en-IN-PrabhatNeural")))
+        min_expected_words = max(2, int(len(re.findall(r"\S+", display_text or "")) * 0.4))
         last_err: Exception | None = None
         for candidate in voices:
             for attempt in range(2):
@@ -1971,6 +2099,9 @@ async def make_voice_with_timings(
                                 dur_s = max(0.07, chunk["duration"] / 10_000_000.0)
                                 raw_timings.append({"word": chunk["text"], "start": start_s, "end": start_s + dur_s})
                     if destination.exists() and destination.stat().st_size > 1000:
+                        if has_devanagari and len(raw_timings) < min_expected_words and candidate != voices[-1]:
+                            print(f"TTS retry: {candidate} dropped Devanagari words ({len(raw_timings)} < {min_expected_words}), trying next voice.")
+                            continue
                         dur = probe_duration(destination)
                         aligned = align_display_words_to_speech(display_text, raw_timings, dur)
                         mark_mode = "marks" if len(raw_timings) >= max(3, int(len(re.findall(r"\S+", display_text or "")) * 0.6)) else "weighted"
@@ -2105,6 +2236,29 @@ def _strip_banned_cta_text(text: str) -> str:
     return re.sub(r"\s{2,}", " ", s).strip()
 
 
+def ensure_full_pinned_comment(raw_pinned: str, cta_pair: list[str], *, headline: str = "", is_book: bool = False) -> str:
+    """Fix v5.3.1 single-word truncation bug (e.g. 'HYGIENE'). Always emit a full 1-sentence debate question."""
+    cleaned = _strip_banned_cta_text(raw_pinned).strip(" \t\r\n\"'")
+    words = re.findall(r"[A-Za-z0-9']+", cleaned)
+    has_question = "?" in cleaned
+    # Reject 1-word / < 6-word fragments or missing question mark
+    is_truncated = len(words) < 6 or (len(words) <= 2) or (not has_question)
+    if not is_truncated:
+        if len(cta_pair) >= 2:
+            a, b = cta_pair[0].upper(), cta_pair[1].upper()
+            if a not in cleaned.upper() or b not in cleaned.upper():
+                return f"{cleaned} Reply with 1 word: '{a}' or '{b}'?"
+        return cleaned
+    if len(cta_pair) >= 2:
+        a, b = cta_pair[0].upper(), cta_pair[1].upper()
+        subj = "this chapter" if is_book else "this shift"
+        return f"Honest call on {subj}: are you picking '{a}' or '{b}' — and why in 1 line?"
+    topic_bit = re.sub(r"\s+", " ", str(headline or "").strip())[:52].rstrip(".,:;!?")
+    if topic_bit:
+        return f"Where do you stand on '{topic_bit}' — drop 1 word and your biggest reason below?"
+    return "Which side of this trade-off actually holds up in real life — drop 1 word and why below?"
+
+
 def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
     """Dedicated Hidden Library 16:9 Book Publishing Pack (zero news tags, clean PINNED COMMENT block)."""
     editorial = draft.get("editorial") or {}
@@ -2129,7 +2283,7 @@ def build_book_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
         if len(cta_pair) >= 2
         else _strip_banned_cta_text(str(draft.get("self_assessment_cta") or "Comment 1 word with your biggest takeaway from this chapter."))
     )
-    pinned = _strip_banned_cta_text(str(meta.get("pinned_comment") or f"{cta_line} Why would you pick that side?"))
+    pinned = ensure_full_pinned_comment(str(meta.get("pinned_comment") or ""), cta_pair, headline=ch_title, is_book=True)
 
     news_tag_ban = {"breakingnews", "latestnews", "dailynews", "news", "indianews", "trendingnews", "currentaffairs", "today"}
     raw_tags = [re.sub(r"[^A-Za-z0-9_]", "", str(t).lstrip("#")) for t in (meta.get("tags") or [])]
@@ -2181,12 +2335,7 @@ def build_publishing_pack(draft: dict[str, Any], coverr_used: bool) -> str:
     hashtags = " ".join(f"#{t}" for t in tags) if tags else "#AutomationEdge #CapitalCode #SystemsThinking #India #AI"
     last_spoken = str((draft.get("video_script") or [{}])[-1].get("spoken_display") or "")
     cta_pair = re.findall(r"['\"]([A-Z]{2,12})['\"]", last_spoken)
-    fallback_pinned = (
-        f"Honest poll: '{cta_pair[0]}' or '{cta_pair[1]}'? Reply with 1 word and your biggest reason."
-        if len(cta_pair) >= 2
-        else "What is the one point here you disagree with? Drop 1 line below."
-    )
-    pinned = _strip_banned_cta_text(str(meta.get("pinned_comment") or fallback_pinned))
+    pinned = ensure_full_pinned_comment(str(meta.get("pinned_comment") or ""), cta_pair, headline=title, is_book=False)
 
     sources = (draft.get("verification") or {}).get("sources") or []
     source_credit = ""
@@ -2368,8 +2517,15 @@ def render(
         rate = sanitize_rate(raw_rate)
     pitch = sanitize_pitch(video_cfg.get("voice_pitch") or DEFAULT_EDGE_TTS_PITCH)
     ambient_audio = bool(video_cfg.get("ambient_audio", True))
+    music_info = select_music_track(
+        niche_id,
+        f"{(draft.get('editorial') or {}).get('headline', '')} {(draft.get('editorial') or {}).get('summary', '')} {draft.get('music_mood', '')}",
+        explicit_track=str(video_cfg.get("music_track") or draft.get("music_track") or ""),
+    )
+    print(f"Music selection [v5.4]: niche={niche_id} mood={music_info['music_mood']} track={music_info['music_track']} file={'OK' if music_info['music_path'] else 'MISSING'}")
 
     fallback_log: list[str] = []
+    cutouts_captured: list[dict[str, Any]] = []
     compositor_backends: set[str] = set()
     any_coverr_used = False
     used_coverr_ids: set[str] = set()
@@ -2595,6 +2751,15 @@ def render(
                     meta_copy["image_path"] = f"cutouts/cutout-{idx}.png"
                 (save_bundle / "cutouts" / f"cutout-{idx}.json").write_text(json.dumps(meta_copy, ensure_ascii=False), encoding="utf-8")
 
+            if cap_meta:
+                cmode = str(cap_meta.get("mode") or "")
+                cutouts_captured.append({
+                    "scene": idx,
+                    "mode": cmode,
+                    "publisher": str(cap_meta.get("publisher") or ""),
+                    "real_capture": cmode in ("web_proof_crop", "web_masthead", "pdf_crop", "youtube_card"),
+                })
+
             # Auto-attach Tactical Teaching Law Card in Beat 5 (Book Studio 16:9) or Scene 4 (9:16 Reels)
             scene_for_comp = {**scene, "pillar_id": pillar_id, "niche": niche_id}
             law_attach_idx = 5 if is_book else 4
@@ -2666,7 +2831,7 @@ def render(
 
             audio_info = mux_scene_audio(
                 raw_vis_mp4, final_voice_paths[idx - 1], scene_mp4,
-                duration=dur, theme=theme, scene_index=idx, ambient_audio=ambient_audio,
+                duration=dur, theme=theme, scene_index=idx, ambient_audio=False,
                 has_cutout=bool(cap_meta), has_explainer=bool(expl_type),
                 explainer_type=expl_type, flowchart_steps=fc_steps,
                 is_closing=(idx == n_scenes),
@@ -2676,7 +2841,15 @@ def render(
             scene_audio_telemetry.append({"scene": idx, **audio_info})
             rendered_scenes.append(scene_mp4)
 
-        bitrate_cap_kbps = concatenate_scenes(rendered_scenes, output_path, work, is_book=is_book)
+        concat_no_music = work / "concat-nomusic.mp4"
+        bitrate_cap_kbps = concatenate_scenes(rendered_scenes, concat_no_music, work, is_book=is_book)
+        music_telemetry = {"music_applied": False, "music_track": "", "music_ducking": False}
+        if ambient_audio and music_info.get("music_path"):
+            music_telemetry = apply_ducked_music_bed(
+                concat_no_music, output_path, music_info["music_path"], is_book=is_book, target_lufs=-14.5,
+            )
+        else:
+            shutil.copy2(concat_no_music, output_path)
 
         # Save compact card-free patch bundle (GitHub Actions Artifact, retention-days: 3)
         if save_bundle:
@@ -2763,6 +2936,14 @@ def render(
     qa_report["compositor_backends"] = sorted(compositor_backends)
     qa_report["coverr_used"] = any_coverr_used
     qa_report["broll_negative_filter_active"] = True
+    qa_report["music_track"] = music_telemetry.get("music_track") or music_info["music_track"]
+    qa_report["music_mood"] = music_info["music_mood"]
+    qa_report["music_ducking"] = bool(music_telemetry.get("music_ducking", False))
+    qa_report["synthetic_drone_removed"] = True
+    qa_report["cutouts_captured"] = cutouts_captured
+    qa_report["cutout_scenes_count"] = len(cutouts_captured)
+    qa_report["real_cutouts_count"] = sum(1 for c in cutouts_captured if c.get("real_capture"))
+    qa_report["tavily_credits_used"] = int(draft.get("tavily_credits_used", draft.get("tavily_credits_est", 0)) or 0)
     qa_report["plain_hinglish_audit"] = draft.get("plain_hinglish_audit")
     qa_report["cutout_fallbacks"] = fallback_log
 
