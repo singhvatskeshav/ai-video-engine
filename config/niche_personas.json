@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "spec_version": "2026-12-25-engine1-v6.0",
+  "spec_version": "2026-12-26-engine1-v6.0.1",
   "brand": {
     "name": "INTEGRATED",
     "handle": "@integrate.ais",
@@ -73,6 +73,8 @@
         "Hand over one concrete operator blueprint before closing."
       ],
       "hinglish_cadence": "Crisp, technical Plain Hinglish — short declarative punch lines, natural English systems nouns (pipeline, API, lock-in, agent, workflow), zero corporate fluff.",
+      "black_box_lens": "Expose organizational compression, API/compute moat shifts, broken apprenticeship ladders, vendor lock-in economics, and exact operator workflows that own leverage — never generic 'upskill in AI' fluff.",
+      "banned_platitudes": ["upskill in AI", "stay informed", "embrace change", "focus on value", "be proactive", "learn to code", "work harder"],
       "forbidden_cliches": [
         "Namaskar doston",
         "Aaj ki breaking news",
@@ -136,6 +138,8 @@
         "Close with one sharp capital/contract-reading rule and a blunt 1-word debate."
       ],
       "hinglish_cadence": "Measured, dry forensic Plain Hinglish — crisp number delivery, deliberate pauses before contrasts, zero sensational yelling.",
+      "black_box_lens": "Expose balance-sheet arbitrage, regulatory loopholes, fee/tax extraction chains, liquidity traps, and asymmetric capital positioning — never generic 'avoid debt' or 'diversify' platitudes.",
+      "banned_platitudes": ["avoid debt", "diversify", "stay informed", "focus on value", "invest early", "save more", "be patient"],
       "forbidden_cliches": [
         "Stock market crash coming",
         "Guaranteed multibagger",
@@ -198,6 +202,8 @@
         "Build patiently across 5 masterclass beats: Chapter Title Plate -> Core Problem -> Deep Mechanism & Origin -> Modern System Application -> Chapter Lock-In."
       ],
       "hinglish_cadence": "Slow, atmospheric, story-rich Plain Hinglish — contemplative pauses, tactile archival imagery, calm authority without melodrama.",
+      "black_box_lens": "Expose raw psychological exploits (manufactured consensus, authority laundering, status traps, engineered compliance), documented historical execution blueprints, exact modern equivalents, and cold defensive/offensive counter-protocols — zero self-help fluff.",
+      "banned_platitudes": ["stay positive", "believe in yourself", "focus on value", "stay informed", "be consistent", "work on your mindset", "avoid distractions"],
       "forbidden_cliches": [
         "Neeche comment mein 1 word likho",
         "Like share subscribe",

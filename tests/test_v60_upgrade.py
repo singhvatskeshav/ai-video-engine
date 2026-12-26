@@ -145,7 +145,7 @@ class TestDynamicDepthAndBitrate(unittest.TestCase):
 
     def test_worker_js_supports_v60_and_never_confuses_6_scene_reel_with_book(self) -> None:
         w = (ROOT / "worker.js").read_text(encoding="utf-8")
-        self.assertIn('SPEC_VERSION = "2026-12-25-engine1-v6.0"', w)
+        self.assertIn('SPEC_VERSION = "2026-12-26-engine1-v6.0.1"', w)
         self.assertIn('engine: "Engine 1 v6.0 — Verified Dark Systems"', w)
         self.assertIn("rawIncoming.slice(0, 12)", w)
         self.assertIn("max_tokens: 4000", w)

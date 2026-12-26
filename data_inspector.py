@@ -650,6 +650,158 @@ def _call_worker_cf_ai_fallback(
     return _extract_json_object(str(data.get("text") or "")), str(data.get("model") or "@cf/openai/gpt-oss-120b")
 
 
+DEADLY_BLACK_BANNED_PLATITUDES = (
+    "upskill in ai",
+    "stay informed",
+    "avoid debt",
+    "diversify your portfolio",
+    "diversify",
+    "focus on value",
+    "be proactive",
+    "work harder",
+    "embrace change",
+    "believe in yourself",
+    "stay positive",
+)
+
+HARD_JARGON_TERMS = (
+    "oltp",
+    "deterministic",
+    "empirical",
+    "concurrency",
+    "commit-time",
+    "multi-writer",
+    "race conditions",
+    "race condition",
+    "topological",
+    "invariants",
+    "invariant",
+    "orchestrators",
+    "orchestrator",
+    "transactional isolation",
+    "subvention",
+    "amortization",
+)
+
+UNSUPPORTED_CLAIM_MODIFIERS = (
+    "without safety locks",
+    "without safety",
+    "no safety locks",
+    "unprotected",
+    "without protection",
+    "zero security",
+    "without security",
+    "illegally",
+    "secretly stole",
+    "guaranteed crash",
+    "zero safeguards",
+)
+
+MIN_INSIGHT_DEPTH_SCORE = 7.5
+
+
+def evaluate_insight_depth(draft: dict[str, Any]) -> dict[str, Any]:
+    """Score 3rd-order 'Deadly Black' insight depth (1-10) and flag surface cliches/platitudes/jargon."""
+    script_text = " ".join(
+        str(s.get("spoken_display") or s.get("spoken_text") or "")
+        for s in (draft.get("video_script") or [])
+        if isinstance(s, dict)
+    )
+    lever_text = " ".join([
+        str(draft.get("cold_asymmetric_lever") or ""),
+        str(draft.get("execution_move_24h") or ""),
+        str((draft.get("tactical_teaching") or {}).get("rule") or ""),
+    ])
+    combined_low = f"{script_text} {lever_text}".lower()
+    issues: list[str] = []
+    score = 8.8
+
+    has_surface = bool(str(draft.get("surface_cliche") or "").strip())
+    has_plumbing = bool(str(draft.get("hidden_plumbing") or "").strip())
+    has_payer = bool(str(draft.get("silent_beneficiary_and_payer") or "").strip())
+    has_lever = bool(str(draft.get("cold_asymmetric_lever") or "").strip())
+
+    if not has_surface:
+        score -= 0.7
+        issues.append("Missing surface_cliche ban anchor (1st-order headline not separated).")
+    if not has_plumbing:
+        score -= 1.4
+        issues.append("Missing hidden_plumbing (2nd/3rd-order mechanism under the surface).")
+    elif len(str(draft.get("hidden_plumbing")).split()) < 6:
+        score -= 0.7
+        issues.append("hidden_plumbing is too thin; specify exact institutional/contractual mechanism.")
+    if not has_payer:
+        score -= 1.0
+        issues.append("Missing silent_beneficiary_and_payer contrast.")
+    if not has_lever:
+        score -= 1.0
+        issues.append("Missing cold_asymmetric_lever (concrete non-obvious move).")
+
+    platitudes_found = [
+        p for p in DEADLY_BLACK_BANNED_PLATITUDES
+        if re.search(rf"\b{re.escape(p)}\b", combined_low)
+    ]
+    if platitudes_found:
+        score -= min(2.5, 1.0 + 0.5 * (len(platitudes_found) - 1))
+        issues.append(f"Generic platitude(s) detected: {', '.join(platitudes_found[:4])}.")
+
+    jargon_found = [
+        j for j in HARD_JARGON_TERMS
+        if re.search(rf"\b{re.escape(j)}\b", script_text.lower())
+    ]
+    if jargon_found:
+        score -= min(1.8, 0.5 * len(jargon_found))
+        issues.append(f"Unexplained technical jargon in narration: {', '.join(jargon_found[:5])}.")
+
+    # Flag lazy reused CTA phrasing when topic isn't about obedience
+    if script_text and re.search(r"['\"]?OBEY['\"]?\s*(?:ya|or)\s*['\"]?BUILD['\"]?", script_text, re.IGNORECASE):
+        if not re.search(r"\b(obey|obedien|boss|authority|compliance|script)\b", f"{draft.get('editorial', {}).get('headline', '')} {draft.get('editorial', {}).get('summary', '')}", re.IGNORECASE):
+            score -= 0.5
+            issues.append("Generic 'OBEY or BUILD' CTA detected; replace with topic-specific 1-word choices.")
+
+    score = round(max(1.0, min(10.0, score)), 1)
+    return {
+        "insight_depth_score": score,
+        "ok": score >= MIN_INSIGHT_DEPTH_SCORE,
+        "has_surface_cliche_ban": has_surface,
+        "has_hidden_plumbing": has_plumbing,
+        "has_beneficiary_payer": has_payer,
+        "has_cold_lever": has_lever,
+        "platitudes_found": platitudes_found,
+        "jargon_found": jargon_found,
+        "issues": issues,
+    }
+
+
+def check_quote_claim_faithfulness(
+    draft: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> list[str]:
+    """Flag spoken lines that attach unsupported negative accusations onto verified source numbers/quotes."""
+    source_blob = " ".join(
+        f"{s.get('title', '')} {s.get('excerpt', '')} {s.get('deep_excerpt', '')}"
+        for s in (sources or [])
+        if isinstance(s, dict)
+    ).lower()
+    if not source_blob.strip():
+        return []
+    flags: list[str] = []
+    for sc in (draft.get("video_script") or []):
+        if not isinstance(sc, dict):
+            continue
+        spoken = str(sc.get("spoken_display") or sc.get("spoken_text") or "")
+        low_s = spoken.lower()
+        has_num = bool(re.search(r"\d", spoken))
+        if not has_num:
+            continue
+        for mod in UNSUPPORTED_CLAIM_MODIFIERS:
+            if mod in low_s and mod not in source_blob:
+                flags.append(
+                    f"Scene {sc.get('scene', '?')}: unsupported claim modifier '{mod}' attached near a cited figure (absent from source excerpts)."
+                )
+    return flags
+
+
 def _call_step_b_patcher(
     draft_compact_json: str,
     live_findings: str,
@@ -678,14 +830,18 @@ def _call_step_b_patcher(
         "Return exact keys:\n"
         "{\n"
         '  "score": 8.8,\n'
+        '  "insight_depth_score": 8.6,\n'
         '  "verdict": "PASS|VERIFIED|PATCHED|NEEDS_REVIEW",\n'
         '  "verified_claims_count": 3,\n'
         '  "flagged_issues": ["short topic-specific issue"],\n'
         '  "weak_domains_to_strip": ["domain.com"],\n'
         '  "counter_evidence_note": "1-2 crisp sentences strictly about this topic",\n'
+        '  "hidden_plumbing_patch": "",\n'
+        '  "silent_beneficiary_and_payer_patch": "",\n'
+        '  "cold_asymmetric_lever_patch": "",\n'
         '  "headline_patch": "",\n'
-        '  "scene_patches": [{"scene": 1, "spoken_display": "plain Hinglish replacement (<=14 words/clause)", "reason": ""}],\n'
-        '  "pinned_comment_patch": "Full 1-sentence debate question ending with two 1-word choices?",\n'
+        '  "scene_patches": [{"scene": 1, "spoken_display": "plain Hinglish replacement (<=14 words/clause, zero jargon)", "reason": ""}],\n'
+        '  "pinned_comment_patch": "Full 1-sentence debate question ending with two topic-specific 1-word choices?",\n'
         '  "summary_verdict": "1 crisp complete sentence"\n'
         "}\n"
         "RULES:\n"
@@ -1219,6 +1375,24 @@ def _apply_inspector_patches(
             draft.setdefault("social_metadata", {})["pinned_comment"] = pc_patch[:280]
             patches_applied.append("Updated PINNED COMMENT with full 1-sentence debate question.")
 
+    # 5b. Apply 3rd-order 'Deadly Black' sharpening patches when insight_depth fails or on initial pass
+    for patch_key, target_key in (
+        ("hidden_plumbing_patch", "hidden_plumbing"),
+        ("silent_beneficiary_and_payer_patch", "silent_beneficiary_and_payer"),
+        ("cold_asymmetric_lever_patch", "cold_asymmetric_lever"),
+    ):
+        val = str(patch_obj.get(patch_key) or "").strip() if (allow_all or "insight_depth" in allowed_fields) else ""
+        if not val:
+            continue
+        if not live_verified:
+            bad_nums = _find_ungrounded_numbers(val, verified_corpus)
+            if bad_nums:
+                patches_applied.append(f"Blocked ungrounded {target_key} patch (unverified figure(s): {', '.join(bad_nums[:4])})")
+                continue
+        if val[:360] != str(draft.get(target_key) or "").strip():
+            draft[target_key] = val[:360]
+            patches_applied.append(f"Sharpened {target_key} (3rd-order depth pass).")
+
     # 6. Always enforce final spoken CTA + full-sentence PINNED COMMENT deterministically
     patches_applied.extend(ensure_cta_and_pinned_comment(draft))
     return clean_sources, _dedupe_preserve_order(patches_applied), stripped_count
@@ -1279,6 +1453,7 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
             "| --- | --- |",
             f"| **Verdict** | `{report.get('verdict', 'UNKNOWN')}` |",
             f"| **Confidence Score** | `{report.get('score', 0):.1f} / 10` |",
+            f"| **Insight Depth** | `{report.get('insight_depth_score', 0):.1f} / 10` |",
             f"| **Live Search Verifier (Step A)** | `{report.get('step_a_model', 'none')}` |",
             f"| **Live Verified** | `{report.get('step_a_live_verified', False)}` |",
         ]
@@ -1349,6 +1524,9 @@ def run_inspection(
     step_b_model = "deterministic_only"
     live_findings = ""
     score = 7.5
+    insight_depth_score = 0.0
+    insight_depth_issues: list[str] = []
+    quote_faithfulness_flags: list[str] = []
     verdict = "PASS_DETERMINISTIC"
     verified_claims_count = len((draft.get("verification") or {}).get("verified_claims") or [])
     flagged_issues: list[str] = []
@@ -1422,6 +1600,11 @@ def run_inspection(
             verified_claims_count = int(patch_obj.get("verified_claims_count") or verified_claims_count)
             flagged_issues = [_clean_word_truncate(str(x), 180) for x in (patch_obj.get("flagged_issues") or [])[:8]]
             summary_verdict = _clean_word_truncate(str(patch_obj.get("summary_verdict") or ""), 240)
+            if patch_obj.get("insight_depth_score") is not None:
+                try:
+                    insight_depth_score = float(patch_obj["insight_depth_score"])
+                except (TypeError, ValueError):
+                    pass
 
         # On Pass 2, restrict edits ONLY to fields that explicitly failed a concrete check in Pass 1!
         cur_sources, pass_patches, stripped = _apply_inspector_patches(
@@ -1448,6 +1631,15 @@ def run_inspection(
                     failed_set.add(f"scene:{int(sp['scene'])}")
             if len(re.findall(r"[A-Za-z0-9']+", str((draft.get("social_metadata") or {}).get("pinned_comment") or ""))) < 6:
                 failed_set.add("pinned_comment")
+            depth_eval = evaluate_insight_depth(draft)
+            det_depth = depth_eval["insight_depth_score"]
+            insight_depth_score = round(min(insight_depth_score, det_depth), 1) if insight_depth_score > 0 else det_depth
+            insight_depth_issues = depth_eval["issues"]
+            if insight_depth_score < MIN_INSIGHT_DEPTH_SCORE:
+                failed_set.add("insight_depth")
+            quote_faithfulness_flags = check_quote_claim_faithfulness(draft, cur_sources)
+            if quote_faithfulness_flags:
+                flagged_issues = _dedupe_preserve_order(flagged_issues + quote_faithfulness_flags)[:10]
             pass1_failed_fields = failed_set
 
         # v5.4.2 Post-patch deterministic re-scoring (clears pre-patch penalties for already-stripped blogs!)
@@ -1465,9 +1657,13 @@ def run_inspection(
                     (summary_verdict or "Live verification unavailable.") + " (Capped pending live check.)", 240,
                 )
 
-        if score >= MIN_PASS_SCORE or not api_key or not step_a_live_verified or not pass1_failed_fields:
+        if score >= MIN_PASS_SCORE and insight_depth_score >= MIN_INSIGHT_DEPTH_SCORE:
             break
-        print(f"Post-patch score {score:.1f} < {MIN_PASS_SCORE} — re-validating only failed field(s): {sorted(pass1_failed_fields)}")
+        if not api_key or not pass1_failed_fields:
+            break
+        if not step_a_live_verified and "insight_depth" not in pass1_failed_fields:
+            break
+        print(f"Post-patch score={score:.1f} depth={insight_depth_score:.1f} < {MIN_PASS_SCORE} — re-validating only failed field(s): {sorted(pass1_failed_fields)}")
 
     # Guarantee non-empty amplified Reel dossier fields before PDF delivery
     all_patches.extend(ensure_amplified_dossier_fields(draft, cur_sources))
@@ -1487,8 +1683,20 @@ def run_inspection(
     ]
     step_a_fallback_reason = _clean_word_truncate(" | ".join(fallback_failures[:3]), 180) if (fallback_failures and (not step_a_model.startswith("openai/gpt-oss-120b") or len(fallback_failures) > 0)) else ""
 
+    # Recompute final deterministic insight depth & quote faithfulness post-patch
+    final_depth_eval = evaluate_insight_depth(draft)
+    if insight_depth_score <= 0:
+        insight_depth_score = final_depth_eval["insight_depth_score"]
+    else:
+        insight_depth_score = round(min(10.0, max(1.0, (insight_depth_score + final_depth_eval["insight_depth_score"]) / 2.0)), 1)
+    insight_depth_issues = final_depth_eval["issues"]
+    quote_faithfulness_flags = check_quote_claim_faithfulness(draft, cur_sources)
+
     report = {
         "score": round(score, 1),
+        "insight_depth_score": round(insight_depth_score, 1),
+        "insight_depth_issues": insight_depth_issues[:8],
+        "quote_faithfulness_flags": quote_faithfulness_flags[:6],
         "verdict": verdict,
         "passes_run": passes_run,
         "step_a_model": step_a_model,

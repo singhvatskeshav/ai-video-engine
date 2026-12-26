@@ -671,6 +671,8 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
         top = (new_h - h) // 2
         canvas = raw.crop((left, top, left + w, top + h)).convert("RGBA")
     else:
+        fb_cfg = build_cover_fallback_config(draft, reason="flux_missing_or_timeout")
+        print(f"Cover fallback [16:9]: {fb_cfg['mode']} layout={fb_cfg['layout_archetype']} niche={fb_cfg['niche']}")
         fallback = output_png.with_name("book-cover-fallback-bg.png")
         make_procedural_canvas((w, h), fallback, seed_offset=int(draft.get("chapter_number") or 1) + 77, niche="hidden_library")
         canvas = Image.open(fallback).convert("RGBA")
@@ -725,7 +727,10 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
     draw.text((140, h - 136), domain_lbl, font=meta_font, fill=(*muted_rgb, 235))
 
     output_png.parent.mkdir(parents=True, exist_ok=True)
-    img.convert("RGB").save(output_png, format="PNG", optimize=True)
+    if output_png.suffix.lower() in (".jpg", ".jpeg"):
+        img.convert("RGB").save(output_png, format="JPEG", quality=92, optimize=True)
+    else:
+        img.convert("RGB").save(output_png, format="PNG", optimize=True)
     print(f"Generated widescreen 16:9 book cover: {output_png}")
     return output_png
 
@@ -756,6 +761,8 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
         top = (new_h - HEIGHT) // 2
         canvas = raw.crop((left, top, left + WIDTH, top + HEIGHT)).convert("RGBA")
     else:
+        fb_cfg = build_cover_fallback_config(draft, reason="flux_missing_or_timeout")
+        print(f"Cover fallback [9:16]: {fb_cfg['mode']} layout={fb_cfg['layout_archetype']} niche={fb_cfg['niche']}")
         fallback = output_png.with_name("cover-fallback-bg.png")
         make_procedural_canvas(
             (WIDTH, HEIGHT),
@@ -810,7 +817,10 @@ def render_minimalist_cover(draft: dict[str, Any], cover_bg_path: Path | None, o
     draw.rectangle(((WIDTH - 80) // 2, end_y + 40, (WIDTH + 80) // 2, end_y + 42), fill=secondary_rgba)
 
     output_png.parent.mkdir(parents=True, exist_ok=True)
-    img.convert("RGB").save(output_png, format="PNG", optimize=True)
+    if output_png.suffix.lower() in (".jpg", ".jpeg"):
+        img.convert("RGB").save(output_png, format="JPEG", quality=92, optimize=True)
+    else:
+        img.convert("RGB").save(output_png, format="PNG", optimize=True)
     print(f"Generated minimalist 9:16 cover: {output_png}")
     return output_png
 
@@ -1000,12 +1010,75 @@ def coverr_background(
     return False
 
 
-def pexels_background(query: str, destination: Path, clip_offset: int = 0, *, niche: str = "", is_landscape: bool = False) -> bool:
+def is_explicitly_historical_scene(scene: dict[str, Any], draft: dict[str, Any]) -> bool:
+    """Strictly restrict Wikimedia/LOC archival photos to explicitly historical beats (year <= 1995 or historical book)."""
+    niche_id = str(draft.get("niche") or ("hidden_library" if str(draft.get("content_kind") or "").lower() == "book_chapter" else "")).strip().lower()
+    if niche_id == "hidden_library" and scene.get("is_historical", True):
+        return True
+    blob = " ".join([
+        str(scene.get("visual_query") or ""),
+        str(scene.get("spoken_display") or scene.get("spoken_text") or ""),
+        str(scene.get("on_screen_text") or ""),
+    ]).lower()
+    years = [int(y) for y in re.findall(r"\b(1[5-9]\d{2})\b", blob)]
+    if scene.get("is_historical") is True and (not years or any(y <= 1995 for y in years)):
+        return True
+    if any(y <= 1995 for y in years):
+        return True
+    return False
+
+
+def build_cover_fallback_config(draft: dict[str, Any], *, reason: str = "flux_unavailable") -> dict[str, Any]:
+    """Return a clean, non-blank topic-matched editorial cover config when FLUX fails or times out."""
+    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    niche_id = "hidden_library" if is_book else resolve_cover_niche(draft)
+    cfg_path = Path(__file__).resolve().parent / "config" / "niche_personas.json"
+    pal = {"bg": "#070B10", "accent": "#38BDF8", "accent_secondary": "#00E5FF", "risk": "#EF4444"}
+    try:
+        niches = json.loads(cfg_path.read_text(encoding="utf-8")).get("niches") or {}
+        pal = ((niches.get(niche_id) or {}).get("visual_world") or {}).get("palette") or pal
+    except Exception:
+        pass
+    spec = draft.get("cover_spec") if isinstance(draft.get("cover_spec"), dict) else {}
+    cover_cfg = draft.get("cover_config") if isinstance(draft.get("cover_config"), dict) else {}
+    hook = str(spec.get("hook_headline") or cover_cfg.get("title") or draft.get("editorial", {}).get("headline") or "KEY SHIFT")
+    hook = re.sub(r"^\s*0?\d{1,2}\s+(?:SYS|ARCH|LEVER|DOSSIER|BEAT|SCENE)\s*(?://|/|:)?\s*", "", hook, flags=re.IGNORECASE).strip()
+    hook = " ".join(hook.split()[:4]).rstrip(".,:;!?—–-").upper() or "KEY SHIFT"
+    return {
+        "mode": "editorial_svg_poster_fallback",
+        "fallback_reason": str(reason or "flux_unavailable")[:120],
+        "niche": niche_id,
+        "aspect": "16:9" if is_book else "9:16",
+        "width": 1920 if is_book else 1080,
+        "height": 1080 if is_book else 1920,
+        "layout_archetype": str(spec.get("layout_archetype") or "macro_focal_object"),
+        "camera_angle": str(spec.get("camera_angle") or "macro_closeup"),
+        "lighting_mood": str(spec.get("lighting_mood") or "rim_lit_noir"),
+        "hook_headline": hook,
+        "focal_subject": str(spec.get("focal_subject") or "editorial geometric artifact"),
+        "palette": pal,
+        "safe_zone": "yt_badge_clear_330x165" if is_book else "centered_1080x1440_margin_68",
+        "max_bytes": 2 * 1024 * 1024 if is_book else 8 * 1024 * 1024,
+        "blank_canvas": False,
+    }
+
+
+def pexels_background(
+    query: str,
+    destination: Path,
+    clip_offset: int = 0,
+    *,
+    niche: str = "",
+    is_landscape: bool = False,
+    used_ids: set[str] | None = None,
+) -> bool:
     api_key = os.getenv("PEXELS_API_KEY", "").strip()
     if not api_key:
         return False
     want_orient = "landscape" if is_landscape else "portrait"
     target_w, target_h = (1920, 1080) if is_landscape else (1080, 1920)
+    seen_ids = used_ids if used_ids is not None else set()
+    q_tokens = {w for w in re.findall(r"[a-z]{4,}", str(query or "").lower()) if w not in {"dark", "moody", "cinematic", "scene", "background", "shot", "editorial", "modern"}}
     for q in build_broll_queries(query, niche=niche)[:3]:
         try:
             resp = requests.get(
@@ -1017,12 +1090,23 @@ def pexels_background(query: str, destination: Path, clip_offset: int = 0, *, ni
             if not resp.ok:
                 print(f"B-roll [Pexels]: query='{q}' HTTP {resp.status_code}")
                 continue
-            videos = [
-                v for v in (resp.json().get("videos") or [])
-                if is_broll_hit_allowed(str(v.get("url") or ""), tags=v.get("tags") or [])
-                and min(int(v.get("width") or 0), int(v.get("height") or 0)) >= 720
-                and ((int(v.get("width") or 0) >= int(v.get("height") or 1)) if is_landscape else (int(v.get("height") or 0) >= int(v.get("width") or 1)))
-            ]
+            videos = []
+            for v in (resp.json().get("videos") or []):
+                vid_id = str(v.get("id") or "")
+                if vid_id and vid_id in seen_ids:
+                    continue
+                if not is_broll_hit_allowed(str(v.get("url") or ""), tags=v.get("tags") or []):
+                    continue
+                if min(int(v.get("width") or 0), int(v.get("height") or 0)) < 720:
+                    continue
+                if not ((int(v.get("width") or 0) >= int(v.get("height") or 1)) if is_landscape else (int(v.get("height") or 0) >= int(v.get("width") or 1))):
+                    continue
+                # Relevance guard: require >=1 topic token match against URL/tags when topic tokens exist
+                if q_tokens:
+                    meta_blob = f"{v.get('url', '')} {' '.join(str(t) for t in (v.get('tags') or []))}".lower()
+                    if not any(tok in meta_blob for tok in q_tokens):
+                        continue
+                videos.append(v)
             if not videos:
                 continue
             vid = videos[clip_offset % len(videos)]
@@ -1039,6 +1123,8 @@ def pexels_background(query: str, destination: Path, clip_offset: int = 0, *, ni
             dl = requests.get(files[0]["link"], timeout=45)
             if dl.ok and len(dl.content) > 100_000:
                 destination.write_bytes(dl.content)
+                if vid.get("id") is not None:
+                    seen_ids.add(str(vid.get("id")))
                 print(f"B-roll [Pexels]: selected {want_orient} clip id={vid.get('id')} ({files[0].get('width')}x{files[0].get('height')}) for '{q}'")
                 return True
         except Exception as exc:
@@ -3210,14 +3296,15 @@ def render(
             bg_path: Path | None = None
             is_video_bg = False
 
-            # v6.0 Addendum: Hidden Library NEVER falls back to generic corporate stock B-roll;
-            # strictly prefers loc.gov/Wikimedia archival scans & dark noir editorial art plates!
+            # v6.0.1: Strictly restrict Wikimedia/LOC archival photos to explicitly historical beats (year <= 1995 or hidden_library historical)!
+            used_pexels_ids = {str(x) for x in ((draft.get("visual_history") or {}).get("recent_pexels_ids") or [])}
+            hist_ok = is_explicitly_historical_scene(scene, draft)
             if not offline_mode:
                 cand_mp4 = work / f"bg-{idx}.mp4"
                 if niche_id == "hidden_library":
                     cand_img = work / f"archival-{idx}.jpg"
                     archival_url = str(scene.get("archival_image_url") or (scene.get("article_cutout") or {}).get("image_url") or "").strip()
-                    if archival_url.startswith("http"):
+                    if hist_ok and archival_url.startswith("http"):
                         try:
                             ar_resp = requests.get(archival_url, headers={"User-Agent": DESKTOP_UA}, timeout=12)
                             if ar_resp.ok and len(ar_resp.content) > 25_000:
@@ -3225,19 +3312,19 @@ def render(
                                 bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
                         except Exception:
                             pass
-                    if bg_path is None and wikimedia_archival_image(f"{raw_query} engraving archival vintage noir", cand_img, niche=niche_id):
+                    if bg_path is None and hist_ok and wikimedia_archival_image(f"{raw_query} engraving archival vintage noir", cand_img, niche=niche_id):
                         bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
                 else:
                     if coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids, niche=niche_id, is_landscape=is_book):
                         bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
                         any_coverr_used = True
-                    elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book):
+                    elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book, used_ids=used_pexels_ids):
                         bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
                     else:
                         ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id)
                         if ok_pb:
                             bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=pb_vid), pb_vid
-                        else:
+                        elif hist_ok:
                             cand_img = work / f"archival-{idx}.jpg"
                             if wikimedia_archival_image(raw_query, cand_img, niche=niche_id):
                                 bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False

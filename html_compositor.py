@@ -765,9 +765,242 @@ def _build_cutout_html(cutout_rel_src: str, cap_meta: dict[str, Any], scene: dic
     return markup, len(hl_divs)
 
 
+_SCENE_INDEX_HERO_RE = re.compile(
+    r"^\s*(?:0?\d{1,2}\s*(?:SYS|ARCH|DOSSIER|LEVER|BEAT|SCENE|STEP|ARCHIVE|PLATE)\s*(?://|/|:|-|\u00b7)?\s*|(?:SCENE|BEAT|STEP)\s*0?\d{1,2}\s*(?://|/|:|-|\u00b7)?\s*|0?\d{1,2}\s*//\s*)$",
+    re.IGNORECASE,
+)
+_SCENE_PREFIX_STRIP_RE = re.compile(
+    r"^\s*0?\d{1,2}\s+(?:SYS|ARCH|DOSSIER|LEVER|BEAT|SCENE|STEP|ARCHIVE|PLATE)\s*(?://|/|:|-|\u00b7)?\s*",
+    re.IGNORECASE,
+)
+
+COVER_LAYOUT_ARCHETYPES = (
+    "macro_focal_object",
+    "split_tension_diptych",
+    "archival_cutout_collage",
+    "asymmetric_editorial_offset",
+    "data_shock_poster",
+    "dramatic_silhouette_spotlight",
+)
+COVER_CAMERA_ANGLES = (
+    "macro_closeup",
+    "low_angle_monument",
+    "overhead_flatlay",
+    "dramatic_side_profile",
+    "split_perspective",
+    "shallow_dof_corridor",
+)
+COVER_LIGHTING_MOODS = (
+    "rim_lit_noir",
+    "high_contrast_chiaroscuro",
+    "backlit_silhouette",
+    "harsh_editorial_flash",
+    "warm_single_lamp",
+)
+
+
+def _strip_scene_index_hero(raw: str, fallback: str = "") -> str:
+    txt = re.sub(r"\s+", " ", str(raw or "").strip())
+    if not txt:
+        return fallback
+    if _SCENE_INDEX_HERO_RE.match(txt):
+        return fallback
+    cleaned = _SCENE_PREFIX_STRIP_RE.sub("", txt).strip()
+    if not cleaned or _SCENE_INDEX_HERO_RE.match(cleaned):
+        return fallback
+    # Block lone scene index digits like "01", "2", "7 //"
+    if re.fullmatch(r"0?\d{1,2}\s*(?://|/)?", cleaned):
+        return fallback
+    return cleaned
+
+
+def _load_niche_palette(niche_id: str) -> dict[str, Any]:
+    cfg_path = REPO_ROOT / "config" / "niche_personas.json"
+    try:
+        niches = (json.loads(cfg_path.read_text(encoding="utf-8"))).get("niches") or {}
+        entry = niches.get(str(niche_id or "").strip().lower()) or niches.get("automation_edge") or {}
+        vw = entry.get("visual_world") or {}
+        pal = vw.get("palette") or {}
+        return {
+            "niche_id": entry.get("id") or "automation_edge",
+            "persona_name": entry.get("persona_name") or "Verified Dark Systems",
+            "name": entry.get("name") or "INTEGRATED",
+            "theme": vw.get("theme") or "infra_tech",
+            "bg": pal.get("bg") or "#070B10",
+            "accent": pal.get("accent") or "#38BDF8",
+            "accent_secondary": pal.get("accent_secondary") or "#00E5FF",
+            "risk": pal.get("risk") or "#EF4444",
+        }
+    except Exception:
+        return {
+            "niche_id": "automation_edge",
+            "persona_name": "The System Architect",
+            "name": "THE AUTOMATION EDGE",
+            "theme": "infra_tech",
+            "bg": "#070B10",
+            "accent": "#38BDF8",
+            "accent_secondary": "#00E5FF",
+            "risk": "#EF4444",
+        }
+
+
+def build_dynamic_cover_html(
+    draft: dict[str, Any],
+    bg_rel: str = "",
+    *,
+    is_book: bool | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Build one of 6 rotating dynamic HTML/SVG cover templates for both 9:16 (1080x1920) & 16:9 (1920x1080)."""
+    explicit_kind = str(draft.get("content_kind") or "").strip().lower()
+    eff_book = (explicit_kind == "book_chapter") if is_book is None else bool(is_book)
+    niche_id = str(draft.get("niche") or ("hidden_library" if eff_book else ("capital_code" if int(draft.get("pillar_id") or 1) == 2 else "automation_edge"))).strip().lower()
+    if niche_id not in ("automation_edge", "capital_code", "hidden_library"):
+        niche_id = "hidden_library" if eff_book else "automation_edge"
+    pal = _load_niche_palette(niche_id)
+    theme = resolve_theme(pal["theme"], pillar_id=(3 if niche_id == "hidden_library" else (2 if niche_id == "capital_code" else 1)))
+
+    spec = draft.get("cover_spec") if isinstance(draft.get("cover_spec"), dict) else {}
+    cover_cfg = draft.get("cover_config") if isinstance(draft.get("cover_config"), dict) else {}
+    layout = str(spec.get("layout_archetype") or "macro_focal_object").strip().lower()
+    if layout not in COVER_LAYOUT_ARCHETYPES:
+        layout = COVER_LAYOUT_ARCHETYPES[0]
+    angle = str(spec.get("camera_angle") or COVER_CAMERA_ANGLES[0])
+    lighting = str(spec.get("lighting_mood") or COVER_LIGHTING_MOODS[0])
+
+    raw_hook = str(spec.get("hook_headline") or cover_cfg.get("title") or draft.get("editorial", {}).get("headline") or "THE HIDDEN LEVER")
+    hook = _strip_scene_index_hero(raw_hook, fallback="THE HIDDEN LEVER")
+    hook = " ".join(hook.split()[:4]).rstrip(".,:;!?—–-").upper()
+
+    if eff_book:
+        b_author = str(draft.get("book_author") or (draft.get("book_master_map") or {}).get("author") or "ARCHIVE").strip().upper()[:36]
+        b_title = str(draft.get("book_title") or (draft.get("book_master_map") or {}).get("title") or "HIDDEN LIBRARY").strip().upper()[:32]
+        ch_num = int(draft.get("chapter_number") or 1)
+        kicker = f"{b_author} · CH. {ch_num:02d}"
+        top_left_chrome = b_author
+        top_right_chrome = f"{b_title} · CH. {ch_num:02d}"
+    else:
+        kicker = str(spec.get("kicker_label") or pal["name"]).strip().upper()[:34]
+        top_left_chrome = ""
+        top_right_chrome = ""
+
+    w, h = (1920, 1080) if eff_book else (1080, 1920)
+    focal_subject = str(spec.get("focal_subject") or "minimalist editorial artifact under directional rim light")
+    # Clean SVG editorial poster fallback when bg_rel is missing (FLUX failure — NEVER blank black!)
+    if bg_rel:
+        bg_layer = f'<img class="cov-bg-img" src="{_esc(bg_rel)}" alt="" />'
+    else:
+        bg_layer = (
+            f'<svg class="cov-fallback-svg" viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg">'
+            f'  <defs>'
+            f'    <radialGradient id="covGlow" cx="62%" cy="42%" r="68%">'
+            f'      <stop offset="0%" stop-color="{pal["accent"]}" stop-opacity="0.30"/>'
+            f'      <stop offset="55%" stop-color="{pal["accent_secondary"]}" stop-opacity="0.08"/>'
+            f'      <stop offset="100%" stop-color="{pal["bg"]}" stop-opacity="1"/>'
+            f'    </radialGradient>'
+            f'  </defs>'
+            f'  <rect width="{w}" height="{h}" fill="{pal["bg"]}"/>'
+            f'  <rect width="{w}" height="{h}" fill="url(#covGlow)"/>'
+            f'  <circle cx="{int(w*0.66)}" cy="{int(h*0.44)}" r="{int(min(w,h)*0.28)}" fill="none" stroke="{pal["accent"]}" stroke-opacity="0.28" stroke-width="2"/>'
+            f'  <line x1="0" y1="{int(h*0.72)}" x2="{w}" y2="{int(h*0.28)}" stroke="{pal["accent_secondary"]}" stroke-opacity="0.16" stroke-width="2"/>'
+            f'</svg>'
+        )
+
+    # Layout-specific visual structure class & focal block
+    diptych_html = (
+        f'<div class="cov-diptych-seam"></div>'
+        if layout == "split_tension_diptych"
+        else ""
+    )
+    cutout_chip = (
+        f'<div class="cov-cutout-slip">{_esc(focal_subject[:56])}</div>'
+        if layout == "archival_cutout_collage"
+        else ""
+    )
+    spotlight_ring = (
+        f'<div class="cov-spotlight-ring"></div>'
+        if layout == "dramatic_silhouette_spotlight"
+        else ""
+    )
+    data_shock_badge = (
+        f'<div class="cov-shock-pill" data-role="data-shock">{_esc(_strip_scene_index_hero(str(spec.get("data_shock") or hook), hook))}</div>'
+        if layout == "data_shock_poster"
+        else ""
+    )
+
+    if eff_book:
+        # 16:9: Top-Left Author + Top-Right Book · CH. XX, bottom-right 330x165px duration-badge exclusion zone!
+        safe_style = "position:absolute; left:96px; top:148px; width:1360px; bottom:185px; padding-right:160px;"
+        chrome_html = (
+            f'<div class="cov-book-tl" id="cov-top-left">{_esc(top_left_chrome)}</div>'
+            f'<div class="cov-book-tr" id="cov-top-right">{_esc(top_right_chrome)}</div>'
+            f'<div class="cov-yt-duration-safe" data-zone="yt-badge-clear" style="position:absolute; right:0; bottom:0; width:330px; height:165px; pointer-events:none;"></div>'
+        )
+    else:
+        # 9:16: Centered 1080x1440 (3:4) safe title box (clear of top/bottom 240px crop & >=65px side margins!)
+        safe_style = "position:absolute; left:68px; right:68px; top:240px; height:1440px; display:flex; flex-direction:column; justify-content:center;"
+        chrome_html = ""
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width={w}, initial-scale=1" />
+<title>Cover — {_esc(hook)}</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pal["bg"]}; color: {theme.get("ink", "#F5F5F5")}; font-family: {theme.get("font_display", "serif")}; }}
+  .cov-canvas {{ position: relative; width: {w}px; height: {h}px; overflow: hidden; background: {pal["bg"]}; }}
+  .cov-bg-img, .cov-fallback-svg {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }}
+  .cov-scrim {{ position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.58) 52%, rgba(0,0,0,0.82) 100%); }}
+  .cov-book-tl {{ position: absolute; left: 96px; top: 64px; font-family: {theme.get("font_mono", "monospace")}; font-size: 24px; letter-spacing: 0.16em; color: {pal["accent"]}; font-weight: 700; }}
+  .cov-book-tr {{ position: absolute; right: 96px; top: 64px; font-family: {theme.get("font_mono", "monospace")}; font-size: 24px; letter-spacing: 0.16em; color: {pal["accent_secondary"]}; font-weight: 700; }}
+  .cov-kicker {{ font-family: {theme.get("font_mono", "monospace")}; font-size: {26 if eff_book else 28}px; letter-spacing: 0.18em; color: {pal["accent"]}; text-transform: uppercase; margin-bottom: 24px; }}
+  .cov-title {{ font-size: {116 if eff_book else 112}px; line-height: 1.02; font-weight: 800; letter-spacing: -0.02em; color: #FFFFFF; text-shadow: 0 10px 36px rgba(0,0,0,0.68); max-width: {1220 if eff_book else 920}px; }}
+  .cov-accent-bar {{ width: 140px; height: 7px; background: {pal["accent"]}; margin-top: 28px; }}
+  .cov-diptych-seam {{ position: absolute; top: 0; bottom: 0; left: 52%; width: 4px; background: {pal["accent"]}; opacity: 0.8; }}
+  .cov-cutout-slip {{ display: inline-block; margin-top: 24px; padding: 12px 20px; border-left: 5px solid {pal["accent"]}; background: rgba(245,239,226,0.92); color: #15120E; font-family: {theme.get("font_body", "sans-serif")}; font-size: 24px; transform: rotate(-1.5deg); max-width: 720px; }}
+  .cov-spotlight-ring {{ position: absolute; right: -80px; top: 18%; width: 680px; height: 680px; border-radius: 50%; border: 3px solid {pal["accent"]}; opacity: 0.35; box-shadow: 0 0 120px {pal["accent"]}; pointer-events: none; }}
+  .cov-shock-pill {{ font-size: {136 if eff_book else 132}px; line-height: 0.96; font-weight: 900; color: {pal["accent"]}; letter-spacing: -0.03em; margin-bottom: 18px; }}
+  .cov-handle {{ position: absolute; left: {96 if eff_book else 68}px; bottom: {64 if eff_book else 264}px; font-family: {theme.get("font_mono", "monospace")}; font-size: 22px; letter-spacing: 0.14em; color: rgba(255,255,255,0.76); }}
+</style>
+</head>
+<body>
+  <div class="cov-canvas cov-layout-{_esc(layout)}" data-niche="{_esc(niche_id)}" data-layout="{_esc(layout)}" data-angle="{_esc(angle)}" data-lighting="{_esc(lighting)}" data-aspect="{'16:9' if eff_book else '9:16'}">
+    {bg_layer}
+    <div class="cov-scrim"></div>
+    {diptych_html}
+    {spotlight_ring}
+    {chrome_html}
+    <div class="cov-safe-box" data-safe-box="{'16:9-yt-clear' if eff_book else '1080x1440'}" style="{safe_style}">
+      <div class="cov-kicker">{_esc(kicker)}</div>
+      {data_shock_badge}
+      <div class="cov-title">{_esc(hook)}</div>
+      <div class="cov-accent-bar"></div>
+      {cutout_chip}
+    </div>
+    <div class="cov-handle">@INTEGRATE.AIS</div>
+  </div>
+</body>
+</html>"""
+    meta = {
+        "niche": niche_id,
+        "aspect": "16:9" if eff_book else "9:16",
+        "width": w,
+        "height": h,
+        "layout_archetype": layout,
+        "camera_angle": angle,
+        "lighting_mood": lighting,
+        "hook_headline": hook,
+        "kicker_label": kicker,
+        "safe_zone": "yt_badge_clear_330x165" if eff_book else "centered_1080x1440_margin_68",
+        "used_fallback_svg": not bool(bg_rel),
+    }
+    return html_doc, meta
+
+
 def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str, Any], theme: dict[str, Any]) -> str:
-    metric = str(scene.get("metric_badge") or "").strip().upper()
-    headline = str(scene.get("on_screen_text") or "").strip()
+    metric = _strip_scene_index_hero(str(scene.get("metric_badge") or "").strip().upper(), fallback="")
+    headline = _strip_scene_index_hero(str(scene.get("on_screen_text") or "").strip(), fallback="KEY SHIFT")
     accent_word = str(scene.get("accent_word") or "").strip()
     spoken = str(scene.get("spoken_display") or scene.get("spoken_text") or "").strip()
 
@@ -837,7 +1070,8 @@ def _build_kinetic_html(scene: dict[str, Any], is_closing: bool, brand: dict[str
         )
 
     short = " ".join(headline.split()[:6]) or "WATCH CLOSER"
-    hook_kicker = _esc(str(scene.get("headline_badge") or scene.get("kicker") or "KEY SHIFT").upper())[:32]
+    raw_kicker = _strip_scene_index_hero(str(scene.get("headline_badge") or scene.get("kicker") or ""), fallback="KEY SHIFT")
+    hook_kicker = _esc(raw_kicker.upper())[:32]
     return (
         f'<div class="kinetic-wrap hook-wrap" id="kinetic-wrap">'
         f'  <div class="k-kicker" id="k-kicker">{hook_kicker}</div>'
@@ -1542,7 +1776,7 @@ def _prepare_book_landscape_composition_dir(
   const tl = gsap.timeline({{ paused: true }});
 
   // Continuous smooth Ken Burns drift (1.00 -> 1.06) across full 1920x1080 (<1.0s rolling motion gate guaranteed)
-  tl.fromTo('#bg-mover', {{ scale: 1.00, x: SCENE_DIR * -26, y: -14 }}, {{ scale: 1.06, x: SCENE_DIR * 28, y: 16, duration: DUR, ease: 'none' }}, 0);
+  tl.fromTo('#bg-mover', {{ scale: 1.00, x: SCENE_DIR * -26, y: -14 }}, {{ scale: 1.07, x: SCENE_DIR * 28, y: 16, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#tex-layer', {{ backgroundPosition: '0px 0px' }}, {{ backgroundPosition: (SCENE_DIR * 120) + 'px 90px', duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#grain-layer', {{ x: -12, y: -10 }}, {{ x: 18, y: 16, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#primary-stage', {{ scale: 0.992, y: 4 }}, {{ scale: 1.016, y: -4, duration: DUR, ease: 'none' }}, 0);
@@ -2375,7 +2609,7 @@ def prepare_scene_composition_dir(
   // 1. Continuous smooth Ken Burns drift (1.00 -> 1.06) + subtle grain + parallax (ZERO static 1.0s windows!)
   tl.fromTo('#bg-mover',
     {{ scale: 1.00, x: SCENE_DIR * -22, y: -16 }},
-    {{ scale: 1.06, x: SCENE_DIR * 24, y: 18, duration: DUR, ease: 'none' }}, 0);
+    {{ scale: 1.07, x: SCENE_DIR * 24, y: 18, duration: DUR, ease: 'none' }}, 0);
   tl.fromTo('#tex-layer',
     {{ backgroundPosition: '0px 0px' }},
     {{ backgroundPosition: (SCENE_DIR * 96) + 'px 128px', duration: DUR, ease: 'none' }}, 0);

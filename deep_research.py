@@ -390,6 +390,22 @@ PLAIN_HINGLISH_BANNED_JARGON = [
     "fiduciary accountability",
     "exogenous shock",
     "leverage paradigm",
+    "oltp",
+    "deterministic",
+    "empirical",
+    "concurrency",
+    "commit-time",
+    "multi-writer",
+    "race conditions",
+    "race condition",
+    "topological",
+    "invariants",
+    "invariant",
+    "orchestrators",
+    "orchestrator",
+    "transactional isolation",
+    "subvention",
+    "amortization",
 ]
 
 JARGON_SIMPLIFICATION_MAP: list[tuple[str, str]] = [
@@ -411,7 +427,177 @@ JARGON_SIMPLIFICATION_MAP: list[tuple[str, str]] = [
     (r"\bleverage paradigm\b", "fayda uthane ka tareeka"),
     (r"\barbitrage\b", "price gap se pakka fayda"),
     (r"\bcorpus\b", "jama paisa"),
+    (r"\bmulti-writer\s+race\s+conditions?\b", "do log ek hi bank register mein ek second mein entry karein"),
+    (r"\brace\s+conditions?\b", "ek saath entry takraane ki galti"),
+    (r"\btransactional\s+isolation\b", "har entry ka alag safe locker"),
+    (r"\bcommit-time\b", "save hone ke aakhiri second pe"),
+    (r"\bmulti-writer\b", "ek saath kai log likhne waale"),
+    (r"\bconcurrency\b", "ek hi waqt pe kai kaam"),
+    (r"\bdeterministic\b", "har baar exact wahi result"),
+    (r"\boltp\b", "live transaction system"),
+    (r"\bempirical\b", "asli record pe aadharit"),
+    (r"\btopological\b", "naksha aur judav"),
+    (r"\binvariants?\b", "kabhi na tootne wale rules"),
+    (r"\borchestrators?\b", "poore kaam ka control system"),
+    (r"\bsubvention\b", "sarkari chhoot ya subsidy"),
+    (r"\bamortization\b", "kharch ko kishton mein baantna"),
 ]
+
+DEADLY_BLACK_BANNED_PLATITUDES = (
+    "upskill in AI",
+    "stay informed",
+    "avoid debt",
+    "diversify",
+    "focus on value",
+    "work harder",
+    "embrace change",
+    "be proactive",
+    "learn to code",
+)
+
+COVER_LAYOUT_ARCHETYPES = (
+    "macro_focal_object",
+    "split_tension_diptych",
+    "archival_cutout_collage",
+    "asymmetric_editorial_offset",
+    "data_shock_poster",
+    "dramatic_silhouette_spotlight",
+)
+COVER_CAMERA_ANGLES = (
+    "macro_closeup",
+    "low_angle_monument",
+    "overhead_flatlay",
+    "dramatic_side_profile",
+    "split_perspective",
+    "shallow_dof_corridor",
+)
+COVER_LIGHTING_MOODS = (
+    "rim_lit_noir",
+    "high_contrast_chiaroscuro",
+    "backlit_silhouette",
+    "harsh_editorial_flash",
+    "warm_single_lamp",
+)
+
+
+def is_explicitly_historical_topic(text: str, niche_id: str = "") -> bool:
+    """Only allow LOC/Wikimedia archival fetch for explicitly historical beats (year <= 1995 or historical book)."""
+    low = str(text or "").lower()
+    if str(niche_id or "").lower() == "hidden_library":
+        return True
+    years = [int(y) for y in re.findall(r"\b(1[5-9]\d{2})\b", low)]
+    if any(y <= 1995 for y in years):
+        return True
+    if re.search(r"\b(?:19th\s+century|18th\s+century|20th\s+century|world\s+war|great\s+depression|cold\s+war|colonial|archival|historical\s+origin|1920s|1930s|1940s|1950s|1960s|1970s|1980s|1990s|bernays|bretton\s+woods)\b", low):
+        return True
+    return False
+
+
+def format_black_box_lens_prompt(niche_id: str) -> str:
+    p = get_niche_persona(niche_id)
+    lens = str(p.get("black_box_lens") or "").strip()
+    plat = ", ".join(p.get("banned_platitudes") or DEADLY_BLACK_BANNED_PLATITUDES)
+    return (
+        f"DEADLY BLACK 3RD-ORDER LENS ({p.get('name', niche_id)}): {lens}\n"
+        f"MANDATORY FIELDS: `surface_cliche` (1st-order obvious headline — BANNED from hook/thesis/takeaway), "
+        f"`hidden_plumbing` (exact 2nd/3rd-order institutional/financial/contractual/psychological mechanism), "
+        f"`silent_beneficiary_and_payer` (who captures upside vs who silently absorbs cost), "
+        f"`cold_asymmetric_lever` (one concrete non-obvious counter-protocol).\n"
+        f"BANNED PLATITUDES (ZERO tolerance): {plat}.\n"
+        f"PLAIN-HUMAN 8TH-GRADE HINGLISH: Translate every technical/financial term into an everyday visual analogy immediately (e.g. 'do cashiers ek hi bank register mein ek second mein entry karein', NEVER unexplained OLTP/deterministic/concurrency/race conditions/empirical/subvention/amortization)."
+    )
+
+
+def build_dynamic_cover_spec(
+    draft: dict[str, Any],
+    *,
+    visual_history: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate a rotating, niche-isolated, story-specific cover_spec with anti-repeat memory."""
+    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    niche_id = "hidden_library" if is_book else str(draft.get("niche") or "automation_edge").strip().lower()
+    if niche_id not in ("automation_edge", "capital_code", "hidden_library"):
+        niche_id = "automation_edge"
+    persona = get_niche_persona(niche_id)
+    pal = ((persona.get("visual_world") or {}).get("palette")) or {"bg": "#070B10", "accent": "#38BDF8", "accent_secondary": "#00E5FF"}
+    hist = visual_history if isinstance(visual_history, dict) else {}
+    rec_arch = [str(x) for x in (hist.get("recent_cover_archetypes") or [])[-2:]]
+    rec_angles = [str(x) for x in (hist.get("recent_camera_angles") or [])[-1:]]
+    rec_motifs = {str(x).lower() for x in (hist.get("recent_focal_motifs") or [])[-5:]}
+
+    existing = draft.get("cover_spec") if isinstance(draft.get("cover_spec"), dict) else {}
+    cover_cfg = draft.get("cover_config") if isinstance(draft.get("cover_config"), dict) else {}
+
+    seed_txt = f"{draft.get('editorial', {}).get('headline', '')} {draft.get('book_title', '')} {draft.get('chapter_title', '')} {draft.get('signal', '')}".strip()
+    h = sum(ord(c) * (i + 1) for i, c in enumerate(seed_txt or niche_id))
+
+    cand_arch = [a for a in COVER_LAYOUT_ARCHETYPES if a not in rec_arch] or list(COVER_LAYOUT_ARCHETYPES)
+    layout = str(existing.get("layout_archetype") or "").strip().lower()
+    if layout not in COVER_LAYOUT_ARCHETYPES or layout in rec_arch:
+        layout = cand_arch[h % len(cand_arch)]
+
+    cand_angles = [a for a in COVER_CAMERA_ANGLES if a not in rec_angles] or list(COVER_CAMERA_ANGLES)
+    angle = str(existing.get("camera_angle") or "").strip().lower()
+    if angle not in COVER_CAMERA_ANGLES or angle in rec_angles:
+        angle = cand_angles[h % len(cand_angles)]
+
+    lighting = str(existing.get("lighting_mood") or "").strip().lower()
+    if lighting not in COVER_LIGHTING_MOODS:
+        lighting = COVER_LIGHTING_MOODS[h % len(COVER_LIGHTING_MOODS)]
+
+    raw_hook = str(existing.get("hook_headline") or cover_cfg.get("title") or draft.get("editorial", {}).get("headline") or "THE HIDDEN LEVER")
+    raw_hook = re.sub(r"^\s*0?\d{1,2}\s+(?:SYS|ARCH|LEVER|DOSSIER|BEAT|SCENE)\s*(?://|/|:)?\s*", "", raw_hook, flags=re.IGNORECASE).strip()
+    hook_words = re.sub(r"[^\w₹$%→\-\s]", "", raw_hook).split()[:4]
+    hook_headline = " ".join(hook_words).rstrip(".,:;!?—–-").upper() or "THE HIDDEN LEVER"
+
+    if is_book:
+        author = str(draft.get("book_author") or "ARCHIVE").strip().upper()
+        ch_num = int(draft.get("chapter_number") or 1)
+        kicker_label = f"{author[:28]} · CH. {ch_num:02d}"
+    else:
+        kicker_label = str(existing.get("kicker_label") or draft.get("signal") or persona.get("name") or niche_id).strip().upper()[:32]
+
+    raw_focal = str(existing.get("focal_subject") or "").strip()
+    motif_pool = {
+        "automation_edge": [
+            "glowing server rack warning lights beside tangled fiber patch cords",
+            "empty office desks lined with stacked paper resumes under cold overhead lamp",
+            "colliding database ledger rows etched on dark anodized glass",
+            "industrial mechanical switch lever catching cyan edge highlight",
+        ],
+        "capital_code": [
+            "Indian smartphone checkout terminal displaying frozen transaction screen beside rupee notes",
+            "brushed-brass balance scale tipping under dark slate counterweight blocks",
+            "cracked marble bank counter reflecting embossed credit contract sheets",
+            "heavy steel vault locking wheel angled inside deep shadow",
+        ],
+        "hidden_library": [
+            "candlelit mahogany treaty desk with folded archival newspaper broadsheet",
+            "weighted bronze chess king casting a long shadow across parchment manuscript",
+            "wax-sealed antique dossier folder beside tarnished brass compass",
+            "open clothbound vintage ledger with brass bookmark under single warm lamp",
+        ],
+    }[niche_id]
+    if not raw_focal or any(m in raw_focal.lower() for m in ("robot face", "glowing brain", "generic template")) or raw_focal.lower() in rec_motifs:
+        fresh_pool = [m for m in motif_pool if m.lower() not in rec_motifs] or motif_pool
+        raw_focal = fresh_pool[h % len(fresh_pool)]
+
+    aspect_clause = "16:9 widescreen composition, bottom-right corner clear of clutter" if is_book else "9:16 vertical composition, focal subject framed inside centered 3:4 safe box"
+    flux_prompt = (
+        f"Editorial studio photograph of {raw_focal}, camera angle: {angle.replace('_', ' ')}, "
+        f"lighting: {lighting.replace('_', ' ')}, palette strictly dark {pal['bg']} background with "
+        f"{pal['accent']} and {pal['accent_secondary']} accents only, {aspect_clause}, "
+        f"zero text, zero letters, zero numbers, zero logos, zero watermarks, zero robot faces"
+    )
+    return {
+        "focal_subject": raw_focal,
+        "hook_headline": hook_headline,
+        "kicker_label": kicker_label,
+        "layout_archetype": layout,
+        "camera_angle": angle,
+        "lighting_mood": lighting,
+        "flux_prompt": flux_prompt[:950],
+    }
 
 WEAK_OPENER_PATTERNS = [
     r"^\s*sebi\s+ne\s+circular",
@@ -2025,13 +2211,14 @@ def gather_multiplatform_sources(
             break
         collected.append(extra)
 
-    # v6.0 Addendum: Zero-Tavily-credit historical archives (loc.gov) & macro time-series (World Bank)
+    # v6.0.1 Historical Gate: only fetch LOC/Wikimedia public-domain archives for EXPLICITLY historical beats (year <= 1995 or hidden_library)!
     niche_key_cur = str(job.get("niche") or pillar.get("niche") or "").strip().lower()
-    if niche_key_cur in ("hidden_library", "capital_code") or any(k in search_topic.lower() for k in ("history", "historical", "propaganda", "19", "century", "gdp", "inflation", "macro", "debt", "economy")):
+    if is_explicitly_historical_topic(search_topic, niche_key_cur):
         loc_hits = fetch_loc_historical_archives(search_topic[:100], max_results=2, timeout=8)
         if loc_hits:
             print(f"LOC archive attached {len(loc_hits)} public-domain record(s) (0 Tavily credits).")
             collected.extend(loc_hits)
+    if niche_key_cur in ("hidden_library", "capital_code") or any(k in search_topic.lower() for k in ("gdp", "inflation", "macro", "debt", "economy")):
         if any(k in search_topic.lower() for k in ("gdp", "inflation", "macro", "growth", "economy", "debt", "rate", "capital")):
             ind_code = "FP.CPI.TOTL.ZG" if "inflation" in search_topic.lower() else "NY.GDP.MKTP.KD.ZG"
             wb = fetch_world_bank_indicator(ind_code, countries="IND;WLD", date_range="1960:2025", timeout=8)
@@ -2244,6 +2431,7 @@ USER SCRIPT: \"\"\"{custom_script}\"\"\""""
 {voice_card_block}
 
 ACTIVE IDENTITY: **{persona_name}** ({niche_cfg['name']} / {niche_id})
+{format_black_box_lens_prompt(niche_id)}
 VOICE DIRECTIVE: {pillar['tone_hint']}
 ROTATED FORMAT ARCHETYPE: **`{format_archetype}`** — {fmt_cfg['label']}
 FORMAT RULE: {fmt_cfg['prompt_rule']}
@@ -2260,7 +2448,7 @@ v6.0 "VERIFIED DARK SYSTEMS" & 4-BEAT SHADOW-TO-LEVERAGE ARC (NON-NEGOTIABLE):
 - **Beat 1 — The Illusion (Scene 1, 0-5s):** Attack the comfortable norm or surface narrative immediately.
 - **Beat 2 — The Origin & Hidden Mechanism (Deep Core, middle scenes):** Trace documented origin/incentive + step-by-step machine mechanics with verified numbers, named entities, and primary proof.
 - **Beat 3 — The Unseen Cost & Verified Counter-Reality:** Show how the crowd pays (salary, autonomy, purchasing power), while honestly reconciling verified counter-evidence strictly relevant to THIS topic ONLY (zero unrelated industry bleed!).
-- **Beat 4 — The System-Cracking Lever & Blunt Debate (final 2 scenes):** Deliver 1 concrete mental model, capital shift, or automation move + Law Card + `execution_move_24h`, ending with a topic-specific 1-word debate AND explicitly speaking `"Neeche comment mein 1 word likho."`.
+- **Beat 4 — The System-Cracking Lever & Blunt Debate (final 2 scenes):** Deliver 1 concrete non-obvious move (`cold_asymmetric_lever`) + Law Card + `execution_move_24h`, ending with a **topic-specific** 1-word debate choice matching this story's real dilemma (e.g., `TRUST or LOCK`, `EMI or CASH`, `AI or HUMAN` — NEVER reuse generic `OBEY or BUILD` unless the topic is literally obedience!) AND explicitly speaking `"Neeche comment mein 1 word likho."`.
 - Strictly BAN "Follow me", "Follow for more", "Like and subscribe", "Share karo".
 - `social_metadata.pinned_comment`: FULL 1-sentence provocative debate question ending with the two 1-word choices (NEVER just 1 word!).
 - Also populate structured Amplified Dossier fields: `comparison_rows` (2-4 rows with `metric`, `baseline_or_old`, `current_2026`, `delta_or_takeaway`, `dimension`, `baseline_2023_2025`, `india_angle`, `global_angle`) and `viewer_takeaway_6_12m`.
@@ -2287,6 +2475,10 @@ Return STRICT JSON only:
   }},
   "cross_domain_chain": ["Illusion", "Origin / Mechanism", "Unseen Cost", "System-Cracking Lever"],
   "narrative_trap": "",
+  "surface_cliche": "Obvious 1st-order headline everyone already repeats (BANNED from hook/thesis/takeaway)",
+  "hidden_plumbing": "Exact 2nd/3rd-order institutional, financial, contractual, or psychological mechanism underneath",
+  "silent_beneficiary_and_payer": "Who captures the asymmetric upside vs who silently absorbs the hidden cost",
+  "cold_asymmetric_lever": "One concrete non-obvious positioning move or counter-protocol (zero platitudes)",
   "signal": "",
   "untangled_reality": "",
   "tactical_teaching": {{"name": "", "rule": ""}},
@@ -2545,6 +2737,9 @@ Return STRICT JSON only:
         lims.extend(pron_notes)
         ver["limitations_and_uncertainty"] = lims[:20]
 
+    final_draft["cover_spec"] = build_dynamic_cover_spec(final_draft, visual_history=job.get("visual_history"))
+    final_draft.setdefault("cover_config", {})["flux_prompt"] = final_draft["cover_spec"]["flux_prompt"]
+    final_draft["cover_config"].setdefault("title", final_draft["cover_spec"]["hook_headline"])
     return final_draft
 
 
@@ -2821,6 +3016,7 @@ def build_book_studio_stage_c_prompt(
     ch_suffix = f": {resolved_ch_title}" if resolved_ch_title else ""
     return f"""{CREATOR_PERSONA_PROMPT}
 {persona_block}
+{format_black_box_lens_prompt("hidden_library")}
 {voice_block}
 
 You are Stage C (Episode Scriptwriter & Widescreen 16:9 Archival Director) for THE HIDDEN LIBRARY (v6.0 Verified Dark Systems Masterclass).
@@ -2867,6 +3063,10 @@ Return STRICT JSON only:
   "visual_theme": "{resolved_theme}",
   "editorial": {{"headline": "", "summary": "", "why_it_matters": "", "limitations": []}},
   "narrative_trap": "",
+  "surface_cliche": "Obvious 1st-order headline everyone already repeats (BANNED from hook/thesis/takeaway)",
+  "hidden_plumbing": "Exact 2nd/3rd-order institutional, financial, contractual, or psychological mechanism underneath",
+  "silent_beneficiary_and_payer": "Who captures the asymmetric upside vs who silently absorbs the hidden cost",
+  "cold_asymmetric_lever": "One concrete non-obvious positioning move or counter-protocol (zero platitudes)",
   "signal": "",
   "untangled_reality": "",
   "tactical_teaching": {{"name": "", "rule": ""}},
@@ -3155,6 +3355,9 @@ Return STRICT JSON only:
     draft["persona_name"] = get_niche_persona("hidden_library").get("persona_name") or "The Midnight Archivist"
     draft["advances_cursor"] = bool(job.get("advances_cursor", False))
     draft["is_custom_book"] = bool(book.get("is_custom_book", False))
+    draft["cover_spec"] = build_dynamic_cover_spec(draft, visual_history=job.get("visual_history"))
+    draft.setdefault("cover_config", {})["flux_prompt"] = draft["cover_spec"]["flux_prompt"]
+    draft["cover_config"].setdefault("title", draft["cover_spec"]["hook_headline"])
     attach_verified_claim_sources(draft, chapter_sources)
     print(f"Book Chapter v6.0 routing receipt: {routing_log} | Tavily credits: {tavily_credits} | validation: {draft['book_studio_validation']}")
 

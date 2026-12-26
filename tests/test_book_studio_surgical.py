@@ -483,20 +483,20 @@ console.log(JSON.stringify({ literals, joined, longVerdict, byteLen: pdfBytes.le
 })() }));
 """)
         joined = out["joined"]
-        # After authority sorting: Ref #1 = rbi.org.in, Ref #2 = reuters.com, Ref #3 = techcrunch.com
-        self.assertIn("[1] RBI tightened risk weights in the 2026 circular.", joined)
+        # After authority sorting: Ref #1 = rbi.org.in, Ref #2 = techcrunch.com, Ref #3 = reuters.com
+        self.assertIn("RBI tightened risk weights in the 2026 circular.", joined)
         self.assertIn("[Ref #1: rbi.org.in (15 Dec 2026)]", joined)
-        self.assertIn("[2] Market desks repriced credit spreads according to reuters.com coverage.", joined)
+        self.assertIn("Market desks repriced credit spreads according to reuters.com coverage.", joined)
         self.assertIn("[Ref #3: reuters.com (16 Dec 2026)]", joined)
         # Claim 3 must say Source unlinked — NOT Ref #1 or techcrunch.com!
-        self.assertIn("[3] Unlinked commentary note without any matched reference.", joined)
+        self.assertIn("Unlinked commentary note without any matched reference.", joined)
         self.assertIn("[Source unlinked]", joined)
-        # Verify the ENTIRE long summary_verdict survived across wrapped lines without .slice(0, 96) truncation!
-        self.assertIn("Independent multi-source audit verified RBI circular figures", joined)
-        self.assertIn("without clipping anywhere near the bottom edge of page two.", joined)
-        # Ensure we didn't regress into a single hard-truncated 96-char fragment
+        # v6.0.1 Addendum 1: Public PDF Section 7 shows clean editorial sign-off (ZERO internal summary_verdict/model leaks!)
+        self.assertIn("7. METHODOLOGY & SOURCE VERIFICATION", joined)
+        self.assertIn("PRIMARY-SOURCE VERIFIED", joined)
         self.assertNotIn("sources[Math.min(i,", (ROOT / "worker.js").read_text(encoding="utf-8"))
-        self.assertNotIn(".slice(0, 96);\n    stream += pdfText", (ROOT / "worker.js").read_text(encoding="utf-8"))
+        self.assertNotIn("gpt-oss", joined.lower())
+        self.assertNotIn("qwen", joined.lower())
 
 
 if __name__ == "__main__":
