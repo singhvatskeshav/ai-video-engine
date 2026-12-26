@@ -818,6 +818,56 @@ def evaluate_visual_and_leak_hygiene(draft: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+HOOK_OVERSTATEMENT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("deleted", ("delete", "deleted", "deletion", "removed", "purged")),
+    ("delete kiya", ("delete", "deleted", "deletion", "removed", "purged")),
+    ("quietly removed", ("removed", "quietly removed", "pulled", "withdrew", "dropped", "discontinued")),
+    ("banned", ("ban", "banned", "prohibited", "barred", "restricted")),
+    ("band kar diya", ("ban", "banned", "prohibited", "shut down", "discontinued", "halted")),
+    ("changed forever", ("changed forever", "permanent", "irreversible", "structural shift")),
+    ("sab badal gaya", ("changed forever", "permanent", "irreversible", "overhaul")),
+    ("usi din se sab badal gaya", ("changed forever", "permanent", "irreversible")),
+    ("crashed", ("crash", "crashed", "plunge", "plunged", "collapsed", "slumped", "dropped")),
+    ("secretly wiped", ("wiped", "erased", "deleted", "purged")),
+)
+
+
+def validate_hook_receipt_grounding(
+    draft: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Gate 1 'No Receipt, No Hook' validator: reject dramatic hook assertions absent from primary excerpts."""
+    scenes = [s for s in (draft.get("video_script") or []) if isinstance(s, dict)]
+    hook_text = str((scenes[0] if scenes else {}).get("spoken_display") or (scenes[0] if scenes else {}).get("spoken_text") or "").strip()
+    if not hook_text:
+        return {"ok": True, "hook_text": "", "ungrounded_claims": [], "tightened_hook": ""}
+    source_blob = " ".join(
+        f"{s.get('title', '')} {s.get('excerpt', '')} {s.get('deep_excerpt', '')}"
+        for s in (sources or [])
+        if isinstance(s, dict)
+    ).lower()
+    low_hook = hook_text.lower()
+    ungrounded: list[str] = []
+    for phrase, evidence_terms in HOOK_OVERSTATEMENT_RULES:
+        if phrase in low_hook:
+            if not any(term in source_blob for term in evidence_terms):
+                ungrounded.append(
+                    f"Hook asserts '{phrase}' without matching receipt token ({'/'.join(evidence_terms[:3])}) in primary excerpts."
+                )
+    tightened = hook_text
+    if ungrounded:
+        for phrase, _ in HOOK_OVERSTATEMENT_RULES:
+            if phrase in tightened.lower():
+                tightened = re.sub(re.escape(phrase), "altered", tightened, flags=re.IGNORECASE)
+        tightened = tightened.strip()
+    return {
+        "ok": len(ungrounded) == 0,
+        "hook_text": hook_text,
+        "ungrounded_claims": ungrounded,
+        "tightened_hook": tightened if ungrounded else "",
+    }
+
+
 def evaluate_claim_source_binding(
     draft: dict[str, Any],
     sources: list[dict[str, Any]],
@@ -1862,11 +1912,12 @@ def run_inspection(
         insight_depth_score = round(min(10.0, max(1.0, (insight_depth_score + final_depth_eval["insight_depth_score"]) / 2.0)), 1)
     insight_depth_issues = final_depth_eval["issues"]
     quote_faithfulness_flags = check_quote_claim_faithfulness(draft, cur_sources)
+    hook_grounding = validate_hook_receipt_grounding(draft, cur_sources)
     claim_binding_flags = evaluate_claim_source_binding(draft, cur_sources)
     readability_eval = evaluate_plain_hinglish_readability(draft)
     hygiene_eval = evaluate_visual_and_leak_hygiene(draft)
 
-    gate1_ok = (score >= MIN_FACTUAL_GATE_SCORE) and not quote_faithfulness_flags and not claim_binding_flags
+    gate1_ok = (score >= MIN_FACTUAL_GATE_SCORE) and not quote_faithfulness_flags and not claim_binding_flags and bool(hook_grounding["ok"])
     gate2_ok = insight_depth_score >= MIN_INSIGHT_DEPTH_SCORE
     gate3_ok = bool(readability_eval["ok"])
     gate4_ok = bool(hygiene_eval["ok"])
@@ -1879,6 +1930,7 @@ def run_inspection(
             "ok": gate1_ok,
             "quote_faithfulness_flags": quote_faithfulness_flags[:6],
             "claim_binding_flags": claim_binding_flags[:6],
+            "hook_receipt_grounding": hook_grounding,
         },
         "gate2_depth": {
             "score": round(insight_depth_score, 1),

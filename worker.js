@@ -4,7 +4,7 @@
 
 import NICHE_PERSONAS_CFG from "./config/niche_personas.json";
 
-const SPEC_VERSION = "2026-12-26-engine1-v7.0";
+const SPEC_VERSION = "2026-12-26-engine1-v7.0.1";
 const PERSONA_MEMORY_LIMIT = Number(NICHE_PERSONAS_CFG?.memory_limit || 5);
 const VOICE_CUES = NICHE_PERSONAS_CFG?.voice_cues || {
   dark_hook: { pitch_delta: -0.14, pace_delta: -0.06, temperature: 0.56, loudness: 1.00 },
@@ -203,15 +203,15 @@ const NICHES = {
     min_duration_sec: 50.0,
     max_duration_sec: 148.0,
     target_duration_label: "50-142s (6-12 scenes)",
-    persona_name: "The System Architect",
+    persona_name: getNichePersona("automation_edge")?.persona_name || "Glitch Witness",
     header_tag: "SYS // CASE FILE",
     chrome_style: "terminal_cyan",
     default_theme: "infra_tech",
-    default_voice_rate: "+7%",
-    default_sarvam_pace: 1.10,
+    default_voice_rate: getNichePersona("automation_edge")?.baseline_voice?.edge_rate || "+4%",
+    default_sarvam_pace: Number(getNichePersona("automation_edge")?.baseline_voice?.pace ?? 1.04),
     focus: "AI systems & agent architectures, automation replacing obedient repetitive roles, vendor lock-in vs open-source leverage, robotics & operator blueprints.",
     search_seed: "AI agents workflow automation architecture benchmark lock-in open source primary report",
-    tone_hint: "The System Architect — cold systems engineer dissecting how institutions automate obedient roles and handing over the concrete operator blueprint.",
+    tone_hint: "Glitch Witness — solo calm eerie contradiction followed immediately by urgent verified receipt drop.",
     structure_hint: "Beat 1 The Illusion (0-5s) -> Beat 2 Origin & Hidden Architecture -> Beat 3 Unseen Cost & Verified Counter-Reality -> Beat 4 System-Cracking Operator Blueprint + blunt 1-word debate.",
   },
   capital_code: {
@@ -230,15 +230,15 @@ const NICHES = {
     min_duration_sec: 50.0,
     max_duration_sec: 148.0,
     target_duration_label: "50-142s (6-12 scenes)",
-    persona_name: "The Forensic Auditor",
+    persona_name: getNichePersona("capital_code")?.persona_name || "Shadow Auditor",
     header_tag: "DOSSIER // FOLLOW THE CAPITAL",
     chrome_style: "dossier_gold",
     default_theme: "markets_capital",
-    default_voice_rate: "+7%",
-    default_sarvam_pace: 1.10,
+    default_voice_rate: getNichePersona("capital_code")?.baseline_voice?.edge_rate || "+0%",
+    default_sarvam_pace: Number(getNichePersona("capital_code")?.baseline_voice?.pace ?? 1.00),
     focus: "Indian & global capital flows, RBI/SEBI/policy control, balance sheets, debt loops, corporate architecture, incentives, margins, M&A & asymmetric insider rules.",
     search_seed: "RBI SEBI policy balance sheet corporate filings margins capital allocation primary report",
-    tone_hint: "The Forensic Auditor — calm financial investigator tracing the money trail, balance sheets, debt loops, and asymmetric rules behind primary filings.",
+    tone_hint: "Shadow Auditor — solo dry forensic narrator auditing bills, spreads, and balance sheets with receipt-first proof.",
     structure_hint: "Beat 1 The Illusion (0-5s) -> Beat 2 Follow The Money & Balance-Sheet Mechanism -> Beat 3 Who Pays & Verified Counter-Reality -> Beat 4 Asymmetric Capital Lever + blunt 1-word debate.",
   },
   hidden_library: {
@@ -257,15 +257,15 @@ const NICHES = {
     min_duration_sec: 180.0,
     max_duration_sec: 285.0,
     target_duration_label: "180-270s (3.0-4.5 min masterclass)",
-    persona_name: "The Midnight Archivist",
+    persona_name: getNichePersona("hidden_library")?.persona_name || "Midnight Archivist",
     header_tag: "ARCHIVE // CHAPTER & LAW",
     chrome_style: "archival_noir",
     default_theme: "mindset_agency",
-    default_voice_rate: "+2%",
-    default_sarvam_pace: 0.99,
+    default_voice_rate: getNichePersona("hidden_library")?.baseline_voice?.edge_rate || "-4%",
+    default_sarvam_pace: Number(getNichePersona("hidden_library")?.baseline_voice?.pace ?? 0.93),
     focus: "50-Book Candidate Syllabus, documented manuals of mind, crowd psychology, propaganda, power, strategy & modern system-cracking formulas.",
     search_seed: "classic psychology propaganda strategy power book thesis primary historical analysis",
-    tone_hint: "The Midnight Archivist — calm, slightly ominous midnight storyteller opening documented manuals of mind and power and turning them into modern leverage.",
+    tone_hint: "Midnight Archivist — solo slow-burn archival storyteller opening dated manuals with one 'tum kya karte?' pause and a sealed law (zero CTAs in 16:9).",
     structure_hint: "Beat 1 Chapter Title Plate (0-6s) -> Beat 2 Core Problem -> Beat 3 Deep Mechanism & Origin -> Beat 4 Modern System Application -> Beat 5 Chapter Lock-In.",
   },
 };
@@ -1158,7 +1158,7 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v7.0 — Faceless Free-Tier Architecture",
+        engine: "Engine 1 v7.0.1 — Custom Faceless Personas & Sarvam Pace Lock",
         spec_version: SPEC_VERSION,
         brand: { name: BRAND_NAME, handle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)) },
         default_language: DEFAULT_LANGUAGE,

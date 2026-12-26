@@ -225,7 +225,7 @@ class TestPart4HyperFramesMmsAndPersonasV2(unittest.TestCase):
     def test_niche_personas_v2_isolation(self) -> None:
         cfg = json.loads((ROOT / "config" / "niche_personas.json").read_text(encoding="utf-8"))
         self.assertEqual(cfg["version"], "2.0")
-        self.assertEqual(cfg["spec_version"], "2026-12-26-engine1-v7.0")
+        self.assertEqual(cfg["spec_version"], "2026-12-26-engine1-v7.0.1")
         music_seen: set[str] = set()
         accents_seen: set[str] = set()
         for nid in ("automation_edge", "capital_code", "hidden_library"):

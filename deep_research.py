@@ -107,8 +107,15 @@ def format_isolated_persona_prompt(niche: str) -> str:
         return ""
     rules = "\n- ".join(p.get("tone_rules") or [])
     cliches = " | ".join(p.get("forbidden_cliches") or [])
+    hook_ex = " | ".join(p.get("hook_style_examples") or [])
+    ending = p.get("ending_protocol")
+    ending_str = json.dumps(ending) if isinstance(ending, dict) else str(ending or "")
     return (
         f"ACTIVE ISOLATED PERSONA: {p.get('persona_name')} ({p.get('name')}) — ZERO CROSS-BLEED.\n"
+        f"NARRATIVE MODE: {p.get('narrative_mode')} | SIGNATURE MOVE: {p.get('signature_move')}\n"
+        f"NO RECEIPT, NO HOOK: Never assert 'deleted', 'banned', 'crashed', 'changed forever', or 'sab badal gaya' without explicit primary-source proof.\n"
+        f"HOOK STYLE EXAMPLE: {hook_ex}\n"
+        f"ENDING PROTOCOL: {ending_str}\n"
         f"WORLDVIEW: {p.get('worldview')}\n"
         f"TONE RULES:\n- {rules}\n"
         f"HINGLISH CADENCE: {p.get('hinglish_cadence')}\n"

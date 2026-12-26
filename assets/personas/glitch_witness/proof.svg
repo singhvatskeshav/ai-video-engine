@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 420" role="img" aria-label="Glitch Witness - Proof Pose">
+  <defs>
+    <linearGradient id="gw-visor-p" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00E5FF"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+  </defs>
+  <rect x="18" y="34" width="284" height="360" rx="8" fill="#070B10" fill-opacity="0.72" stroke="#38BDF8" stroke-opacity="0.28" stroke-width="1"/>
+  <path d="M84 420 L102 262 C110 232 130 220 160 218 C190 220 210 232 218 262 L236 420 Z" fill="#0A1019" stroke="#00E5FF" stroke-opacity="0.6" stroke-width="2"/>
+  <path d="M214 274 L268 232 L278 244 L228 298 Z" fill="#0A1019" stroke="#38BDF8" stroke-width="1.6"/>
+  <rect x="236" y="176" width="60" height="44" rx="4" fill="#07131E" stroke="#00E5FF" stroke-width="1.8"/>
+  <line x1="246" y1="191" x2="286" y2="191" stroke="#38BDF8" stroke-width="2"/>
+  <line x1="246" y1="201" x2="278" y2="201" stroke="#EF4444" stroke-width="2"/>
+  <line x1="246" y1="211" x2="284" y2="211" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1.5"/>
+  <path d="M126 164 C126 120 194 120 194 164 L189 198 C184 214 174 220 160 220 C146 220 136 214 131 198 Z" fill="#090F17" stroke="#38BDF8" stroke-width="1.8"/>
+  <polygon points="124,158 198,158 194,174 128,174" fill="url(#gw-visor-p)"/>
+  <line x1="112" y1="162" x2="208" y2="162" stroke="#00E5FF" stroke-opacity="0.9" stroke-width="1.2"/>
+  <line x1="118" y1="169" x2="212" y2="169" stroke="#EF4444" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="160" y="394" fill="#00E5FF" font-family="monospace" font-size="11" letter-spacing="3" text-anchor="middle" opacity="0.82">POSE // PROOF</text>
+</svg>

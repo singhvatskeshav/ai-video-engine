@@ -1,6 +1,6 @@
 {
   "version": "2.0",
-  "spec_version": "2026-12-26-engine1-v7.0",
+  "spec_version": "2026-12-26-engine1-v7.0.1",
   "brand": {
     "name": "INTEGRATED",
     "handle": "@integrate.ais",
@@ -15,40 +15,40 @@
   },
   "voice_cues": {
     "dark_hook": {
-      "pitch_delta": -0.14,
-      "pace_delta": -0.06,
+      "pitch_delta": -0.10,
+      "pace_delta": -0.05,
       "temperature": 0.56,
       "loudness": 1.00
     },
     "tension_drop": {
-      "pitch_delta": -0.14,
-      "pace_delta": -0.06,
+      "pitch_delta": -0.10,
+      "pace_delta": -0.05,
       "temperature": 0.56,
       "loudness": 1.00
     },
     "origin_reveal": {
-      "pitch_delta": -0.08,
+      "pitch_delta": -0.06,
       "pace_delta": -0.02,
-      "temperature": 0.72,
+      "temperature": 0.68,
       "loudness": 1.00
     },
     "proof_cold": {
       "pitch_delta": -0.02,
-      "pace_delta": 0.03,
+      "pace_delta": 0.02,
       "temperature": 0.48,
       "loudness": 1.02
     },
     "leverage_punch": {
-      "pitch_delta": 0.06,
-      "pace_delta": 0.05,
-      "temperature": 0.65,
-      "loudness": 1.08
+      "pitch_delta": 0.05,
+      "pace_delta": 0.04,
+      "temperature": 0.62,
+      "loudness": 1.06
     },
     "debate_cta": {
-      "pitch_delta": 0.06,
-      "pace_delta": 0.05,
-      "temperature": 0.65,
-      "loudness": 1.08
+      "pitch_delta": 0.05,
+      "pace_delta": 0.04,
+      "temperature": 0.62,
+      "loudness": 1.06
     }
   },
   "niches": {
@@ -58,22 +58,42 @@
       "slot_ist": "9:00 AM IST",
       "utc_hour": 3,
       "name": "THE AUTOMATION EDGE",
-      "persona_name": "The System Architect",
-      "narrative_mode": "suspense_dialogue_hook",
+      "persona_name": "Glitch Witness",
+      "narrative_mode": "socratic_proof_urgency",
+      "presence_mode": "hybrid",
+      "active_poses": ["hook", "proof", "law"],
+      "full_screen_evidence_between": true,
+      "signature_move": "cyan_glitch_reveal",
+      "signature_cue": {
+        "id": "cyan_glitch_reveal",
+        "duration_sec": 0.18,
+        "dead_air_duck_ms": 300,
+        "max_per_video": 2,
+        "sfx_type": "static_snap_rgb"
+      },
+      "hook_style_examples": [
+        "AI ne tumhara kaam aasaan kiya. Toh naye logon ki hiring ka kya hua?"
+      ],
+      "ending_protocol": "law_plus_either_or_loop",
+      "pose_assets": {
+        "hook": "assets/personas/glitch_witness/hook.svg",
+        "proof": "assets/personas/glitch_witness/proof.svg",
+        "law": "assets/personas/glitch_witness/law.svg"
+      },
       "character_profile": {
-        "name": "Default Faceless Slot",
-        "role": "Systems Analyst (pluggable — swap without code changes)",
-        "opening_suspense_beat": "Open on a quiet operational failure or hidden workflow bottleneck before naming the tool or company.",
-        "conversational_pattern": "Short declarative contrasts — setup question, concrete everyday analogy, cold metric, operator lever.",
-        "signature_visual_motif": "clean obsidian telemetry grid with sharp cyan callout rule",
+        "name": "Glitch Witness",
+        "role": "Solo narrator — calm eerie contradiction followed by urgent receipt drop",
+        "opening_suspense_beat": "Open with a sharp Socratic contradiction backed by an explicit receipt before naming the company or tool.",
+        "conversational_pattern": "Question -> Proof Urgency: short declarative contrasts, everyday analogy, receipt drop, tactical law.",
+        "signature_visual_motif": "minimalist faceless silhouette with reflective geometric cyan visor",
         "avatar_style": "faceless_silhouette"
       },
       "pacing_beats": [
-        "0-3s: Friction Hook (ban obvious headline)",
-        "3-16s: Hidden Plumbing Breakdown (everyday analogy)",
-        "16-34s: Primary-Source Proof & Shift",
-        "34-48s: Silent Beneficiary vs. Payer",
-        "48-62s: Cold Asymmetric Operator Lever + Topic-Specific 1-Word Debate"
+        "0-3s: Socratic Contradiction Hook (Glitch Witness hook pose)",
+        "3-16s: Hidden Plumbing Breakdown (full-screen evidence)",
+        "16-34s: Urgent Receipt Drop (Glitch Witness proof pose + cyan_glitch_reveal)",
+        "34-48s: Silent Beneficiary vs. Payer (full-screen evidence)",
+        "48-62s: Tactical Law + Topic-Specific Either/Or Loop (Glitch Witness law pose)"
       ],
       "content_kind": "reel",
       "aspect": "9:16",
@@ -83,10 +103,10 @@
       "core_question": "How can I do more?",
       "worldview": "Institutions systematically replace obedient, repeatable human workflows with automated pipelines; leverage belongs exclusively to operators who architect systems, own distribution, and avoid vendor lock-in.",
       "tone_rules": [
-        "Speak like a cold, sharp systems engineer reviewing a live architecture diagram.",
-        "Lead with the structural illusion or bottleneck in the first 3 seconds — never generic news greetings.",
+        "Speak as Glitch Witness: calm eerie contradiction followed immediately by urgent verified proof.",
+        "No receipt, no hook — never exaggerate beyond verified primary excerpts.",
         "Translate hype claims directly into latency, margin, lock-in, and automation leverage using plain everyday analogies.",
-        "Hand over one concrete operator blueprint before closing."
+        "End with tactical law + 1 specific topic-matched either/or question."
       ],
       "hinglish_cadence": "Crisp, plain-human Hinglish — short punch lines, everyday analogies for any technical term, zero corporate fluff.",
       "black_box_lens": "Expose organizational compression, API/compute moat shifts, broken apprenticeship ladders, vendor lock-in economics, and exact operator workflows that own leverage — never generic 'upskill in AI' fluff.",
@@ -126,18 +146,18 @@
         "tech_investigative"
       ],
       "voice_baseline": {
+        "pace": 1.04,
         "pitch": -0.04,
-        "pace": 1.09,
-        "loudness": 1.02,
-        "temperature": 0.58,
-        "edge_rate": "+7%"
+        "loudness": 1.05,
+        "temperature": 0.55,
+        "edge_rate": "+4%"
       },
       "baseline_voice": {
+        "pace": 1.04,
         "pitch": -0.04,
-        "pace": 1.09,
-        "loudness": 1.02,
-        "temperature": 0.58,
-        "edge_rate": "+7%"
+        "loudness": 1.05,
+        "temperature": 0.55,
+        "edge_rate": "+4%"
       },
       "voice_cues": ["dark_hook", "origin_reveal", "proof_cold", "leverage_punch", "debate_cta"]
     },
@@ -147,22 +167,51 @@
       "slot_ist": "3:00 PM IST",
       "utc_hour": 9,
       "name": "THE CAPITAL CODE",
-      "persona_name": "The Forensic Auditor",
-      "narrative_mode": "forensic_monologue",
+      "persona_name": "Shadow Auditor",
+      "narrative_mode": "forensic_receipt_auditor",
+      "presence_mode": "hybrid",
+      "active_poses": ["hook", "proof", "law"],
+      "full_screen_evidence_between": true,
+      "interruption_probability": 0.25,
+      "interruption_spec": {
+        "enabled": true,
+        "probability": 0.25,
+        "duration_sec": 1.5,
+        "label": "VIEWER?",
+        "audio_filter": "highpass=f=380,lowpass=f=2800",
+        "same_speaker": true
+      },
+      "signature_move": "red_cost_stamp",
+      "signature_cue": {
+        "id": "red_cost_stamp",
+        "duration_sec": 0.22,
+        "dead_air_duck_ms": 300,
+        "max_per_video": 2,
+        "sfx_type": "ink_stamp_thud"
+      },
+      "hook_style_examples": [
+        "0% EMI. Toh interest gaya kahan? Bill palto."
+      ],
+      "ending_protocol": "law_plus_either_or_loop",
+      "pose_assets": {
+        "hook": "assets/personas/shadow_auditor/hook.svg",
+        "proof": "assets/personas/shadow_auditor/proof.svg",
+        "law": "assets/personas/shadow_auditor/law.svg"
+      },
       "character_profile": {
-        "name": "Default Faceless Slot",
-        "role": "Forensic Financial Analyst (pluggable — swap without code changes)",
-        "opening_suspense_beat": "Open with the surprising price tag, hidden spread, or silent payer before unveiling the official headline.",
-        "conversational_pattern": "Measured, dry audit trail — claim vs filing, denominator check, money-flow contrast, counter-evidence, blunt rule.",
-        "signature_visual_motif": "dark brushed-brass ledger plates and ivory primary-filing press clippings",
+        "name": "Shadow Auditor",
+        "role": "Solo dry analytical narrator — receipt-first forensic expose",
+        "opening_suspense_beat": "Open directly with the missing cost or bill anomaly before naming the institution.",
+        "conversational_pattern": "Receipt -> Forensic Expose: dry audit trail, optional 1.5s viewer-objection cut-off with proof, muted-crimson cost stamp.",
+        "signature_visual_motif": "rim-lit tailored faceless silhouette with ledger and ink-stamp motif in gold/crimson",
         "avatar_style": "stylized_editorial_cutout"
       },
       "pacing_beats": [
-        "0-3s: Hidden Spread / Illusion Hook",
-        "3-16s: Follow the Money Trail (plain-human math)",
-        "16-34s: Filing Cutout & Historical Baseline",
-        "34-48s: Counter-Evidence & Who Silently Pays",
-        "48-62s: Contract/Capital Rule + Topic-Specific 1-Word Debate"
+        "0-3s: Bill / Hidden Spread Hook (Shadow Auditor hook pose)",
+        "3-16s: Follow the Money Trail (full-screen evidence)",
+        "16-34s: Filing Receipt & Hidden Cost Stamp (Shadow Auditor proof pose + red_cost_stamp)",
+        "34-48s: Counter-Evidence & Who Silently Pays (full-screen evidence)",
+        "48-62s: Tactical Law + Topic-Specific Either/Or Loop (Shadow Auditor law pose)"
       ],
       "content_kind": "reel",
       "aspect": "9:16",
@@ -172,10 +221,10 @@
       "core_question": "How does the world work?",
       "worldview": "Press releases narrate comfort; balance sheets, debt covenants, regulatory circulars, and capital flows reveal who actually profits and who silently pays the spread.",
       "tone_rules": [
-        "Speak like a calm, skeptical forensic auditor following the money trail across filings.",
-        "Always anchor numbers to primary sources, denominators, and historical baselines.",
-        "Expose the incentive asymmetry while honestly reconciling verified counter-evidence.",
-        "Close with one sharp capital/contract-reading rule and a blunt topic-specific 1-word debate."
+        "Speak as Shadow Auditor: dry, surgical, receipt-first forensic analysis with zero sensationalism.",
+        "No receipt, no hook — always anchor numbers to primary filings, denominators, and historical baselines.",
+        "Optional brief 1.5s viewer-objection bubble (25% probability) using the same speaker with subtle bandpass EQ, immediately answered with proof.",
+        "Close with tactical law + 1 specific topic-matched either/or question."
       ],
       "hinglish_cadence": "Measured, dry forensic Plain Hinglish — crisp number delivery, deliberate pauses before contrasts, zero sensational yelling.",
       "black_box_lens": "Expose balance-sheet arbitrage, regulatory loopholes, fee/tax extraction chains, liquidity traps, and asymmetric capital positioning — never generic 'avoid debt' or 'diversify' platitudes.",
@@ -214,18 +263,18 @@
         "boardroom_minimal"
       ],
       "voice_baseline": {
-        "pitch": -0.06,
-        "pace": 1.05,
-        "loudness": 1.00,
-        "temperature": 0.55,
-        "edge_rate": "+6%"
+        "pace": 1.00,
+        "pitch": -0.10,
+        "loudness": 1.04,
+        "temperature": 0.50,
+        "edge_rate": "+0%"
       },
       "baseline_voice": {
-        "pitch": -0.06,
-        "pace": 1.05,
-        "loudness": 1.00,
-        "temperature": 0.55,
-        "edge_rate": "+6%"
+        "pace": 1.00,
+        "pitch": -0.10,
+        "loudness": 1.04,
+        "temperature": 0.50,
+        "edge_rate": "+0%"
       },
       "voice_cues": ["dark_hook", "origin_reveal", "proof_cold", "leverage_punch", "debate_cta"]
     },
@@ -235,22 +284,46 @@
       "slot_ist": "9:00 PM IST",
       "utc_hour": 15,
       "name": "THE HIDDEN LIBRARY",
-      "persona_name": "The Midnight Archivist",
-      "narrative_mode": "archival_storyteller",
+      "persona_name": "Midnight Archivist",
+      "narrative_mode": "archival_story_sparring",
+      "presence_mode": "hybrid",
+      "active_poses": ["hook", "proof", "law"],
+      "full_screen_evidence_between": true,
+      "mid_chapter_pause_prompt": "tum kya karte?",
+      "signature_move": "folio_open_and_law_seal",
+      "signature_cue": {
+        "id": "folio_open_and_law_seal",
+        "duration_sec": 0.35,
+        "dead_air_duck_ms": 300,
+        "max_per_video": 2,
+        "sfx_type": "folio_and_wax_seal"
+      },
+      "hook_style_examples": [
+        "1929. New York ki parade. Kuch auratein cigarette jalati hain, aur ye koi ittefaq nahi tha."
+      ],
+      "ending_protocol": {
+        "book_chapter": "sealed_law_no_cta",
+        "reel": "law_plus_either_or_loop"
+      },
+      "pose_assets": {
+        "hook": "assets/personas/midnight_archivist/hook.svg",
+        "proof": "assets/personas/midnight_archivist/proof.svg",
+        "law": "assets/personas/midnight_archivist/law.svg"
+      },
       "character_profile": {
-        "name": "Default Faceless Slot",
-        "role": "Archival Historian & Strategist (pluggable — swap without code changes)",
-        "opening_suspense_beat": "Open on a quiet historical artifact, treaty desk, or unspoken human contradiction pulled from the chapter.",
-        "conversational_pattern": "Slow candlelit exposition — illusion exposed, historical origin blueprint, modern equivalent, calm lock-in law.",
-        "signature_visual_motif": "aged parchment plate chrome, antique gold rules, archival ink illustrations",
-        "avatar_style": "none"
+        "name": "Midnight Archivist",
+        "role": "Solo slow-burn storyteller — archival origin, strategic pause, sealed law",
+        "opening_suspense_beat": "Open a folio onto a dated historical scene before revealing the hidden blueprint.",
+        "conversational_pattern": "Story -> Strategic Pause ('tum kya karte?') -> Sealed Law; full-screen archival scans between key beats.",
+        "signature_visual_motif": "single-lamp cloaked archival silhouette with dossier folio and wax/brass seal",
+        "avatar_style": "faceless_silhouette"
       },
       "pacing_beats": [
-        "Beat 1 (0-6s): Chapter Title Plate",
-        "Beat 2: Core Problem / Popular Illusion",
-        "Beat 3: Deep Mechanism & Historical Origin",
-        "Beat 4: Modern System Application",
-        "Beat 5: Chapter Lock-In Law"
+        "Beat 1 (0-6s): Chapter Title Plate + folio_open_and_law_seal (Midnight Archivist hook pose)",
+        "Beat 2: Core Problem / Popular Illusion (full-screen archival evidence)",
+        "Beat 3: Deep Mechanism, Historical Origin & exactly one 'tum kya karte?' strategic pause (proof pose)",
+        "Beat 4: Modern System Application (full-screen evidence)",
+        "Beat 5: Chapter Lock-In Sealed Law — NO CTA in 16:9 book_chapter (law pose + brass/wax seal)"
       ],
       "content_kind": "book_chapter",
       "aspect": "16:9",
@@ -260,10 +333,10 @@
       "core_question": "How should I think?",
       "worldview": "Modern persuasion, power, and crowd behaviour were mapped decades ago in documented primary texts; studying those archives calmly gives an individual rare strategic immunity.",
       "tone_rules": [
-        "Speak like a calm, slightly ominous midnight archivist opening a forgotten manual.",
-        "Never use social-media hype, hashtags, comment-word CTAs, or corporate B-roll phrasing.",
-        "Separate the author's distilled thesis cleanly from historical counter-evidence and modern reality.",
-        "Build patiently across 5 masterclass beats: Chapter Title Plate -> Core Problem -> Deep Mechanism & Origin -> Modern System Application -> Chapter Lock-In."
+        "Speak as Midnight Archivist: slow, deliberate, candlelit authority with zero social-media hype.",
+        "Include exactly one mid-chapter 'tum kya karte?' strategic pause before exposing why the obvious move fails.",
+        "Book chapters (16:9) end strictly on sealed_law_no_cta (zero hashtags, zero comment bait, zero subscribe prompts).",
+        "Optional 9:16 Reel overrides use law_plus_either_or_loop."
       ],
       "hinglish_cadence": "Slow, atmospheric, story-rich Plain Hinglish — contemplative pauses, tactile archival imagery, calm authority without melodrama.",
       "black_box_lens": "Expose raw psychological exploits (manufactured consensus, authority laundering, status traps, engineered compliance), documented historical execution blueprints, exact modern equivalents, and cold defensive/offensive counter-protocols — zero self-help fluff.",
@@ -302,18 +375,18 @@
         "philosophical_minimal"
       ],
       "voice_baseline": {
-        "pitch": -0.10,
-        "pace": 0.99,
-        "loudness": 0.98,
-        "temperature": 0.68,
-        "edge_rate": "+2%"
+        "pace": 0.93,
+        "pitch": -0.14,
+        "loudness": 1.00,
+        "temperature": 0.48,
+        "edge_rate": "-4%"
       },
       "baseline_voice": {
-        "pitch": -0.10,
-        "pace": 0.99,
-        "loudness": 0.98,
-        "temperature": 0.68,
-        "edge_rate": "+2%"
+        "pace": 0.93,
+        "pitch": -0.14,
+        "loudness": 1.00,
+        "temperature": 0.48,
+        "edge_rate": "-4%"
       },
       "voice_cues": ["dark_hook", "origin_reveal", "proof_cold", "leverage_punch"]
     }

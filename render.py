@@ -90,7 +90,7 @@ GOLD_RGB = (212, 175, 55)
 CRIMSON = (178, 58, 58, 255)
 CRIMSON_RGB = (178, 58, 58)
 
-SPEC_VERSION = "2026-12-25-engine1-v6.0"
+SPEC_VERSION = "2026-12-26-engine1-v7.0.1"
 CAPTION_SYNC_LEAD_MS = int(float(os.getenv("CAPTION_SYNC_LEAD_MS", "-70")))
 MUSIC_DIR = Path(__file__).resolve().parent / "assets" / "music"
 MUSIC_LIBRARY: dict[str, dict[str, list[str]]] = {
@@ -237,10 +237,10 @@ def resolve_scene_sarvam_prosody(
         hi = float(bounds[1]) if isinstance(bounds, (list, tuple)) and len(bounds) == 2 else fb[1]
         return round(max(lo, min(hi, float(val))), 2)
 
-    base_pitch = float(base.get("pitch", -0.10 if is_book else -0.04))
-    base_pace = float(base.get("pace", 0.99 if is_book else 1.07))
+    base_pitch = float(base.get("pitch", -0.04))
+    base_pace = float(base.get("pace", 1.00))
     base_loud = float(base.get("loudness", 1.00))
-    base_temp = float(base.get("temperature", 0.65))
+    base_temp = float(base.get("temperature", 0.52))
 
     raw_pitch = base_pitch + float(cue.get("pitch_delta", 0.0))
     raw_pace = base_pace + float(cue.get("pace_delta", 0.0))
@@ -267,15 +267,38 @@ DESKTOP_UA = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
+def get_niche_baseline_pace(niche_id: str = "automation_edge", *, is_book: bool = False) -> float:
+    """Single-source-of-truth Sarvam baseline pace loaded strictly from config/niche_personas.json."""
+    eff = "hidden_library" if is_book else (niche_id or "automation_edge")
+    persona = get_niche_persona(eff)
+    base = persona.get("baseline_voice") or persona.get("voice_baseline") or {}
+    return round(max(0.85, min(1.15, float(base.get("pace", 1.00)))), 2)
+
+
+def build_signature_sfx_filter(cue_id: str, *, dead_air_duck_ms: int = 300) -> dict[str, Any]:
+    """Subtle synthesized FFmpeg micro-SFX spec + 300ms dead-air music-duck window."""
+    cid = str(cue_id or "").strip().lower()
+    if cid == "cyan_glitch_reveal":
+        return {"cue_id": cid, "duration_sec": 0.18, "dead_air_duck_ms": int(dead_air_duck_ms), "ffmpeg_af": "anoisesrc=d=0.18:c=pink:a=0.09,highpass=f=1800,lowpass=f=5600,afade=t=out:st=0.05:d=0.13"}
+    if cid == "red_cost_stamp":
+        return {"cue_id": cid, "duration_sec": 0.22, "dead_air_duck_ms": int(dead_air_duck_ms), "ffmpeg_af": "sine=f=88:d=0.22,volume=0.22,lowpass=f=320,afade=t=out:st=0.04:d=0.18"}
+    if cid == "folio_open_and_law_seal":
+        return {"cue_id": cid, "duration_sec": 0.35, "dead_air_duck_ms": int(dead_air_duck_ms), "ffmpeg_af": "anoisesrc=d=0.35:c=brown:a=0.07,bandpass=f=900:w=500,afade=t=in:d=0.08,afade=t=out:st=0.18:d=0.17"}
+    return {"cue_id": "", "duration_sec": 0.0, "dead_air_duck_ms": 0, "ffmpeg_af": ""}
+
+
+def build_viewer_interruption_audio_filter() -> str:
+    """Light bandpass EQ applied to the SAME Sarvam speaker for the 1.5s capital_code viewer-objection beat."""
+    return "highpass=f=380,lowpass=f=2800,volume=0.92"
+
+
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
 SARVAM_DEFAULT_MODEL = "bulbul:v4-flash"
 SARVAM_DEFAULT_SPEAKER = "shubh_enhi_banking"
 SARVAM_MAX_CHUNK_CHARS = 2400
-SARVAM_DEFAULT_PACE_REEL = 1.10
-SARVAM_DEFAULT_PACE_BOOK = 1.05
-SARVAM_TEMPERATURE = 0.75
-DEFAULT_EDGE_TTS_RATE_REEL = "+7%"
-DEFAULT_EDGE_TTS_RATE_BOOK = "+4%"
+SARVAM_TEMPERATURE = 0.55
+DEFAULT_EDGE_TTS_RATE_REEL = "+4%"
+DEFAULT_EDGE_TTS_RATE_BOOK = "-4%"
 DEFAULT_EDGE_TTS_RATE = DEFAULT_EDGE_TTS_RATE_REEL
 DEFAULT_EDGE_TTS_PITCH = "+0Hz"
 
@@ -3200,6 +3223,8 @@ def render(
                 scene_voice_prosody.append({
                     "scene": idx,
                     "voice_cue": sc_prosody.get("voice_cue", "baseline"),
+                    "baseline_pace": sc_prosody.get("baseline_pace"),
+                    "final_pace": sc_prosody.get("pace"),
                     "pitch": sc_prosody.get("pitch"),
                     "pace": sc_prosody.get("pace"),
                     "loudness": sc_prosody.get("loudness"),
@@ -3555,8 +3580,10 @@ def render(
     qa_report["bitrate_cap_kbps"] = bitrate_cap_kbps
     qa_report["spoken_words"] = len(re.findall(r"\S+", spoken_joined))
     primary_tts = tts_engines_used[0].split(":", 1)[1] if tts_engines_used else "unknown"
+    resolved_baseline_pace = get_niche_baseline_pace(niche_id, is_book=is_book)
     qa_report["tts_provider"] = primary_tts
-    qa_report["tts_rate"] = f"pace={SARVAM_DEFAULT_PACE_BOOK if is_book else SARVAM_DEFAULT_PACE_REEL}" if primary_tts.startswith("sarvam(") else rate
+    qa_report["baseline_pace"] = resolved_baseline_pace
+    qa_report["tts_rate"] = f"baseline_pace={resolved_baseline_pace:.2f}" if primary_tts.startswith("sarvam(") else rate
     qa_report["avg_sentence_pause_ms"] = avg_sentence_pause_ms
     qa_report["tts_engines"] = tts_engines_used
     qa_report["scene_voice_prosody"] = scene_voice_prosody

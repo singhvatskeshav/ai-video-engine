@@ -58,15 +58,15 @@ class TestPersonaIsolationAndWorkerRouting(unittest.TestCase):
         self.assertEqual(music_sets["automation_edge"] & music_sets["hidden_library"], set())
 
         # Python loaders read the exact same config
-        self.assertEqual(dr.get_niche_persona("capital_code")["persona_name"], "The Forensic Auditor")
-        self.assertEqual(rd.get_niche_persona("hidden_library")["persona_name"], "The Midnight Archivist")
-        self.assertEqual(di._load_niche_persona("automation_edge")["persona_name"], "The System Architect")
+        self.assertEqual(dr.get_niche_persona("capital_code")["persona_name"], "Shadow Auditor")
+        self.assertEqual(rd.get_niche_persona("hidden_library")["persona_name"], "Midnight Archivist")
+        self.assertEqual(di._load_niche_persona("automation_edge")["persona_name"], "Glitch Witness")
 
         # Isolated prompt never mentions other niches' personas
         cc_prompt = dr.format_isolated_persona_prompt("capital_code")
-        self.assertIn("The Forensic Auditor", cc_prompt)
-        self.assertNotIn("The Midnight Archivist", cc_prompt)
-        self.assertNotIn("The System Architect", cc_prompt)
+        self.assertIn("Shadow Auditor", cc_prompt)
+        self.assertNotIn("Midnight Archivist", cc_prompt)
+        self.assertNotIn("Glitch Witness", cc_prompt)
 
     def test_per_niche_format_rotation_from_persona_memory(self) -> None:
         mem_cc = {"niche_id": "capital_code", "recent_formats": ["who_paid_for_this"]}
@@ -197,25 +197,28 @@ const __exports__ = vm.runInContext('({ NICHES, SPEC_VERSION })', sandbox);
 class TestStoryAdaptiveSarvamProsody(unittest.TestCase):
     def test_clamped_prosody_math_for_all_cues(self) -> None:
         p_hook = rd.resolve_scene_sarvam_prosody("hidden_library", "dark_hook", is_book=True)
-        self.assertEqual(p_hook["pitch"], -0.24)  # -0.10 + -0.14
-        self.assertEqual(p_hook["pace"], 0.93)    # 0.99 + -0.06
+        self.assertEqual(p_hook["baseline_pace"], 0.93)
+        self.assertEqual(p_hook["pitch"], -0.24)  # -0.14 + -0.10
+        self.assertEqual(p_hook["pace"], 0.88)    # 0.93 + -0.05
         self.assertEqual(p_hook["temperature"], 0.56)
         self.assertEqual(p_hook["loudness"], 1.00)
 
         p_origin = rd.resolve_scene_sarvam_prosody("capital_code", "origin_reveal")
-        self.assertEqual(p_origin["pitch"], -0.14)
-        self.assertEqual(p_origin["temperature"], 0.72)
+        self.assertEqual(p_origin["baseline_pace"], 1.00)
+        self.assertEqual(p_origin["pitch"], -0.16)  # -0.10 + -0.06
+        self.assertEqual(p_origin["temperature"], 0.68)
 
         p_cold = rd.resolve_scene_sarvam_prosody("automation_edge", "proof_cold")
-        self.assertEqual(p_cold["pitch"], -0.06)
-        self.assertEqual(p_cold["pace"], 1.12)
+        self.assertEqual(p_cold["baseline_pace"], 1.04)
+        self.assertEqual(p_cold["pitch"], -0.06)    # -0.04 + -0.02
+        self.assertEqual(p_cold["pace"], 1.06)      # 1.04 + 0.02
         self.assertEqual(p_cold["loudness"], 1.02)
         self.assertEqual(p_cold["temperature"], 0.48)
 
         p_punch = rd.resolve_scene_sarvam_prosody("automation_edge", "leverage_punch")
-        self.assertEqual(p_punch["pitch"], 0.02)
-        self.assertEqual(p_punch["pace"], 1.14)
-        self.assertEqual(p_punch["loudness"], 1.08)
+        self.assertEqual(p_punch["pitch"], 0.01)    # -0.04 + 0.05
+        self.assertEqual(p_punch["pace"], 1.08)     # 1.04 + 0.04
+        self.assertEqual(p_punch["loudness"], 1.06)
 
         # Ensure bounds stay strictly clamped across extreme inputs
         for nid in ("automation_edge", "capital_code", "hidden_library"):
@@ -255,7 +258,7 @@ class TestStoryAdaptiveSarvamProsody(unittest.TestCase):
             self.assertNotIn("loudness", calls[1])
             self.assertNotIn("temperature", calls[1])
             self.assertTrue(prosody_out["prosody_fallback"])
-            self.assertEqual(prosody_out["pitch"], -0.06)
+            self.assertEqual(prosody_out["pitch"], -0.10)
             self.assertTrue(dst.exists() and dst.stat().st_size > 1000)
 
 
