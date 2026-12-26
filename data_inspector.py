@@ -697,7 +697,144 @@ UNSUPPORTED_CLAIM_MODIFIERS = (
     "zero safeguards",
 )
 
-MIN_INSIGHT_DEPTH_SCORE = 7.5
+MIN_FACTUAL_GATE_SCORE = 8.5
+MIN_INSIGHT_DEPTH_SCORE = 8.0
+MIN_READABILITY_GATE_SCORE = 8.5
+
+MISMATCHED_STOCK_TERMS = (
+    "dinosaur",
+    "mannequin",
+    "vintage boat",
+    "sailboat",
+    "cruise ship",
+    "random statue",
+    "jurassic",
+)
+
+BARE_SCENE_INDEX_RE = re.compile(r"^\s*0?\d{1,2}\s+(?:SYS|ARCH|LEVER|DOSSIER|BEAT|SCENE)\s*(?://|/|:)", re.IGNORECASE)
+INTERNAL_PDF_LEAK_TERMS = (
+    "human approval",
+    "tavily",
+    "step a:",
+    "step b:",
+    "gpt-oss",
+    "auto-patches",
+    "weak blogs",
+    "notebooklm",
+    "inspector score",
+    "insight depth",
+)
+
+
+def evaluate_plain_hinglish_readability(draft: dict[str, Any]) -> dict[str, Any]:
+    """Gate 3: 8th-grade Plain-Human Hinglish, jargon firewall & topic-specific debate CTA."""
+    scenes = [s for s in (draft.get("video_script") or []) if isinstance(s, dict)]
+    script_text = " ".join(str(s.get("spoken_display") or s.get("spoken_text") or "") for s in scenes)
+    low_script = script_text.lower()
+    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    issues: list[str] = []
+    score = 9.5
+
+    jargon_found = [
+        j for j in HARD_JARGON_TERMS
+        if re.search(rf"\b{re.escape(j)}\b", low_script)
+    ]
+    if jargon_found:
+        score -= min(4.0, 1.2 * len(jargon_found))
+        issues.append(f"Unexplained jargon in narration: {', '.join(jargon_found[:6])}.")
+
+    # Flag generic 'OBEY or BUILD' CTA when topic isn't about obedience
+    cta_generic = False
+    if (not is_book) and script_text and re.search(r"['\"]?OBEY['\"]?\s*(?:ya|or)\s*['\"]?BUILD['\"]?", script_text, re.IGNORECASE):
+        ctx_blob = f"{(draft.get('editorial') or {}).get('headline', '')} {(draft.get('editorial') or {}).get('summary', '')}"
+        if not re.search(r"\b(obey|obedien|boss|authority|compliance|script)\b", ctx_blob, re.IGNORECASE):
+            cta_generic = True
+            score -= 1.2
+            issues.append("Generic 'OBEY or BUILD' CTA detected; replace with topic-specific 1-word choices.")
+
+    # Check sentence burstiness / overlong clauses
+    long_clauses = 0
+    for s in scenes:
+        for sent in re.split(r"(?<=[.!?])\s+", str(s.get("spoken_display") or "")):
+            if len(sent.split()) > 24:
+                long_clauses += 1
+    if long_clauses:
+        score -= min(1.5, 0.5 * long_clauses)
+        issues.append(f"{long_clauses} overly dense sentence(s) (>24 words) — tighten for spoken Reels readability.")
+
+    score = round(max(1.0, min(10.0, score)), 1)
+    return {
+        "readability_score": score,
+        "ok": score >= MIN_READABILITY_GATE_SCORE and not jargon_found and not cta_generic,
+        "jargon_found": jargon_found,
+        "cta_generic_obey_build": cta_generic,
+        "long_clauses": long_clauses,
+        "issues": issues,
+    }
+
+
+def evaluate_visual_and_leak_hygiene(draft: dict[str, Any]) -> dict[str, Any]:
+    """Gate 4: Faceless visual relevance, bare scene-number ban, cover_spec completeness & PDF leak guard."""
+    issues: list[str] = []
+    niche = str(draft.get("niche") or "").lower()
+    is_modern_topic = niche in ("automation_edge", "capital_code")
+    for idx, sc in enumerate(draft.get("video_script") or [], start=1):
+        if not isinstance(sc, dict):
+            continue
+        vq = str(sc.get("visual_query") or "").lower()
+        if is_modern_topic:
+            bad_stock = [t for t in MISMATCHED_STOCK_TERMS if t in vq]
+            if bad_stock:
+                issues.append(f"Scene {idx}: mismatched stock visual term(s) {bad_stock} for modern {niche} topic.")
+        for field in ("metric_badge", "on_screen_text"):
+            val = str(sc.get(field) or "")
+            if val and BARE_SCENE_INDEX_RE.search(val):
+                issues.append(f"Scene {idx}: bare scene-index hero '{val[:32]}' banned in {field}.")
+
+    cs = draft.get("cover_spec") or {}
+    if isinstance(cs, dict) and cs:
+        req_keys = ("focal_subject", "hook_headline", "layout_archetype", "camera_angle", "lighting_mood", "flux_prompt")
+        missing = [k for k in req_keys if not str(cs.get(k) or "").strip()]
+        if missing:
+            issues.append(f"cover_spec missing required field(s): {', '.join(missing)}.")
+        if cs.get("hook_headline") and BARE_SCENE_INDEX_RE.search(str(cs["hook_headline"])):
+            issues.append(f"cover_spec.hook_headline contains banned scene index: '{cs['hook_headline']}'.")
+
+    # Scan public brief metadata fields for accidental internal/AI pipeline telemetry leaks
+    pub_fields = " ".join([
+        str((draft.get("editorial") or {}).get("summary") or ""),
+        str(draft.get("hidden_plumbing") or ""),
+        str(draft.get("cold_asymmetric_lever") or ""),
+        str((draft.get("tactical_teaching") or {}).get("rule") or ""),
+    ]).lower()
+    leaks = [t for t in INTERNAL_PDF_LEAK_TERMS if t in pub_fields]
+    if leaks:
+        issues.append(f"Internal pipeline metadata term(s) leaked into public dossier field(s): {', '.join(leaks)}.")
+
+    return {
+        "visual_hygiene_pass": len(issues) == 0,
+        "ok": len(issues) == 0,
+        "issues": issues,
+    }
+
+
+def evaluate_claim_source_binding(
+    draft: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> list[str]:
+    """Gate 1 helper: verify mapped quantitative claims bind to real URLs inside sources (never silent sources[0])."""
+    src_urls = {str(s.get("url") or "").strip().rstrip("/") for s in (sources or []) if str(s.get("url") or "").strip()}
+    mappings = (draft.get("verification") or {}).get("verified_claim_sources") or []
+    flags: list[str] = []
+    for m in mappings:
+        if not isinstance(m, dict):
+            continue
+        u = str(m.get("url") or m.get("source_url") or "").strip().rstrip("/")
+        if not u:
+            flags.append(f"Claim missing bound URL: '{str(m.get('claim') or '')[:60]}'")
+        elif src_urls and u not in src_urls:
+            flags.append(f"Claim URL not in verified sources: {u[:80]}")
+    return flags
 
 
 def evaluate_insight_depth(draft: dict[str, Any]) -> dict[str, Any]:
@@ -1447,13 +1584,17 @@ def _write_github_step_summary(report: dict[str, Any]) -> None:
         return
     try:
         rows = [
-            "### Data Quality Inspector Audit (Engine 1 v6.0 / Inspector v5.4.2)",
+            "### Data Quality Inspector Audit (Engine 1 v7.0 / 4-Gate Adversarial Inspector)",
             "",
             "| Check | Value |",
             "| --- | --- |",
             f"| **Verdict** | `{report.get('verdict', 'UNKNOWN')}` |",
-            f"| **Confidence Score** | `{report.get('score', 0):.1f} / 10` |",
-            f"| **Insight Depth** | `{report.get('insight_depth_score', 0):.1f} / 10` |",
+            f"| **Confidence Score (Gate 1)** | `{report.get('score', 0):.1f} / 10` |",
+            f"| **Insight Depth (Gate 2)** | `{report.get('insight_depth_score', 0):.1f} / 10` |",
+            f"| **Readability (Gate 3)** | `{report.get('readability_score', 0):.1f} / 10` |",
+            f"| **Visual & Leak Hygiene (Gate 4)** | `{report.get('visual_hygiene_pass', False)}` |",
+            f"| **All 4 Gates Passed** | `{report.get('all_gates_passed', False)}` |",
+            f"| **Depth Critic** | `{report.get('depth_critic_model', 'none')}` |",
             f"| **Live Search Verifier (Step A)** | `{report.get('step_a_model', 'none')}` |",
             f"| **Live Verified** | `{report.get('step_a_live_verified', False)}` |",
         ]
@@ -1683,7 +1824,37 @@ def run_inspection(
     ]
     step_a_fallback_reason = _clean_word_truncate(" | ".join(fallback_failures[:3]), 180) if (fallback_failures and (not step_a_model.startswith("openai/gpt-oss-120b") or len(fallback_failures) > 0)) else ""
 
-    # Recompute final deterministic insight depth & quote faithfulness post-patch
+    depth_critic_model = "none"
+    # v7.0 Gate 2: Route 3rd-order depth sharpening to SambaNova free tier (fallback Gemini) when depth < 8.0
+    pre_depth_eval = evaluate_insight_depth(draft)
+    if (not pre_depth_eval["ok"]) and (os.getenv("SAMBANOVA_API_KEY", "").strip() or g_key):
+        try:
+            from deep_research import call_sambanova_depth_critic
+            critic_prompt = (
+                "Sharpen this draft from 1st-order summary to ruthless 3rd-order 'Deadly Black' depth using ONLY facts already present below. "
+                "Do NOT invent any new number, date, or statistic. Return strict JSON: "
+                '{"surface_cliche":"","hidden_plumbing":"","silent_beneficiary_and_payer":"","cold_asymmetric_lever":""}.\n'
+                f"CURRENT ISSUES: {pre_depth_eval['issues']}\n"
+                f"DRAFT SUMMARY: {json.dumps(_compact_draft_summary_for_inspector(draft, cur_sources), ensure_ascii=False)[:4800]}"
+            )
+            critic_obj, depth_critic_model = call_sambanova_depth_critic(
+                critic_prompt,
+                gemini_api_key=g_key,
+                http_post=http_post,
+            )
+            verified_corpus = "\n".join(
+                str(s.get("title") or "") + " " + str(s.get("excerpt") or "") + " " + str(s.get("deep_excerpt") or "")
+                for s in cur_sources
+            ) + "\n" + " ".join(str(c) for c in ((draft.get("verification") or {}).get("verified_claims") or []))
+            for k in ("surface_cliche", "hidden_plumbing", "silent_beneficiary_and_payer", "cold_asymmetric_lever"):
+                cand = str(critic_obj.get(k) or "").strip()
+                if cand and not _find_ungrounded_numbers(cand, verified_corpus):
+                    draft[k] = cand[:360]
+                    all_patches.append(f"Gate 2 depth critic sharpened {k} via {depth_critic_model}.")
+        except Exception:
+            depth_critic_model = "fallback_skipped"
+
+    # Recompute final 4-Gate evaluations post-patch
     final_depth_eval = evaluate_insight_depth(draft)
     if insight_depth_score <= 0:
         insight_depth_score = final_depth_eval["insight_depth_score"]
@@ -1691,12 +1862,58 @@ def run_inspection(
         insight_depth_score = round(min(10.0, max(1.0, (insight_depth_score + final_depth_eval["insight_depth_score"]) / 2.0)), 1)
     insight_depth_issues = final_depth_eval["issues"]
     quote_faithfulness_flags = check_quote_claim_faithfulness(draft, cur_sources)
+    claim_binding_flags = evaluate_claim_source_binding(draft, cur_sources)
+    readability_eval = evaluate_plain_hinglish_readability(draft)
+    hygiene_eval = evaluate_visual_and_leak_hygiene(draft)
+
+    gate1_ok = (score >= MIN_FACTUAL_GATE_SCORE) and not quote_faithfulness_flags and not claim_binding_flags
+    gate2_ok = insight_depth_score >= MIN_INSIGHT_DEPTH_SCORE
+    gate3_ok = bool(readability_eval["ok"])
+    gate4_ok = bool(hygiene_eval["ok"])
+    all_gates_passed = gate1_ok and gate2_ok and gate3_ok and gate4_ok
+
+    gates = {
+        "gate1_factual": {
+            "score": round(score, 1),
+            "threshold": MIN_FACTUAL_GATE_SCORE,
+            "ok": gate1_ok,
+            "quote_faithfulness_flags": quote_faithfulness_flags[:6],
+            "claim_binding_flags": claim_binding_flags[:6],
+        },
+        "gate2_depth": {
+            "score": round(insight_depth_score, 1),
+            "threshold": MIN_INSIGHT_DEPTH_SCORE,
+            "ok": gate2_ok,
+            "critic_model": depth_critic_model,
+            "issues": insight_depth_issues[:8],
+        },
+        "gate3_readability": {
+            "score": readability_eval["readability_score"],
+            "threshold": MIN_READABILITY_GATE_SCORE,
+            "ok": gate3_ok,
+            "jargon_found": readability_eval["jargon_found"][:8],
+            "cta_generic_obey_build": readability_eval["cta_generic_obey_build"],
+            "issues": readability_eval["issues"][:8],
+        },
+        "gate4_visual_hygiene": {
+            "visual_hygiene_pass": gate4_ok,
+            "ok": gate4_ok,
+            "issues": hygiene_eval["issues"][:8],
+        },
+    }
 
     report = {
         "score": round(score, 1),
+        "factual_score": round(score, 1),
         "insight_depth_score": round(insight_depth_score, 1),
+        "readability_score": readability_eval["readability_score"],
+        "visual_hygiene_pass": gate4_ok,
+        "all_gates_passed": all_gates_passed,
+        "gates": gates,
+        "depth_critic_model": depth_critic_model,
         "insight_depth_issues": insight_depth_issues[:8],
         "quote_faithfulness_flags": quote_faithfulness_flags[:6],
+        "claim_binding_flags": claim_binding_flags[:6],
         "verdict": verdict,
         "passes_run": passes_run,
         "step_a_model": step_a_model,

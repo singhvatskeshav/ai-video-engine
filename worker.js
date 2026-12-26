@@ -1,10 +1,10 @@
-// AI Video Intelligence Engine — Engine 1 v6.0 ("Verified Dark Systems")
-// 3 Strictly Isolated Niche Identities loaded from config/niche_personas.json (single source of truth)
+// AI Video Intelligence Engine — Engine 1 v7.0 (Enterprise Faceless Free-Tier Architecture)
+// 3 Strictly Isolated Niche Identities loaded from config/niche_personas.json v2 (single source of truth)
 // Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
 
 import NICHE_PERSONAS_CFG from "./config/niche_personas.json";
 
-const SPEC_VERSION = "2026-12-26-engine1-v6.0.1";
+const SPEC_VERSION = "2026-12-26-engine1-v7.0";
 const PERSONA_MEMORY_LIMIT = Number(NICHE_PERSONAS_CFG?.memory_limit || 5);
 const VOICE_CUES = NICHE_PERSONAS_CFG?.voice_cues || {
   dark_hook: { pitch_delta: -0.14, pace_delta: -0.06, temperature: 0.56, loudness: 1.00 },
@@ -1158,15 +1158,20 @@ export default {
       return json({
         ok: true,
         service: "ai-video-intelligence-engine-1",
-        engine: "Engine 1 v6.0 — Verified Dark Systems",
+        engine: "Engine 1 v7.0 — Faceless Free-Tier Architecture",
         spec_version: SPEC_VERSION,
         brand: { name: BRAND_NAME, handle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)) },
         default_language: DEFAULT_LANGUAGE,
         format_archetypes: FORMAT_ARCHETYPES,
         persona_memory_enabled: true,
-        niche_personas_version: NICHE_PERSONAS_CFG?.version || "1.0",
+        niche_personas_version: NICHE_PERSONAS_CFG?.version || "2.0",
+        hyperframes_enabled: true,
+        mms_forced_align_enabled: true,
+        four_gate_inspector: true,
+        research_providers: ["exa", "jina_reader", "tavily_fallback", "loc_gov", "world_bank"],
+        llm_roles: { writer: "gemini", depth_critic: "sambanova_or_gemini", inspector: "groq" },
         on_demand_niche_commands: ["/automation", "/capital", "/library"],
-        book_commands: ["/library", "/skip_chapter", "/skip_book", "/set_book", "/books", "/book_log"],
+        book_commands: ["/library", "/skip_chapter", "/skip_book", "/set_book", "/repeat_chapter", "/books", "/book_log"],
         slot_commands: ["/run_slot", "/cancel_slot", "/uncancel_slot", "/slots"],
         book_cursor_kv_key: "book_studio_cursor",
         visual_history_enabled: true,
@@ -1562,10 +1567,10 @@ export default {
       }
       if (niche.id === "hidden_library") {
         // 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio, 180-270s masterclass, cap <=285s)
+        // Part 7 cursor integrity: NEVER advance cursor on dispatch; advance strictly once on confirmed approval!
         const dispatched = await startNextBookChapterJob(env, origin, {
           isScheduled: true,
           triggerSource: "scheduled_9pm",
-          advanceOnDispatch: true,
         });
         if (dispatched.ok) {
           await writeSlotLock(env, slotDef.slot_id, {
@@ -3179,12 +3184,10 @@ async function startNextBookChapterJob(env, origin, {
   overrideChapter = null,
   isScheduled = true,
   triggerSource = null,
-  advanceOnDispatch = false,
 } = {}) {
-  const [books, cur, todayLog] = await Promise.all([
+  const [books, cur] = await Promise.all([
     loadBookSyllabus(env),
     loadBookCursor(env),
-    loadBookDailyLog(env),
   ]);
   if (!books.length) {
     return {
@@ -3198,24 +3201,17 @@ async function startNextBookChapterJob(env, origin, {
   const book = books[safeIdx];
   const chapterNumber = overrideChapter || cur.chapter_index || 1;
   const effTrigger = triggerSource || (isScheduled ? "scheduled_9pm" : "extra_syllabus_chapter");
-  // Multi-chapter-per-day safety: if today already ran a syllabus chapter, advance cursor on dispatch so tomorrow never repeats!
-  const shouldAdvanceNow = Boolean(advanceOnDispatch || (todayLog.entries || []).some((e) => (
-    ["scheduled_9pm", "early_slot_9pm", "extra_syllabus_chapter"].includes(e.trigger_source)
-  )));
-  const res = await dispatchBookChapterJob(env, origin, {
+  // Part 7: Single-source cursor advancement — NEVER advance on dispatch so failed jobs never skip chapters!
+  return dispatchBookChapterJob(env, origin, {
     book,
     chapterNumber,
     isScheduled,
     advancesCursor: true,
-    cursorAlreadyAdvanced: shouldAdvanceNow,
+    cursorAlreadyAdvanced: false,
     triggerSource: effTrigger,
     forceWebLookup: false,
     tavilyCreditsBudget: 0,
   });
-  if (res.ok && shouldAdvanceNow) {
-    await advanceBookCursor(env, { skipBook: false });
-  }
-  return res;
 }
 
 async function startOnDemandBookChapterJob(env, origin, parsed, currentDraft = null, { mutateSyllabus = false, advancesCursor = false } = {}) {
@@ -3790,20 +3786,9 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
       );
       return;
     }
-    // Approval-gated cursor progression for active-syllabus Book Studio episodes ONLY (skip if already reserved on dispatch!)
-    let bookNote = "";
-    if (currentDraft.content_kind === "book_chapter" && currentDraft.advances_cursor !== false && !currentDraft.is_custom_book && !currentDraft.cursor_already_advanced) {
-      const adv = await advanceBookCursor(env);
-      bookNote = adv.rolled
-        ? (adv.at_end
-          ? `\nReached end of syllabus (stays at #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1).`
-          : `\nBook complete! Next queued: #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1.`)
-        : `\nBook Studio advanced to #${adv.book_number} "${adv.activeBook?.title || ""}" Chapter ${adv.cursor.chapter_index}.`;
-    } else if (currentDraft.content_kind === "book_chapter" && currentDraft.cursor_already_advanced) {
-      bookNote = "\n(Cursor already advanced for today's multi-chapter flow.)";
-    } else if (currentDraft.content_kind === "book_chapter") {
-      bookNote = "\n(On-demand chapter — daily syllabus cursor unchanged.)";
-    }
+    // Single idempotent approval-gated cursor progression for active-syllabus Book Studio episodes ONLY.
+    const curRes = await advanceBookCursorOnceForDraft(env, currentDraft);
+    const bookNote = curRes.note ? `\n${curRes.note}` : "";
     if (currentDraft.content_kind === "book_chapter") {
       await appendBookDailyLog(env, {
         book_number: currentDraft.is_custom_book ? null : (currentDraft.reading_sequence || null),
@@ -4098,10 +4083,10 @@ async function handleTelegramUpdate(update, env, origin) {
       const dateIst = formatIstDateKey();
       let jobId = `${dateIst}_${def.slot_id}_early`;
       if (def.niche === "hidden_library") {
+        // Part 7: cursor advances strictly once on confirmed approval, never on dispatch!
         const res = await startNextBookChapterJob(env, origin, {
           isScheduled: false,
           triggerSource: "early_slot_9pm",
-          advanceOnDispatch: true,
         });
         if (!res.ok) {
           await sendTelegramText(env, res.message);
@@ -4175,8 +4160,67 @@ async function handleTelegramUpdate(update, env, origin) {
     }
 
     if (direct?.type === "REPEAT_CHAPTER") {
-      const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
-      await sendTelegramText(env, res.ok ? `Re-drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number} (16:9 · 180-270s · 0 Tavily)...` : res.message);
+      // Part 7: Re-draft the most recently drafted/current book chapter with advances_cursor: false!
+      const [rawCurDraft, rawLastBook] = env.VIDEO_DRAFTS
+        ? await Promise.all([env.VIDEO_DRAFTS.get("current_draft"), env.VIDEO_DRAFTS.get("last_book_draft")])
+        : [null, null];
+      const curDraftObj = rawCurDraft ? (() => { try { return JSON.parse(rawCurDraft); } catch { return null; } })() : null;
+      const lastBook = (rawLastBook ? (() => { try { return JSON.parse(rawLastBook); } catch { return null; } })() : null)
+        || (curDraftObj?.content_kind === "book_chapter" ? curDraftObj : null);
+      if (lastBook && (lastBook.book_title || lastBook.book_id)) {
+        const books = await loadBookSyllabus(env);
+        const targetBook = books.find((b) => b.id === lastBook.book_id) || {
+          id: lastBook.book_id || "repeat_book",
+          reading_sequence: lastBook.reading_sequence || null,
+          title: lastBook.book_title || "Untitled Book",
+          author: lastBook.book_author || "Unverified Author",
+          domain: lastBook.domain || BOOK_DOMAINS[0],
+          default_theme: lastBook.visual_theme || "mindset_agency",
+          is_custom_book: Boolean(lastBook.is_custom_book),
+          chapters: [],
+        };
+        const repRes = await dispatchBookChapterJob(env, origin, {
+          book: targetBook,
+          chapterNumber: Math.max(1, Number(lastBook.chapter_number) || 1),
+          chapterTitle: lastBook.chapter_title || "",
+          isScheduled: false,
+          advancesCursor: false,
+          cursorAlreadyAdvanced: false,
+          triggerSource: "repeat_chapter",
+          forceWebLookup: false,
+          tavilyCreditsBudget: 0,
+        });
+        await sendTelegramText(
+          env,
+          repRes.ok
+            ? `Re-drafting "${repRes.title}" by ${repRes.author} — Ch ${repRes.chapter_number} (16:9 · 180-270s · 0 Tavily · cursor unchanged)...`
+            : repRes.message,
+        );
+        return;
+      }
+      const books = await loadBookSyllabus(env);
+      const cur = await loadBookCursor(env);
+      if (!books.length) {
+        await sendTelegramText(env, "Book Studio syllabus is empty — nothing to repeat.");
+        return;
+      }
+      const safeIdx = Math.max(0, Math.min(cur.book_index, books.length - 1));
+      const repRes = await dispatchBookChapterJob(env, origin, {
+        book: books[safeIdx],
+        chapterNumber: Math.max(1, Number(cur.chapter_index) || 1),
+        isScheduled: false,
+        advancesCursor: false,
+        cursorAlreadyAdvanced: false,
+        triggerSource: "repeat_chapter",
+        forceWebLookup: false,
+        tavilyCreditsBudget: 0,
+      });
+      await sendTelegramText(
+        env,
+        repRes.ok
+          ? `Re-drafting "${repRes.title}" by ${repRes.author} — Ch ${repRes.chapter_number} (16:9 · 180-270s · 0 Tavily · cursor unchanged)...`
+          : repRes.message,
+      );
       return;
     }
 
@@ -4593,6 +4637,29 @@ function stripScriptPrefix(text) {
     .trim();
 }
 
+async function advanceBookCursorOnceForDraft(env, draft) {
+  if (!draft || draft.content_kind !== "book_chapter") {
+    return { advanced: false, note: "" };
+  }
+  if (draft.cursor_advanced === true) {
+    return { advanced: false, note: "(Cursor already advanced for this chapter.)" };
+  }
+  if (draft.advances_cursor === false || draft.is_custom_book) {
+    return { advanced: false, note: "(On-demand / repeat chapter — daily syllabus cursor unchanged.)" };
+  }
+  const adv = await advanceBookCursor(env, { skipBook: false });
+  draft.cursor_advanced = true;
+  if (env.VIDEO_DRAFTS) {
+    await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(draft));
+  }
+  const note = adv.rolled
+    ? (adv.at_end
+      ? `Reached end of syllabus (stays at #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1).`
+      : `Book complete! Next queued: #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1.`)
+    : `Book Studio advanced to #${adv.book_number} "${adv.activeBook?.title || ""}" Chapter ${adv.cursor.chapter_index}.`;
+  return { advanced: true, adv, note };
+}
+
 async function handleApproveVideo(env, currentDraft, origin) {
   if (!currentDraft) {
     await sendTelegramText(env, "There is no draft ready yet. Send a topic or your own script first.");
@@ -4616,16 +4683,32 @@ async function handleApproveVideo(env, currentDraft, origin) {
 
     const dispatch = await triggerGithubRender(env, currentDraft);
     const isBook = currentDraft.content_kind === "book_chapter";
+    let bookCursorNote = "";
+    if (isBook) {
+      const curRes = await advanceBookCursorOnceForDraft(env, currentDraft);
+      if (curRes.note) bookCursorNote = `\n${curRes.note}`;
+      await appendBookDailyLog(env, {
+        book_number: currentDraft.is_custom_book ? null : (currentDraft.reading_sequence || null),
+        book_id: currentDraft.book_id || "",
+        book_title: currentDraft.book_title || "Book",
+        author: currentDraft.book_author || "Author",
+        chapter_number: currentDraft.chapter_number || 1,
+        trigger_source: currentDraft.trigger_source || (currentDraft.advances_cursor ? "scheduled_9pm" : "specific_book_demand"),
+        aspect: "16:9",
+        status: "approved_render",
+        news_id: currentDraft.news_id || "",
+      });
+    }
     const fmtLabel = isBook ? "16:9 Book Video (1920x1080)" : "9:16 Reel (1080x1920)";
     const deliverDesc = isBook
-      ? "You'll receive 3 clean messages when finished: (1) 1920x1080 Book Chapter MP4 (60.5-119.5s), (2) 16:9 Cover PNG, (3) Copy-ready Book Publishing Pack."
-      : "You'll receive 3 clean messages when finished: (1) 1080p MP4 Reel, (2) 9:16 Cover PNG, (3) Copy-ready Publishing Pack.";
+      ? "Minimal Slot-3 delivery when finished: (1) Title, (2) 16:9 Cover JPG, (3) 16:9 Masterclass MP4 (180-270s)."
+      : "You'll receive 3 clean messages when finished: (1) 1080p MP4 Reel, (2) 9:16 Cover JPG, (3) Copy-ready Publishing Pack.";
     await sendTelegramText(env,
       `Approved — rendering started on GitHub Actions (HTTP ${dispatch.status}).\n` +
       `Title: ${currentDraft.editorial?.headline || "Untitled"}\n` +
       `Format: ${fmtLabel} · v${currentDraft.lifecycle?.version || 1}\n` +
       `Voice: ${VOICE_PRESETS[currentDraft.video_config?.voice_id] || currentDraft.video_config?.voice_id}\n` +
-      `Payload: ${Math.round(dispatch.payload_bytes / 1024)} KB · FLUX cover: ${currentDraft.cover_config?.cover_asset_url ? "ready" : "fallback"}\n\n` +
+      `Payload: ${Math.round(dispatch.payload_bytes / 1024)} KB · FLUX cover: ${currentDraft.cover_config?.cover_asset_url ? "ready" : "fallback"}${bookCursorNote}\n\n` +
       deliverDesc);
   } catch (error) {
     logError("github render dispatch failed", error);
@@ -5820,6 +5903,7 @@ function normalizeDraft(input, sources, options = {}) {
     self_assessment_cta: isBook ? "" : String(input.self_assessment_cta || previousDraft?.self_assessment_cta || "").slice(0, 140),
     advances_cursor: isBook ? (typeof input.advances_cursor === "boolean" ? input.advances_cursor : (typeof previousDraft?.advances_cursor === "boolean" ? previousDraft.advances_cursor : false)) : false,
     cursor_already_advanced: isBook ? Boolean(input.cursor_already_advanced ?? previousDraft?.cursor_already_advanced ?? false) : false,
+    cursor_advanced: isBook ? Boolean(input.cursor_advanced ?? previousDraft?.cursor_advanced ?? false) : false,
     trigger_source: isBook ? String(input.trigger_source || previousDraft?.trigger_source || "") : "",
     is_custom_book: isBook ? Boolean(input.is_custom_book ?? previousDraft?.is_custom_book ?? false) : false,
     book_studio_validation: isBook ? (input.book_studio_validation || previousDraft?.book_studio_validation || null) : undefined,
@@ -5921,9 +6005,22 @@ function normalizeDraft(input, sources, options = {}) {
       contradictions: deduplicateCaveats(normalizeStringArray(rawVer.contradictions ?? previousDraft?.verification?.contradictions, 8, 280)),
       limitations_and_uncertainty: limitations,
       confidence: String(rawVer.confidence || previousDraft?.verification?.confidence || "Medium — pending human review").slice(0, 180),
-      review_required: true,
+      review_required: (() => {
+        if (input.review_required === true || rawVer.review_required === true) return true;
+        if (input.review_required === false || rawVer.review_required === false) return false;
+        const inspObj = input.inspector || input.inspector_audit || previousDraft?.inspector_audit || {};
+        const inspScore = Number(inspObj.confidence_score ?? inspObj.score ?? 0);
+        const inspVerdict = String(inspObj.verdict || "").toUpperCase();
+        const gatesOk = inspObj.all_gates_passed !== false;
+        if (inspScore >= 8.0 && ["VERIFIED", "PASS"].includes(inspVerdict) && gatesOk && sourceList.length >= 2) {
+          return false;
+        }
+        return true;
+      })(),
       pipeline_status: "human_review_required",
     },
+    inspector_audit: input.inspector_audit || previousDraft?.inspector_audit || null,
+    inspector: input.inspector || previousDraft?.inspector || null,
     cover_spec: (input.cover_spec && typeof input.cover_spec === "object")
       ? input.cover_spec
       : (previousDraft?.cover_spec || selectDynamicCoverSpec({
@@ -6693,16 +6790,15 @@ function buildBriefPdf(draft) {
     }
   };
 
-  const scrubPublic = (txt) => String(txt || "")
-    .replace(/\b(human\s+approval|tavily|inspector|gpt-oss|qwen|auto-patches|weak\s+blogs|notebooklm|ai-generated|editor\s+lens|viewer\s+lens|cutout)\b/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  const isVerifiedBrief = !(draft?.review_required === true || draft?.verification?.review_required === true)
+    && Number(draft?.inspector?.confidence_score ?? draft?.inspector_audit?.score ?? 0) >= 8.0
+    && sources.length >= 2;
 
   const lawFromScene = extractLawCardFromScenes(draft.video_script || []);
   const tacticalObj = (draft.tactical_teaching && (draft.tactical_teaching.name || draft.tactical_teaching.rule))
     ? draft.tactical_teaching
     : (lawFromScene && (lawFromScene.name || lawFromScene.rule) ? { name: lawFromScene.name, rule: lawFromScene.rule } : null);
-  const move24h = scrubPublic(draft.cold_asymmetric_lever || draft.execution_move_24h || lawFromScene?.move || "");
+  const move24h = String(draft.cold_asymmetric_lever || draft.execution_move_24h || lawFromScene?.move || "").trim();
   newPage(true);
 
   if (isBook) {
@@ -6717,27 +6813,27 @@ function buildBriefPdf(draft) {
     y -= 58;
 
     section("1. WHOLE-BOOK THESIS & CHAPTER CONTEXT");
-    para(scrubPublic(mm.core_thesis || draft.editorial?.summary || ""), { label: "Thesis" });
+    para(mm.core_thesis || draft.editorial?.summary || "", { label: "Thesis" });
     para(`Previous: ${bCh > 1 ? `Chapter ${bCh - 1}` : "Opening chapter"} | Current: Chapter ${bCh}${draft.chapter_title ? ` (${draft.chapter_title})` : ""} | Next: Chapter ${bCh + 1}`, { label: "Continuity", font: "/F2", size: 8.1 });
-    if (mm.argument_arc) para(scrubPublic(mm.argument_arc), { label: "Argument Arc", size: 8.1 });
+    if (mm.argument_arc) para(mm.argument_arc, { label: "Argument Arc", size: 8.1 });
     y -= 4;
 
     section("2. AUTHOR'S CORE ARGUMENTS");
     const authArgs = Array.isArray(draft.author_arguments) && draft.author_arguments.length
       ? draft.author_arguments
       : (draft.verification?.verified_claims || []);
-    if (draft.signal) para(scrubPublic(draft.signal), { label: "Primary Claim" });
+    if (draft.signal) para(draft.signal, { label: "Primary Claim" });
     for (const arg of authArgs) {
-      if (!isPacingOrVideoLeak(arg)) para(`- ${scrubPublic(arg)}`, { indent: 6, size: 8.2 });
+      if (!isPacingOrVideoLeak(arg)) para(`- ${arg}`, { indent: 6, size: 8.2 });
     }
     y -= 4;
 
     section("3. STRUCTURAL COMMENTARY & MODERN MECHANISM");
-    if (draft.hidden_plumbing) para(scrubPublic(draft.hidden_plumbing), { label: "Underlying Mechanism" });
-    if (draft.silent_beneficiary_and_payer) para(scrubPublic(draft.silent_beneficiary_and_payer), { label: "Who Gains vs. Who Pays" });
-    if (draft.untangled_reality) para(scrubPublic(draft.untangled_reality), { label: "Assessment" });
+    if (draft.hidden_plumbing) para(draft.hidden_plumbing, { label: "Underlying Mechanism" });
+    if (draft.silent_beneficiary_and_payer) para(draft.silent_beneficiary_and_payer, { label: "Who Gains vs. Who Pays" });
+    if (draft.untangled_reality) para(draft.untangled_reality, { label: "Assessment" });
     for (const cm of draft.editorial_commentary || []) {
-      if (!isPacingOrVideoLeak(cm)) para(`- ${scrubPublic(cm)}`, { indent: 6, size: 8.2 });
+      if (!isPacingOrVideoLeak(cm)) para(`- ${cm}`, { indent: 6, size: 8.2 });
     }
     y -= 4;
 
@@ -6747,13 +6843,13 @@ function buildBriefPdf(draft) {
       : (Array.isArray(mm.core_concepts) ? mm.core_concepts : []);
     if (concepts.length) para(concepts.slice(0, 10).join(" | "), { label: "Concepts", size: 8.1 });
     for (const ex of draft.transformative_examples || []) {
-      if (!isPacingOrVideoLeak(ex)) para(scrubPublic(ex), { label: "Example", indent: 6, size: 8.1 });
+      if (!isPacingOrVideoLeak(ex)) para(ex, { label: "Example", indent: 6, size: 8.1 });
     }
     y -= 4;
 
     section("5. STRATEGIC PRINCIPLE & ACTION PROTOCOL");
     if (tacticalObj && (tacticalObj.name || tacticalObj.rule)) {
-      para(`${scrubPublic(tacticalObj.name || "Operating Principle")} - ${scrubPublic(tacticalObj.rule || "")}`, { label: "Core Principle", font: "/F2", size: 8.2 });
+      para(`${tacticalObj.name || "Operating Principle"} - ${tacticalObj.rule || ""}`, { label: "Core Principle", font: "/F2", size: 8.2 });
     }
     if (move24h) para(move24h, { label: "Action Protocol" });
     y -= 4;
@@ -6765,7 +6861,7 @@ function buildBriefPdf(draft) {
       ...(draft.verification?.contradictions || []),
       ...(draft.verification?.limitations_and_uncertainty || []),
       ...(draft.editorial?.limitations || []),
-    ]).map(scrubPublic).filter(Boolean);
+    ]).filter(Boolean);
     for (const lim of bookCaveats.slice(0, 10)) {
       para(`- ${lim}`, { indent: 6, size: 8.0, color: [0.42, 0.24, 0.08] });
     }
@@ -6779,23 +6875,29 @@ function buildBriefPdf(draft) {
       if (s.url) para(s.url, { size: 7.0, leading: 9.4, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
     }
     y -= 4;
-    stream += `0.935 0.968 0.945 rg\n${MX} ${y - 44} ${CW} 46 re f\n0.18 0.46 0.28 RG\n0.9 w\n${MX} ${y - 44} ${CW} 46 re S\n`;
-    stream += pdfText("/F2", 8.0, MX + 10, y - 13, sanitizePdfText(`STATUS: PRIMARY-SOURCE VERIFIED | ${BRAND_NAME} Research Desk (${BRAND_HANDLE})`), [0.08, 0.22, 0.12]);
+    const bkFill = isVerifiedBrief ? "0.935 0.968 0.945" : "0.985 0.962 0.920";
+    const bkStroke = isVerifiedBrief ? "0.18 0.46 0.28" : "0.68 0.44 0.14";
+    const bkText = isVerifiedBrief ? [0.08, 0.22, 0.12] : [0.42, 0.24, 0.06];
+    const bkStatusLine = isVerifiedBrief
+      ? `STATUS: PRIMARY-SOURCE VERIFIED | ${BRAND_NAME} Research Desk (${BRAND_HANDLE})`
+      : "STATUS: WORKING RESEARCH BRIEF - EDITORIAL VERIFICATION PENDING";
+    stream += `${bkFill} rg\n${MX} ${y - 44} ${CW} 46 re f\n${bkStroke} RG\n0.9 w\n${MX} ${y - 44} ${CW} 46 re S\n`;
+    stream += pdfText("/F2", 7.8, MX + 10, y - 13, sanitizePdfText(bkStatusLine), bkText);
     stream += pdfText("/F1", 7.1, MX + 10, y - 27, sanitizePdfText("All quantitative claims and primary excerpts in this brief are cross-referenced against the cited official filings,"), [0.22, 0.26, 0.23]);
     stream += pdfText("/F1", 7.1, MX + 10, y - 37, sanitizePdfText("institutional datasets, and Tier-1 publications."), [0.22, 0.26, 0.23]);
     y -= 54;
   } else {
-    // Public Publish-Ready 7-Section Research Brief PDF (ZERO internal/AI/bot footprints!)
+    // Public Publish-Ready 7-Section Research Brief PDF (internal metadata blocks omitted; body prose NEVER word-blanked!)
     section("1. EXECUTIVE THESIS & MECHANISM");
-    para(scrubPublic(draft.editorial?.summary || ""), { label: "Executive Thesis" });
-    if (draft.signal) para(scrubPublic(draft.signal), { label: "Core Signal" });
-    if (draft.hidden_plumbing) para(scrubPublic(draft.hidden_plumbing), { label: "Underlying Mechanism" });
-    if (draft.silent_beneficiary_and_payer) para(scrubPublic(draft.silent_beneficiary_and_payer), { label: "Who Gains vs. Who Pays" });
+    para(draft.editorial?.summary || "", { label: "Executive Thesis" });
+    if (draft.signal) para(draft.signal, { label: "Core Signal" });
+    if (draft.hidden_plumbing) para(draft.hidden_plumbing, { label: "Underlying Mechanism" });
+    if (draft.silent_beneficiary_and_payer) para(draft.silent_beneficiary_and_payer, { label: "Who Gains vs. Who Pays" });
     if (draft.untangled_reality || draft.editorial?.why_it_matters) {
-      para(scrubPublic(draft.untangled_reality || draft.editorial.why_it_matters), { label: "Structural Reality" });
+      para(draft.untangled_reality || draft.editorial.why_it_matters, { label: "Structural Reality" });
     }
     if (Array.isArray(draft.cross_domain_chain) && draft.cross_domain_chain.length) {
-      const cleanChain = draft.cross_domain_chain.map((step) => scrubPublic(trimCleanBoundary(step, 260))).filter(Boolean);
+      const cleanChain = draft.cross_domain_chain.map((step) => trimCleanBoundary(step, 260)).filter(Boolean);
       if (cleanChain.length) para(cleanChain.join(" -> "), { label: "Causal Chain", font: "/F2", size: 8.0 });
     }
     y -= 4;
@@ -6808,8 +6910,8 @@ function buildBriefPdf(draft) {
         {
           dimension: "Primary Indicator",
           baseline_2023_2025: "Prior-period baseline (see Primary Sources)",
-          current_2026: scrubPublic(String(draft.signal || draft.editorial?.headline || "Current period shift")),
-          india_angle: scrubPublic(String(draft.event?.event_location || "India lens")),
+          current_2026: String(draft.signal || draft.editorial?.headline || "Current period shift"),
+          india_angle: String(draft.event?.event_location || "India lens"),
           global_angle: "Global benchmark",
         },
       ];
@@ -6824,11 +6926,11 @@ function buildBriefPdf(draft) {
     y -= 18;
     compRows.forEach((row, ri) => {
       const cells = [
-        sanitizePdfText(scrubPublic(row.dimension || row.metric || "Factor")),
-        sanitizePdfText(scrubPublic(row.baseline_2023_2025 || row.baseline_or_old || row.baseline || "Baseline N/A")),
-        sanitizePdfText(scrubPublic(row.current_2026 || row.current || "2026 N/A")),
-        sanitizePdfText(scrubPublic(row.india_angle || row.delta_or_takeaway || row.india || "India N/A")),
-        sanitizePdfText(scrubPublic(row.global_angle || row.global || "Global N/A")),
+        sanitizePdfText(row.dimension || row.metric || "Factor"),
+        sanitizePdfText(row.baseline_2023_2025 || row.baseline_or_old || row.baseline || "Baseline N/A"),
+        sanitizePdfText(row.current_2026 || row.current || "2026 N/A"),
+        sanitizePdfText(row.india_angle || row.delta_or_takeaway || row.india || "India N/A"),
+        sanitizePdfText(row.global_angle || row.global || "Global N/A"),
       ];
       // Dynamic font-aware wrapping with ZERO .slice(0, 3) clipping!
       const wrapped = cells.map((c, ci) => wrapText(c, Math.max(10, Math.floor((colW[ci] - 8) / 3.9))));
@@ -6906,7 +7008,7 @@ function buildBriefPdf(draft) {
     if (vClaims.length) {
       para("Key Quantitative Findings", { font: "/F2", size: 8.1, color: [0.08, 0.14, 0.11] });
       vClaims.slice(0, 10).forEach((c) => {
-        const cLabel = scrubPublic(typeof c === "object" ? (c.claim || c.fact || c.text || "") : String(c || ""));
+        const cLabel = typeof c === "object" ? (c.claim || c.fact || c.text || "") : String(c || "");
         const matchedIdx = resolveClaimSourceIndex(c);
         const sMatch = matchedIdx >= 0 ? sources[matchedIdx] : null;
         const pubTag = sMatch
@@ -6922,13 +7024,13 @@ function buildBriefPdf(draft) {
       const tier = authorityTierLabel(s.url || "");
       para(`[${idx + 1}] ${s.publisher || "Source"} (${pubDate} | ${tier}) - ${s.title || ""}`, { font: "/F2", size: 7.5, leading: 10.2 });
       if (s.url) para(s.url, { size: 6.9, leading: 9.2, color: [0.12, 0.32, 0.62], indent: 10, linkUrl: s.url });
-      if (s.excerpt) para(`"${trimCleanBoundary(scrubPublic(s.excerpt), 200)}"`, { size: 7.0, leading: 9.4, color: [0.28, 0.30, 0.29], indent: 10 });
+      if (s.excerpt) para(`"${trimCleanBoundary(s.excerpt, 200)}"`, { size: 7.0, leading: 9.4, color: [0.28, 0.30, 0.29], indent: 10 });
       y -= 2;
     }
 
     // SECTION 4: COUNTER-EVIDENCE & LIMITATIONS (deduplicated, zero EDITOR LENS)
-    const contras = deduplicateCaveats(draft.verification?.contradictions || []).map(scrubPublic).filter(Boolean);
-    const lims = deduplicateCaveats([...(draft.verification?.limitations_and_uncertainty || []), ...(draft.editorial?.limitations || [])]).map(scrubPublic).filter(Boolean);
+    const contras = deduplicateCaveats(draft.verification?.contradictions || []).filter(Boolean);
+    const lims = deduplicateCaveats([...(draft.verification?.limitations_and_uncertainty || []), ...(draft.editorial?.limitations || [])]).filter(Boolean);
     const riskLines = deduplicateCaveats([
       ...contras.map((c) => `Counter-Evidence: ${c}`),
       ...lims.slice(0, 6).map((l) => `Limitation: ${l}`),
@@ -6947,13 +7049,13 @@ function buildBriefPdf(draft) {
     // SECTION 5: STRATEGIC IMPLICATIONS & ACTION PROTOCOL (zero VIEWER LENS)
     ensureSpace(112);
     section("5. STRATEGIC IMPLICATIONS & ACTION PROTOCOL");
-    if (draft.viewer_takeaway_6_12m) para(scrubPublic(draft.viewer_takeaway_6_12m), { label: "6-12 Month Implication", font: "/F2", size: 8.2 });
-    else if (draft.editorial?.why_it_matters) para(scrubPublic(draft.editorial.why_it_matters), { label: "Strategic Significance" });
+    if (draft.viewer_takeaway_6_12m) para(draft.viewer_takeaway_6_12m, { label: "6-12 Month Implication", font: "/F2", size: 8.2 });
+    else if (draft.editorial?.why_it_matters) para(draft.editorial.why_it_matters, { label: "Strategic Significance" });
     if (tacticalObj && (tacticalObj.name || tacticalObj.rule)) {
-      para(`${scrubPublic(tacticalObj.name || "Operating Principle")} - ${scrubPublic(tacticalObj.rule || "")}`, { label: "Operating Rule", font: "/F2", size: 8.1 });
+      para(`${tacticalObj.name || "Operating Principle"} - ${tacticalObj.rule || ""}`, { label: "Operating Rule", font: "/F2", size: 8.1 });
     }
     if (move24h) para(move24h, { label: "Action Protocol", size: 8.1 });
-    if (draft.editorial?.future_outlook) para(scrubPublic(draft.editorial.future_outlook), { label: "What to Monitor", size: 8.0 });
+    if (draft.editorial?.future_outlook) para(draft.editorial.future_outlook, { label: "What to Monitor", size: 8.0 });
     y -= 4;
 
     // SECTION 6: KEY PRIMARY EXCERPTS (zero Scene/timestamp/production markers!)
@@ -6970,7 +7072,7 @@ function buildBriefPdf(draft) {
       const dLabel = safeDisplaySourceDate(cut);
       para(`${cut.publisher || "Primary Source"} (${dLabel})`, { font: "/F2", size: 7.9 });
       if (cut.highlight_quote || cut.highlight_phrase) {
-        para(`"${trimCleanBoundary(scrubPublic(cut.highlight_quote || cut.highlight_phrase), 240)}"`, { indent: 10, size: 7.4, color: [0.16, 0.22, 0.19] });
+        para(`"${trimCleanBoundary(cut.highlight_quote || cut.highlight_phrase, 240)}"`, { indent: 10, size: 7.4, color: [0.16, 0.22, 0.19] });
       }
       if (cut.url) para(cut.url, { indent: 10, size: 7.0, color: [0.12, 0.32, 0.62], linkUrl: cut.url });
       y -= 2;
@@ -6980,24 +7082,35 @@ function buildBriefPdf(draft) {
         if (!s.excerpt) continue;
         excerptCount += 1;
         para(`${s.publisher || "Primary Source"} (${safeDisplaySourceDate(s)})`, { font: "/F2", size: 7.9 });
-        para(`"${trimCleanBoundary(scrubPublic(s.excerpt), 240)}"`, { indent: 10, size: 7.4, color: [0.16, 0.22, 0.19] });
+        para(`"${trimCleanBoundary(s.excerpt, 240)}"`, { indent: 10, size: 7.4, color: [0.16, 0.22, 0.19] });
         if (s.url) para(s.url, { indent: 10, size: 7.0, color: [0.12, 0.32, 0.62], linkUrl: s.url });
       }
     }
     y -= 4;
 
-    // SECTION 7: METHODOLOGY & SOURCE VERIFICATION (clean 2-line public editorial sign-off!)
-    const signLine1 = sanitizePdfText(`STATUS: PRIMARY-SOURCE VERIFIED  |  ${BRAND_NAME} Research Desk (${BRAND_HANDLE})`);
+    // SECTION 7: METHODOLOGY & SOURCE VERIFICATION (truthful editorial sign-off!)
+    const signLine1 = sanitizePdfText(
+      isVerifiedBrief
+        ? `STATUS: PRIMARY-SOURCE VERIFIED  |  ${BRAND_NAME} Research Desk (${BRAND_HANDLE})`
+        : "STATUS: WORKING RESEARCH BRIEF - EDITORIAL VERIFICATION PENDING",
+    );
     const signBodyLines = wrapText(
-      sanitizePdfText("All quantitative claims and primary excerpts in this brief are cross-referenced against the cited official filings, institutional datasets, and Tier-1 publications."),
+      sanitizePdfText(
+        isVerifiedBrief
+          ? "All quantitative claims and primary excerpts in this brief are cross-referenced against the cited official filings, institutional datasets, and Tier-1 publications."
+          : "This brief compiles preliminary primary-source links and findings. Final quantitative verification is pending editorial sign-off prior to publication.",
+      ),
       96,
     );
     const box7H = 22 + signBodyLines.length * 10.4 + 10;
     ensureSpace(box7H + 50);
     section("7. METHODOLOGY & SOURCE VERIFICATION");
-    stream += `0.935 0.968 0.945 rg\n${MX} ${y - box7H + 6} ${CW} ${box7H} re f\n0.18 0.46 0.28 RG\n1.0 w\n${MX} ${y - box7H + 6} ${CW} ${box7H} re S\n`;
+    const box7Fill = isVerifiedBrief ? "0.935 0.968 0.945" : "0.985 0.962 0.920";
+    const box7Stroke = isVerifiedBrief ? "0.18 0.46 0.28" : "0.68 0.44 0.14";
+    const box7Color = isVerifiedBrief ? [0.08, 0.22, 0.12] : [0.42, 0.24, 0.06];
+    stream += `${box7Fill} rg\n${MX} ${y - box7H + 6} ${CW} ${box7H} re f\n${box7Stroke} RG\n1.0 w\n${MX} ${y - box7H + 6} ${CW} ${box7H} re S\n`;
     let sy = y - 10;
-    stream += pdfText("/F2", 8.2, MX + 12, sy, signLine1, [0.08, 0.22, 0.12]);
+    stream += pdfText("/F2", 8.0, MX + 12, sy, signLine1, box7Color);
     sy -= 14;
     for (const ln of signBodyLines) {
       stream += pdfText("/F1", 7.3, MX + 12, sy, ln, [0.22, 0.26, 0.23]);
@@ -7045,6 +7158,8 @@ function wrapText(text, limit) {
 
 function sanitizePdfText(value) {
   return String(value || "")
+    .replace(/₹\s*/g, "Rs ")
+    .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/[\u2013\u2014]/g, "-")

@@ -151,6 +151,221 @@ def select_format_archetype(
     return order[0]
 
 
+# ---------------------------------------------------------------------------
+# Engine 1 v7.0 Free-Tier Research Stack (Exa -> Tavily, Jina, SambaNova)
+# ---------------------------------------------------------------------------
+
+EXA_SEARCH_URL = "https://api.exa.ai/search"
+JINA_READER_BASE = "https://r.jina.ai/"
+SAMBANOVA_CHAT_URL = "https://api.sambanova.ai/v1/chat/completions"
+SAMBANOVA_CRITIC_MODELS = ("gpt-oss-120b", "gemma-4-31B-it")
+
+
+def fetch_exa_search(
+    query: str,
+    *,
+    num_results: int = 8,
+    search_type: str = "auto",
+    api_key: str | None = None,
+    include_domains: list[str] | None = None,
+    exclude_domains: list[str] | None = None,
+    timeout: int = 20,
+    http_post: Any = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Primary zero/free-tier discovery via Exa /search with highlights/text in one call.
+    Returns (normalized_results, used_exa_bool). Gracefully returns ([], False) if unset/failing.
+    """
+    key = (api_key if api_key is not None else os.getenv("EXA_API_KEY", "")).strip()
+    if not key or not str(query or "").strip():
+        return [], False
+    post_fn = http_post or requests.post
+    payload: dict[str, Any] = {
+        "query": str(query).strip()[:300],
+        "type": search_type if search_type in ("lite", "auto", "neural", "keyword") else "auto",
+        "numResults": max(1, min(12, int(num_results))),
+        "contents": {
+            "text": {"maxCharacters": 1800},
+            "highlights": {"numSentences": 3},
+        },
+    }
+    if include_domains:
+        payload["includeDomains"] = [d for d in include_domains[:40] if d]
+    if exclude_domains:
+        payload["excludeDomains"] = [d for d in exclude_domains[:40] if d]
+    try:
+        resp = post_fn(
+            EXA_SEARCH_URL,
+            json=payload,
+            headers={"x-api-key": key, "content-type": "application/json", "user-agent": USER_AGENT},
+            timeout=timeout,
+        )
+        if getattr(resp, "status_code", 0) != 200:
+            return [], False
+        data = resp.json() if hasattr(resp, "json") else {}
+        out: list[dict[str, Any]] = []
+        for r in (data.get("results") or []):
+            url = str(r.get("url") or "").strip()
+            if not url.startswith("http"):
+                continue
+            host = urlparse(url).netloc.lower().replace("www.", "")
+            highlights = r.get("highlights") or []
+            excerpt_raw = " ".join(str(h).strip() for h in highlights if h) or str(r.get("text") or "")[:900]
+            out.append({
+                "source_type": "article",
+                "pass_origin": "primary",
+                "discovery_engine": "exa",
+                "title": str(r.get("title") or host).strip()[:180],
+                "url": url,
+                "publisher": host,
+                "published_date": str(r.get("publishedDate") or "").strip()[:32],
+                "excerpt": normalize_excerpt_text(excerpt_raw[:900]) if "normalize_excerpt_text" in globals() else excerpt_raw[:900].strip(),
+                "deep_excerpt": normalize_excerpt_text(str(r.get("text") or "")[:2200]) if "normalize_excerpt_text" in globals() else str(r.get("text") or "")[:2200].strip(),
+            })
+        return out, bool(out)
+    except Exception:
+        return [], False
+
+
+def fetch_jina_reader_markdown(
+    url: str,
+    *,
+    api_key: str | None = None,
+    max_chars: int = 2400,
+    timeout: int = 18,
+    http_get: Any = None,
+) -> str:
+    """Full-page readable markdown extraction via Jina Reader (optional key; keyless 20 RPM)."""
+    clean_url = str(url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        return ""
+    key = (api_key if api_key is not None else os.getenv("JINA_API_KEY", "")).strip()
+    get_fn = http_get or requests.get
+    headers = {"Accept": "text/plain", "user-agent": USER_AGENT}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        resp = get_fn(f"{JINA_READER_BASE}{clean_url}", headers=headers, timeout=timeout)
+        if getattr(resp, "status_code", 0) != 200:
+            return ""
+        text = str(getattr(resp, "text", "") or "").strip()
+        if len(text) < 120:
+            return ""
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text[:max_chars]
+    except Exception:
+        return ""
+
+
+def call_sambanova_depth_critic(
+    prompt: str,
+    *,
+    api_key: str | None = None,
+    gemini_api_key: str | None = None,
+    max_tokens: int = 1600,
+    timeout: int = 35,
+    http_post: Any = None,
+) -> tuple[dict[str, Any], str]:
+    """3rd-order 'Deadly Black' depth critic routed to SambaNova free tier (gpt-oss-120b / gemma-4-31B-it).
+    Gracefully falls back to Gemini API if SAMBANOVA_API_KEY is unset or returns HTTP 429/5xx.
+    """
+    sn_key = (api_key if api_key is not None else os.getenv("SAMBANOVA_API_KEY", "")).strip()
+    g_key = (gemini_api_key if gemini_api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
+    post_fn = http_post or requests.post
+
+    def _parse_json_blob(txt: str) -> dict[str, Any]:
+        raw = str(txt or "").strip()
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
+        m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+        if not m:
+            return {}
+        try:
+            obj = json.loads(m.group(0))
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    if sn_key:
+        headers = {"Authorization": f"Bearer {sn_key}", "Content-Type": "application/json"}
+        for model in SAMBANOVA_CRITIC_MODELS:
+            try:
+                resp = post_fn(
+                    SAMBANOVA_CHAT_URL,
+                    headers=headers,
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": "You are a ruthless 3rd-order institutional analyst. Return strict JSON only. Zero invented numbers."},
+                            {"role": "user", "content": str(prompt or "")[:9000]},
+                        ],
+                        "temperature": 0.35,
+                        "max_tokens": max_tokens,
+                    },
+                    timeout=timeout,
+                )
+                status = getattr(resp, "status_code", 0)
+                if status == 429 or status >= 500:
+                    continue
+                if status == 200:
+                    data = resp.json() if hasattr(resp, "json") else {}
+                    content = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                    parsed = _parse_json_blob(content)
+                    if parsed:
+                        return parsed, f"sambanova:{model}"
+            except Exception:
+                continue
+
+    if g_key:
+        for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
+                resp = post_fn(
+                    url,
+                    json={
+                        "contents": [{"parts": [{"text": str(prompt or "")[:9000]}]}],
+                        "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json", "maxOutputTokens": max_tokens},
+                    },
+                    timeout=timeout,
+                )
+                if getattr(resp, "status_code", 0) == 200:
+                    data = resp.json() if hasattr(resp, "json") else {}
+                    parts = ((((data.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or [])
+                    txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+                    parsed = _parse_json_blob(txt)
+                    if parsed:
+                        return parsed, f"gemini_fallback:{model}"
+            except Exception:
+                continue
+
+    return {}, "unavailable"
+
+
+def build_storm_brief(
+    topic: str,
+    niche_id: str,
+    audit_or_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """3-Perspective STORM Pre-Writing Protocol before scripting Reels or Book Chapters."""
+    ctx = audit_or_context or {}
+    persona = get_niche_persona(niche_id)
+    lens = str(persona.get("black_box_lens") or "Expose the 2nd/3rd-order institutional mechanism.").strip()
+    counter = str(ctx.get("strongest_counterpoint") or "").strip()
+    chain = [str(x).strip() for x in (ctx.get("chain_of_consequence") or []) if str(x).strip()]
+    return {
+        "schema": "storm_brief_v1",
+        "topic": str(topic or "").strip()[:180],
+        "niche": str(niche_id or "automation_edge").strip().lower(),
+        "perspectives": [
+            {"role": "skeptical_auditor", "question": "What incentive, contract, or fee flow is hidden under the headline?", "focus": counter or "Check denominators and counter-evidence."},
+            {"role": "structural_engineer", "question": "Which exact mechanism creates lock-in, compression, or asymmetric upside?", "focus": " -> ".join(chain[:4]) or lens[:180]},
+            {"role": "ordinary_viewer", "question": "How do I feel this in plain everyday Hinglish without academic jargon?", "focus": "Translate technical terms into concrete daily-life analogies."},
+        ],
+        "surface_cliche": str(ctx.get("surface_cliche") or f"Mainstream headline take on {str(topic or 'this shift')[:80]} (BANNED as hook/thesis)").strip(),
+        "hidden_plumbing": str(ctx.get("hidden_plumbing") or (" -> ".join(chain[1:3]) if len(chain) >= 3 else lens[:200])).strip(),
+        "silent_beneficiary_and_payer": str(ctx.get("silent_beneficiary_and_payer") or "Specify exact institution capturing upside vs crowd absorbing hidden cost.").strip(),
+        "cold_asymmetric_lever": str(ctx.get("cold_asymmetric_lever") or "Give 1 concrete non-obvious counter-protocol (zero generic platitudes).").strip(),
+    }
+
+
 ARCHIVE_PRIMARY_DOMAINS = (
     "loc.gov",
     "chroniclingamerica.loc.gov",
@@ -621,25 +836,6 @@ BANNED_CTA_PATTERNS = [
     r"\bhit\s+the\s+bell\b",
     r"\bbell\s+icon\b",
 ]
-
-
-def classify_niche_prompt(text: str) -> dict[str, Any]:
-    """Deterministic One-Topic-One-Niche classifier shared with worker.js."""
-    t = str(text or "").strip()
-    low = t.lower()
-    if re.search(r"\b(?:automation\s+edge|the\s+automation\s+edge|niche\s*1)\b", low):
-        return {"niche": "automation_edge", "explicit": True}
-    if re.search(r"\b(?:capital\s+code|the\s+capital\s+code|niche\s*2)\b", low):
-        return {"niche": "capital_code", "explicit": True}
-    if re.search(r"\b(?:hidden\s+library|the\s+hidden\s+library|niche\s*3|book\s+studio|book\s+video|book\s+chapter|book\s+summary)\b", low):
-        return {"niche": "hidden_library", "explicit": True}
-    if re.search(r"\b(?:chapter\s+\d+|ch\.?\s*\d+|from\s+(?:the\s+)?book|raw\s+book\s+notes|book\s+breakdown|machiavelli|sun\s+tzu|kahneman|peter\s+thiel|charlie\s+munger|kautilya|clausewitz|stoicism|mental\s+model|cognitive\s+bias|psychology\s+of|robert\s+greene|morgan\s+housel|zero\s+to\s+one)\b", low):
-        return {"niche": "hidden_library", "explicit": False}
-    if re.search(r"\b(?:makes?\s+money|business\s+model|monetiz|revenue|margin|unit\s+economics|valuation|rbi\b|sebi\b|fed\b|sec\b|m&a\b|merger|acquisition|ipo\b|tariff|inflation|bond|yield|gdp|fiscal|monetary|policy\s+shift|interest\s+rate|capital\s+allocation|earnings|profit|crore|lakh|billion[- ]dollar|stock\s+market|wealth|pricing\s+power|economics|economy|bank\s+rate|rupee|dollar)\b", low):
-        return {"niche": "capital_code", "explicit": False}
-    if re.search(r"\b(?:ai\s+tool|ai\s+agent|agentic|workflow|automate|automation|n8n|zapier|make\.com|open[- ]?source|self[- ]?host|mcp\b|prompt|coding\s+tool|copilot|cursor\b|claude\b|llm\b|api\b|cli\b|python\s+script|no[- ]?code|robotics|robot\b|local\s+model|free\s+tool|zero[- ]?cost|cloud\s+tool|browser\s+agent|voice\s+agent|saas\s+demo|productivity\s+hack)\b", low):
-        return {"niche": "automation_edge", "explicit": False}
-    return {"niche": "capital_code", "explicit": False}
 
 
 def _split_long_spoken_sentence(sentence: str, max_words: int = 14) -> str:
@@ -2042,12 +2238,6 @@ def plan_tavily_research(
     return q1[:240], q2[:220], official_domains
 
 
-def plan_tavily_queries(origin: str, token: str, topic: str, pillar: dict[str, Any], recency: dict[str, Any]) -> tuple[str, str]:
-    """Backwards-compatible 2-tuple wrapper around `plan_tavily_research`."""
-    q1, q2, _ = plan_tavily_research(origin, token, topic, pillar, recency)
-    return q1, q2
-
-
 def gather_multiplatform_sources(
     origin: str,
     token: str,
@@ -2102,48 +2292,80 @@ def gather_multiplatform_sources(
             return False
         return score_domain_authority(u, official_domains=official_domains) >= 0
 
-    # Query 1 (1 credit — basic, forced Tier-0 official + Tier-1 press/regulator include_domains <= 100)
-    print(
-        f"Tavily Query 1/2 (basic, include_domains={len(q1_include_domains)}, "
-        f"official={official_domains[:6]}, cap {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q1[:78]}'"
+    # v7.0 Primary Discovery: Exa /search (EXA_API_KEY optional free tier) -> graceful fallback to Tavily (<=3 credits/run)
+    exa_used = False
+    exa_hits, used_exa_q1 = fetch_exa_search(
+        q1,
+        num_results=8,
+        search_type=os.getenv("EXA_SEARCH_TYPE", "auto"),
+        include_domains=q1_include_domains[:40],
+        exclude_domains=exclude_domains[:40],
     )
-    p1 = call_worker(origin, token, "tavily-search", {
-        "query": q1,
-        "max_results": 8,
-        "search_depth": "basic",
-        "topic": recency["tavily_topic"],
-        "time_range": q1_time_range,
-        "include_raw_content": "markdown",
-        "include_published_date": True,
-        "include_usage": True,
-        "include_domains": q1_include_domains,
-        "exclude_domains": exclude_domains,
-        "filter_by_published_date": recency["filter_by_published_date"],
-    })
-    tavily_credits += int(p1.get("usage_credits") or 1)
-    for r in (p1.get("results") or []):
-        r["pass_origin"] = "primary"
-        if _is_acceptable(r):
-            primary_list.append(r)
+    if used_exa_q1:
+        exa_used = True
+        print(f"Exa /search returned {len(exa_hits)} primary result(s) (0 Tavily credits used).")
+        for r in exa_hits:
+            if _is_acceptable(r):
+                primary_list.append(r)
 
-    # Query 2 (1 credit — basic, independent counter-evidence + 2023-2025 baseline; exclude_domains ONLY)
-    if creation_mode != "script_verbatim" and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
-        print(f"Tavily Query 2/2 (basic, baseline+counter, exclude_only={len(exclude_domains)}, {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q2[:78]}'")
-        p2 = call_worker(origin, token, "tavily-search", {
-            "query": q2,
-            "max_results": 6,
+    if not exa_used:
+        # Query 1 (1 credit — basic, forced Tier-0 official + Tier-1 press/regulator include_domains <= 100)
+        print(
+            f"Tavily Query 1/2 (basic, include_domains={len(q1_include_domains)}, "
+            f"official={official_domains[:6]}, cap {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q1[:78]}'"
+        )
+        p1 = call_worker(origin, token, "tavily-search", {
+            "query": q1,
+            "max_results": 8,
             "search_depth": "basic",
-            "topic": "general",
+            "topic": recency["tavily_topic"],
+            "time_range": q1_time_range,
             "include_raw_content": "markdown",
             "include_published_date": True,
             "include_usage": True,
+            "include_domains": q1_include_domains,
             "exclude_domains": exclude_domains,
+            "filter_by_published_date": recency["filter_by_published_date"],
         })
-        tavily_credits += int(p2.get("usage_credits") or 1)
-        for r in (p2.get("results") or []):
-            r["pass_origin"] = "counter_evidence"
+        tavily_credits += int(p1.get("usage_credits") or 1)
+        for r in (p1.get("results") or []):
+            r["pass_origin"] = "primary"
             if _is_acceptable(r):
-                counter_list.append(r)
+                primary_list.append(r)
+
+    # Query 2 (Exa first if active, else Tavily 1 credit — counter-evidence + baseline)
+    if creation_mode != "script_verbatim":
+        exa_q2_used = False
+        if exa_used:
+            exa_q2, exa_q2_used = fetch_exa_search(
+                q2,
+                num_results=6,
+                search_type=os.getenv("EXA_SEARCH_TYPE", "auto"),
+                exclude_domains=exclude_domains[:40],
+            )
+            if exa_q2_used:
+                print(f"Exa /search counter-evidence returned {len(exa_q2)} result(s) (0 Tavily credits).")
+                for r in exa_q2:
+                    r["pass_origin"] = "counter_evidence"
+                    if _is_acceptable(r):
+                        counter_list.append(r)
+        if not exa_q2_used and tavily_credits < TAVILY_MAX_CREDITS_PER_RUN:
+            print(f"Tavily Query 2/2 (basic, baseline+counter, exclude_only={len(exclude_domains)}, {tavily_credits}/{TAVILY_MAX_CREDITS_PER_RUN}): '{q2[:78]}'")
+            p2 = call_worker(origin, token, "tavily-search", {
+                "query": q2,
+                "max_results": 6,
+                "search_depth": "basic",
+                "topic": "general",
+                "include_raw_content": "markdown",
+                "include_published_date": True,
+                "include_usage": True,
+                "exclude_domains": exclude_domains,
+            })
+            tavily_credits += int(p2.get("usage_credits") or 1)
+            for r in (p2.get("results") or []):
+                r["pass_origin"] = "counter_evidence"
+                if _is_acceptable(r):
+                    counter_list.append(r)
 
     def _is_tier0_to_2(item: dict[str, Any]) -> bool:
         u = str(item.get("url") or "")
@@ -2225,6 +2447,22 @@ def gather_multiplatform_sources(
             if wb:
                 print(f"World Bank Open Data attached {ind_code} ({len(wb['series'])} pts, 0 Tavily credits).")
                 collected.append(wb)
+
+    # v7.0 Jina Reader full-page markdown extraction for thin Tier-0/1 snippets (keyless 20 RPM or JINA_API_KEY; <=3 URLs)
+    jina_enriched = 0
+    for it in collected[:6]:
+        if jina_enriched >= 3:
+            break
+        u = str(it.get("url") or "")
+        body_len = len(str(it.get("deep_excerpt") or it.get("raw_content") or it.get("excerpt") or ""))
+        if body_len < 600 and u and not extract_youtube_video_id(u) and not _is_blacklisted_domain(u):
+            md_text = fetch_jina_reader_markdown(u, max_chars=2200)
+            if md_text:
+                it["deep_excerpt"] = normalize_excerpt_text(md_text)
+                it["extraction_engine"] = "jina_reader"
+                jina_enriched += 1
+    if jina_enriched:
+        print(f"Jina Reader extracted full markdown for {jina_enriched} thin Tier-0/1 filing(s) (0 Tavily credits).")
 
     # Conditional Credit 3B (ONLY if fallback search wasn't needed!): Tavily /extract basic (<=5 curated Tier-1 URLs)
     rich_body_hits = sum(
@@ -2411,6 +2649,7 @@ Return STRICT JSON only:
     format_archetype = select_format_archetype(niche_id, job.get("persona_memory") or history, explicit=str(job.get("format_archetype") or ""))
     fmt_cfg = FORMAT_ARCHETYPES[format_archetype]
     persona_name = str(niche_cfg.get("persona_name") or pillar.get("persona_name") or "Verified Dark Systems")
+    storm_brief = build_storm_brief(topic or pillar["search_seed"], niche_id, audit)
 
     if script_mode == "verbatim" and custom_script:
         script_directive = f"""CRITICAL VERBATIM LOCK: Keep the user's EXACT spoken words untouched — split cleanly into 6-12 timed scenes covering <=142 seconds (hard ceiling <=148.0s). DO NOT rewrite, paraphrase, or add spoken words!
@@ -2454,6 +2693,8 @@ v6.0 "VERIFIED DARK SYSTEMS" & 4-BEAT SHADOW-TO-LEVERAGE ARC (NON-NEGOTIABLE):
 - Also populate structured Amplified Dossier fields: `comparison_rows` (2-4 rows with `metric`, `baseline_or_old`, `current_2026`, `delta_or_takeaway`, `dimension`, `baseline_2023_2025`, `india_angle`, `global_angle`) and `viewer_takeaway_6_12m`.
 
 {script_directive}
+STORM 3-PERSPECTIVE PRE-WRITING BRIEF (MANDATORY):
+{json.dumps(storm_brief, ensure_ascii=False)}
 USER GUIDANCE: {instructions or "None"}
 AUDITED EVIDENCE: {json.dumps(audit, ensure_ascii=False)}
 
@@ -3013,10 +3254,13 @@ def build_book_studio_stage_c_prompt(
     """Build the locked v6.0 Dark-Systems 3.0-4.5 min Book Studio Stage C prompt using hidden_library persona."""
     persona_block = format_isolated_persona_prompt("hidden_library")
     voice_block = format_voice_card_prompt(load_voice_style_card(), language)
+    storm_brief = build_storm_brief(f"{title} Ch {chapter_num}: {resolved_ch_title}", "hidden_library", deconstruction)
     ch_suffix = f": {resolved_ch_title}" if resolved_ch_title else ""
     return f"""{CREATOR_PERSONA_PROMPT}
 {persona_block}
 {format_black_box_lens_prompt("hidden_library")}
+STORM 3-PERSPECTIVE PRE-WRITING BRIEF (MANDATORY):
+{json.dumps(storm_brief, ensure_ascii=False)}
 {voice_block}
 
 You are Stage C (Episode Scriptwriter & Widescreen 16:9 Archival Director) for THE HIDDEN LIBRARY (v6.0 Verified Dark Systems Masterclass).
@@ -3375,7 +3619,7 @@ Return STRICT JSON only:
         "recency_label": f"THE HIDDEN LIBRARY · {title} · Ch {chapter_num}",
         "visual_theme": resolved_theme,
         "language": language,
-        "runner": "github_book_studio_v6.0",
+        "runner": "github_book_studio_v7.0",
     }, timeout=120)
     return delivered
 
@@ -3479,7 +3723,7 @@ def main() -> None:
             "recency_label": recency["label"],
             "visual_theme": draft.get("visual_theme", NICHES.get(pillar.get("niche") or "automation_edge", NICHES["automation_edge"])["default_theme"]),
             "language": (draft.get("metadata") or {}).get("language", "hinglish"),
-            "runner": "github_deep_research_v6.0",
+            "runner": "github_deep_research_v7.0",
         }, timeout=120)
         if delivered.get("news_id"):
             draft["news_id"] = delivered["news_id"]

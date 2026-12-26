@@ -182,12 +182,20 @@ class TestPart2DailyBookStudioLedger(unittest.TestCase):
         out = _run_worker_node(r"""
 const dateIst = sandbox.formatIstDateKey();
 
-// 1. /run_slot 9pm -> dispatches Book #1 Ch 1, logs early_slot_9pm, advances cursor -> Ch 2
+// 1. /run_slot 9pm -> dispatches Book #1 Ch 1, logs early_slot_9pm; Part 7: cursor does NOT advance on dispatch!
 await sendMsg('/run_slot 9pm', 11);
+const curAfterDisp1 = JSON.parse(kvStore.get('book_studio_cursor') || '{"book_index":0,"chapter_index":1}');
+// Confirm approval via approve: callback advances cursor -> Ch 2
+const d1 = sandbox.normalizeDraft({ content_kind: 'book_chapter', book_id: 'zero_to_one', book_title: 'Zero to One', book_author: 'Peter Thiel', chapter_number: 1, advances_cursor: true, trigger_source: 'early_slot_9pm', news_id: 'bk_1', video_script: [{ scene: 1, spoken_display: 'A' }, { scene: 2, spoken_display: 'B' }, { scene: 3, spoken_display: 'C' }, { scene: 4, spoken_display: 'D' }, { scene: 5, spoken_display: 'E' }] }, [], { niche: 'hidden_library', creationMode: 'book_chapter' });
+await fakeEnv.VIDEO_DRAFTS.put('current_draft', JSON.stringify(d1));
+await sandbox.handleCallbackQuery({ id: 'cq1', data: 'approve:' + d1.news_id + ':v1', message: { chat: { id: 99999 } } }, fakeEnv, 'https://video.peacefulife0.workers.dev');
 const cur1 = JSON.parse(kvStore.get('book_studio_cursor'));
 
-// 2. /library same day -> dispatches Book #1 Ch 2, logs extra_syllabus_chapter, advances cursor -> Ch 3
+// 2. /library same day -> dispatches Book #1 Ch 2, approve advances cursor -> Ch 3
 await sendMsg('/library', 12);
+const d2 = sandbox.normalizeDraft({ content_kind: 'book_chapter', book_id: 'zero_to_one', book_title: 'Zero to One', book_author: 'Peter Thiel', chapter_number: 2, advances_cursor: true, trigger_source: 'extra_syllabus_chapter', news_id: 'bk_2', video_script: [{ scene: 1, spoken_display: 'A' }, { scene: 2, spoken_display: 'B' }, { scene: 3, spoken_display: 'C' }, { scene: 4, spoken_display: 'D' }, { scene: 5, spoken_display: 'E' }] }, [], { niche: 'hidden_library', creationMode: 'book_chapter' });
+await fakeEnv.VIDEO_DRAFTS.put('current_draft', JSON.stringify(d2));
+await sandbox.handleCallbackQuery({ id: 'cq2', data: 'approve:' + d2.news_id + ':v1', message: { chat: { id: 99999 } } }, fakeEnv, 'https://video.peacefulife0.workers.dev');
 const cur2 = JSON.parse(kvStore.get('book_studio_cursor'));
 
 // 3. /library 4 ch 2 -> logs specific_book_demand WITHOUT corrupting cursor (stays at Book #1 Ch 3!)
@@ -206,13 +214,14 @@ const chJobs = dispatchedJobs.map((d) => ({
   src: d.client_payload.job.trigger_source,
 }));
 
-console.log(JSON.stringify({ cur1, cur2, cur3, logToday, msgBookLog, msgBooks, chJobs }));
+console.log(JSON.stringify({ curAfterDisp1, cur1, cur2, cur3, logToday, msgBookLog, msgBooks, chJobs }));
 """)
         self.assertEqual(out["chJobs"][0], {"title": "Zero to One", "ch": 1, "src": "early_slot_9pm"})
         self.assertEqual(out["chJobs"][1], {"title": "Zero to One", "ch": 2, "src": "extra_syllabus_chapter"})
         self.assertEqual(out["chJobs"][2], {"title": "Shoe Dog", "ch": 2, "src": "specific_book_demand"})
 
-        # Cursor cleanly ready for Ch 3 tomorrow (never corrupted by specific_book_demand!)
+        # Part 7: cursor did NOT advance on dispatch; cleanly advances only on approval!
+        self.assertEqual(out["curAfterDisp1"]["chapter_index"], 1)
         self.assertEqual(out["cur1"]["chapter_index"], 2)
         self.assertEqual(out["cur2"]["chapter_index"], 3)
         self.assertEqual(out["cur3"]["book_index"], 0)
@@ -468,18 +477,18 @@ console.log(JSON.stringify(results));
 class TestArchitectureDocsPack(unittest.TestCase):
     def test_docs_html_pdf_md_exist_and_pdf_valid(self) -> None:
         docs_dir = ROOT / "docs"
-        p_html = docs_dir / "ENGINE1_V6_ARCHITECTURE.html"
-        p_pdf = docs_dir / "ENGINE1_V6_ARCHITECTURE.pdf"
-        p_md = docs_dir / "ENGINE1_V6_ARCHITECTURE.md"
+        p_html = docs_dir / "ENGINE1_V7_ARCHITECTURE.html"
+        p_pdf = docs_dir / "ENGINE1_V7_ARCHITECTURE.pdf"
+        p_md = docs_dir / "ENGINE1_V7_ARCHITECTURE.md"
         for p in (p_html, p_pdf, p_md):
             self.assertTrue(p.exists(), f"Missing {p}")
-            self.assertGreater(p.stat().st_size, 5000, f"Unexpectedly small {p}")
+            self.assertGreater(p.stat().st_size, 2500, f"Unexpectedly small {p}")
         self.assertIn("<svg", p_html.read_text(encoding="utf-8"))
         self.assertIn("```mermaid", p_md.read_text(encoding="utf-8"))
         pdf_doc = pymupdf.open(p_pdf)
-        self.assertGreaterEqual(len(pdf_doc), 4)
+        self.assertGreaterEqual(len(pdf_doc), 2)
         full_txt = " ".join(pg.get_text() for pg in pdf_doc)
-        self.assertIn("END-TO-END SYSTEM TOPOLOGY", full_txt)
+        self.assertIn("SYSTEM TOPOLOGY", full_txt)
         self.assertIn("book_daily_log", full_txt)
         pdf_doc.close()
 

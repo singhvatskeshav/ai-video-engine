@@ -286,15 +286,6 @@ def run(command: list[str], *, check: bool = True, timeout: int = 180) -> subpro
     return subprocess.run(command, check=check, text=True, capture_output=True, timeout=timeout)
 
 
-def clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
-    return max(lo, min(hi, v))
-
-
-def even_int(value: float) -> int:
-    n = int(round(value))
-    return n if n % 2 == 0 else n + 1
-
-
 # ---------------------------------------------------------------------------
 # Font Helpers (used by FROZEN render_minimalist_cover & safe-zone debug)
 # ---------------------------------------------------------------------------
@@ -1987,36 +1978,6 @@ def detect_silence_intervals(src_mp3: Path, *, noise_db: str = "-38dB", min_dur:
         return []
 
 
-def remap_timings_after_trim(
-    timings: list[dict[str, Any]],
-    removed_spans: list[tuple[float, float]],
-    *,
-    keep_breath_sec: float = 0.08,
-    new_duration: float,
-) -> list[dict[str, Any]]:
-    """Shift word timing marks left by exact dead-air removed before each word (zero drift!)."""
-    if not timings:
-        return []
-    if not removed_spans:
-        return timings
-
-    def shift_time(t: float) -> float:
-        removed_before = 0.0
-        for st, en in removed_spans:
-            if en <= t:
-                removed_before += max(0.0, (en - st) - keep_breath_sec)
-            elif st < t < en:
-                removed_before += max(0.0, (t - st) - min(keep_breath_sec, t - st))
-        return max(0.0, min(new_duration - 0.04, t - removed_before))
-
-    out: list[dict[str, Any]] = []
-    for w in timings:
-        ns = shift_time(float(w["start"]))
-        ne = max(ns + 0.05, shift_time(float(w["end"])))
-        out.append({"word": w["word"], "start": round(ns, 3), "end": round(min(new_duration - 0.02, ne), 3)})
-    return out
-
-
 def trim_internal_silences(
     src_mp3: Path,
     dst_mp3: Path,
@@ -2248,6 +2209,53 @@ def apply_caption_lead_offset(
         out.append({"word": item["word"], "start": round(st, 3), "end": round(en, 3)})
         prev_end = en
     return out
+
+
+def align_words_with_mms_or_fallback(
+    audio_path: Path,
+    display_text: str,
+    wf_info: dict[str, Any],
+    *,
+    caption_lead_ms: float = 70.0,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Invoke `scripts/align_captions.mjs` (`mms-forced-align`, fp32) on mono 16kHz PCM WAV;
+    gracefully falls back to waveform pause-valley alignment when offline/unavailable.
+    """
+    script_path = Path(__file__).resolve().parent / "scripts" / "align_captions.mjs"
+    mms_pkg = Path(__file__).resolve().parent / "node_modules" / "mms-forced-align"
+    if os.getenv("DISABLE_MMS_ALIGN", "").strip() == "1" or not script_path.exists() or not mms_pkg.exists():
+        return "waveform_pause_valley", align_words_to_waveform_pauses(display_text, wf_info, caption_lead_ms=caption_lead_ms)
+
+    wav16k = audio_path.with_suffix(".mms16k.wav")
+    out_json = audio_path.with_suffix(".mms.json")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav16k)],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        proc = subprocess.run(
+            ["node", str(script_path), "--wav", str(wav16k), "--transcript", display_text, "--out", str(out_json), "--lead-ms", str(int(caption_lead_ms))],
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=90,
+        )
+        if proc.returncode == 0 and out_json.exists():
+            data = json.loads(out_json.read_text(encoding="utf-8"))
+            timings = data.get("timings") or []
+            if data.get("ok") and timings:
+                return "mms-forced-align", timings
+    except Exception:
+        pass
+    finally:
+        for tmp in (wav16k, out_json):
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+    return "waveform_pause_valley", align_words_to_waveform_pauses(display_text, wf_info, caption_lead_ms=caption_lead_ms)
 
 
 def align_words_to_waveform_pauses(
@@ -3207,10 +3215,10 @@ def render(
                 vp, post_wf = trim_leading_trailing_silence_wav(vp_mid, vp, max_lead_pad_ms=25.0, max_tail_pad_ms=110.0, sample_rate=(48000 if is_book else 44100))
                 dur = float(post_wf.get("duration_s") or probe_duration(vp))
                 onset_ms = float(post_wf.get("speech_onset_ms") or 0.0)
-                # Always align words directly against the REAL post-trim PCM waveform onset & pause valleys!
-                timings = align_words_to_waveform_pauses(display_txt, post_wf, caption_lead_ms=CAPTION_SYNC_LEAD_MS)
-                tts_engines_used.append(f"s{idx}:{backend}")
-                print(f"Scene {idx} TTS [{backend}]: {raw_untrim_dur:.3f}s -> {dur:.3f}s trimmed (onset={onset_ms:.1f}ms, lead_cut={post_wf.get('lead_trimmed_ms', 0):.0f}ms, valleys={len(post_wf.get('pause_valleys') or [])}, {len(removed_spans)} gaps) | {len(timings)} synced words")
+                # Always align words directly via mms-forced-align (fp32 in Actions) with seamless waveform pause-valley fallback!
+                align_engine, timings = align_words_with_mms_or_fallback(vp, display_txt, post_wf, caption_lead_ms=CAPTION_SYNC_LEAD_MS)
+                tts_engines_used.append(f"s{idx}:{backend}+{align_engine}")
+                print(f"Scene {idx} TTS [{backend} | {align_engine}]: {raw_untrim_dur:.3f}s -> {dur:.3f}s trimmed (onset={onset_ms:.1f}ms, lead_cut={post_wf.get('lead_trimmed_ms', 0):.0f}ms, valleys={len(post_wf.get('pause_valleys') or [])}, {len(removed_spans)} gaps) | {len(timings)} synced words")
             scene_audio_raw.append((vp, dur, timings, onset_ms))
             tail = END_STAMP_TAIL_SEC if idx == n_scenes else 0.12
             total_raw_dur += dur + tail

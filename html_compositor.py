@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import html as html_lib
 import json
-import math
 import os
 import re
 import shutil
@@ -43,23 +42,6 @@ SAFE_W = SAFE_X1 - SAFE_X0  # 823 px
 BOOK_SAFE_X0, BOOK_SAFE_X1 = 96, 1824
 BOOK_SAFE_W = BOOK_SAFE_X1 - BOOK_SAFE_X0  # 1728 px
 CAPTION_MAX_CHUNK_SEC = 2.8
-
-
-def format_top_left_book_badge(book_title: str, book_author: str = "", max_chars: int = 44) -> str:
-    """Format 'Book Name — Author Name' cleanly, truncating gracefully at word boundary <=max_chars."""
-    t = re.sub(r"\s+", " ", str(book_title or "").strip())
-    a = re.sub(r"\s+", " ", str(book_author or "").strip())
-    full = f"{t} — {a}" if (t and a) else (t or a or "BOOK STUDIO")
-    if len(full) <= max_chars:
-        return full.upper()
-    if a and len(a) < max_chars - 10:
-        avail_t = max_chars - len(a) - 4  # ' — ' + '…'
-        t_cut = t[:avail_t].rsplit(" ", 1)[0].rstrip(",;:-") if " " in t[:avail_t] else t[:avail_t]
-        return f"{t_cut.strip()}… — {a}".upper()
-    cut = full[: max_chars - 1]
-    if " " in cut:
-        cut = cut.rsplit(" ", 1)[0]
-    return f"{cut.rstrip(',;:- ')}…".upper()
 
 _THEMES_CACHE: dict[str, Any] | None = None
 _GSAP_SOURCE_CACHE: Path | None = None

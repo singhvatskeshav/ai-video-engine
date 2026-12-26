@@ -1,6 +1,6 @@
 {
-  "version": "1.0",
-  "spec_version": "2026-12-26-engine1-v6.0.1",
+  "version": "2.0",
+  "spec_version": "2026-12-26-engine1-v7.0",
   "brand": {
     "name": "INTEGRATED",
     "handle": "@integrate.ais",
@@ -59,6 +59,22 @@
       "utc_hour": 3,
       "name": "THE AUTOMATION EDGE",
       "persona_name": "The System Architect",
+      "narrative_mode": "suspense_dialogue_hook",
+      "character_profile": {
+        "name": "Default Faceless Slot",
+        "role": "Systems Analyst (pluggable — swap without code changes)",
+        "opening_suspense_beat": "Open on a quiet operational failure or hidden workflow bottleneck before naming the tool or company.",
+        "conversational_pattern": "Short declarative contrasts — setup question, concrete everyday analogy, cold metric, operator lever.",
+        "signature_visual_motif": "clean obsidian telemetry grid with sharp cyan callout rule",
+        "avatar_style": "faceless_silhouette"
+      },
+      "pacing_beats": [
+        "0-3s: Friction Hook (ban obvious headline)",
+        "3-16s: Hidden Plumbing Breakdown (everyday analogy)",
+        "16-34s: Primary-Source Proof & Shift",
+        "34-48s: Silent Beneficiary vs. Payer",
+        "48-62s: Cold Asymmetric Operator Lever + Topic-Specific 1-Word Debate"
+      ],
       "content_kind": "reel",
       "aspect": "9:16",
       "min_duration_sec": 50.0,
@@ -69,10 +85,10 @@
       "tone_rules": [
         "Speak like a cold, sharp systems engineer reviewing a live architecture diagram.",
         "Lead with the structural illusion or bottleneck in the first 3 seconds — never generic news greetings.",
-        "Translate hype claims directly into latency, margin, lock-in, and automation leverage.",
+        "Translate hype claims directly into latency, margin, lock-in, and automation leverage using plain everyday analogies.",
         "Hand over one concrete operator blueprint before closing."
       ],
-      "hinglish_cadence": "Crisp, technical Plain Hinglish — short declarative punch lines, natural English systems nouns (pipeline, API, lock-in, agent, workflow), zero corporate fluff.",
+      "hinglish_cadence": "Crisp, plain-human Hinglish — short punch lines, everyday analogies for any technical term, zero corporate fluff.",
       "black_box_lens": "Expose organizational compression, API/compute moat shifts, broken apprenticeship ladders, vendor lock-in economics, and exact operator workflows that own leverage — never generic 'upskill in AI' fluff.",
       "banned_platitudes": ["upskill in AI", "stay informed", "embrace change", "focus on value", "be proactive", "learn to code", "work harder"],
       "forbidden_cliches": [
@@ -94,7 +110,7 @@
           "accent_secondary": "#00E5FF",
           "risk": "#EF4444"
         },
-        "broll_preference": "dark server rooms, robotics, dark UI/code screens, fiber optics, industrial automation",
+        "broll_preference": "topic-matched dark server rooms, code terminals, automated conveyor lines, fiber optics, real workflow hardware",
         "flux_art_preference": "minimalist cyber-noir macro systems diagrams and obsidian hardware geometry",
         "prefer_archival_texture": false
       },
@@ -109,13 +125,21 @@
         "tech_pulse_clean",
         "tech_investigative"
       ],
+      "voice_baseline": {
+        "pitch": -0.04,
+        "pace": 1.09,
+        "loudness": 1.02,
+        "temperature": 0.58,
+        "edge_rate": "+7%"
+      },
       "baseline_voice": {
         "pitch": -0.04,
         "pace": 1.09,
         "loudness": 1.02,
         "temperature": 0.58,
         "edge_rate": "+7%"
-      }
+      },
+      "voice_cues": ["dark_hook", "origin_reveal", "proof_cold", "leverage_punch", "debate_cta"]
     },
     "capital_code": {
       "id": "capital_code",
@@ -124,6 +148,22 @@
       "utc_hour": 9,
       "name": "THE CAPITAL CODE",
       "persona_name": "The Forensic Auditor",
+      "narrative_mode": "forensic_monologue",
+      "character_profile": {
+        "name": "Default Faceless Slot",
+        "role": "Forensic Financial Analyst (pluggable — swap without code changes)",
+        "opening_suspense_beat": "Open with the surprising price tag, hidden spread, or silent payer before unveiling the official headline.",
+        "conversational_pattern": "Measured, dry audit trail — claim vs filing, denominator check, money-flow contrast, counter-evidence, blunt rule.",
+        "signature_visual_motif": "dark brushed-brass ledger plates and ivory primary-filing press clippings",
+        "avatar_style": "stylized_editorial_cutout"
+      },
+      "pacing_beats": [
+        "0-3s: Hidden Spread / Illusion Hook",
+        "3-16s: Follow the Money Trail (plain-human math)",
+        "16-34s: Filing Cutout & Historical Baseline",
+        "34-48s: Counter-Evidence & Who Silently Pays",
+        "48-62s: Contract/Capital Rule + Topic-Specific 1-Word Debate"
+      ],
       "content_kind": "reel",
       "aspect": "9:16",
       "min_duration_sec": 50.0,
@@ -135,7 +175,7 @@
         "Speak like a calm, skeptical forensic auditor following the money trail across filings.",
         "Always anchor numbers to primary sources, denominators, and historical baselines.",
         "Expose the incentive asymmetry while honestly reconciling verified counter-evidence.",
-        "Close with one sharp capital/contract-reading rule and a blunt 1-word debate."
+        "Close with one sharp capital/contract-reading rule and a blunt topic-specific 1-word debate."
       ],
       "hinglish_cadence": "Measured, dry forensic Plain Hinglish — crisp number delivery, deliberate pauses before contrasts, zero sensational yelling.",
       "black_box_lens": "Expose balance-sheet arbitrage, regulatory loopholes, fee/tax extraction chains, liquidity traps, and asymmetric capital positioning — never generic 'avoid debt' or 'diversify' platitudes.",
@@ -158,7 +198,7 @@
           "accent_secondary": "#D4AF37",
           "risk": "#EF4444"
         },
-        "broll_preference": "moody corporate skylines, trading desks, central bank architecture, currency vaults, dark legal ledgers",
+        "broll_preference": "topic-matched corporate skylines, checkout terminals, central bank architecture, currency vaults, dark legal ledgers",
         "flux_art_preference": "classified forensic dossier plates, brushed brass geometry, dark financial schematics",
         "prefer_archival_texture": true
       },
@@ -173,13 +213,21 @@
         "doc_cello_tension",
         "boardroom_minimal"
       ],
+      "voice_baseline": {
+        "pitch": -0.06,
+        "pace": 1.05,
+        "loudness": 1.00,
+        "temperature": 0.55,
+        "edge_rate": "+6%"
+      },
       "baseline_voice": {
         "pitch": -0.06,
         "pace": 1.05,
         "loudness": 1.00,
         "temperature": 0.55,
         "edge_rate": "+6%"
-      }
+      },
+      "voice_cues": ["dark_hook", "origin_reveal", "proof_cold", "leverage_punch", "debate_cta"]
     },
     "hidden_library": {
       "id": "hidden_library",
@@ -188,6 +236,22 @@
       "utc_hour": 15,
       "name": "THE HIDDEN LIBRARY",
       "persona_name": "The Midnight Archivist",
+      "narrative_mode": "archival_storyteller",
+      "character_profile": {
+        "name": "Default Faceless Slot",
+        "role": "Archival Historian & Strategist (pluggable — swap without code changes)",
+        "opening_suspense_beat": "Open on a quiet historical artifact, treaty desk, or unspoken human contradiction pulled from the chapter.",
+        "conversational_pattern": "Slow candlelit exposition — illusion exposed, historical origin blueprint, modern equivalent, calm lock-in law.",
+        "signature_visual_motif": "aged parchment plate chrome, antique gold rules, archival ink illustrations",
+        "avatar_style": "none"
+      },
+      "pacing_beats": [
+        "Beat 1 (0-6s): Chapter Title Plate",
+        "Beat 2: Core Problem / Popular Illusion",
+        "Beat 3: Deep Mechanism & Historical Origin",
+        "Beat 4: Modern System Application",
+        "Beat 5: Chapter Lock-In Law"
+      ],
       "content_kind": "book_chapter",
       "aspect": "16:9",
       "min_duration_sec": 180.0,
@@ -237,13 +301,21 @@
         "warm_cinema_ambient",
         "philosophical_minimal"
       ],
+      "voice_baseline": {
+        "pitch": -0.10,
+        "pace": 0.99,
+        "loudness": 0.98,
+        "temperature": 0.68,
+        "edge_rate": "+2%"
+      },
       "baseline_voice": {
         "pitch": -0.10,
         "pace": 0.99,
         "loudness": 0.98,
         "temperature": 0.68,
         "edge_rate": "+2%"
-      }
+      },
+      "voice_cues": ["dark_hook", "origin_reveal", "proof_cold", "leverage_punch"]
     }
   }
 }

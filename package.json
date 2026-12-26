@@ -1,13 +1,14 @@
 {
   "name": "ai-video-engine",
   "private": true,
-  "version": "4.0.0",
-  "description": "Engine 1 v4 deterministic HTML/CSS/GSAP compositor dependencies (HyperFrames + GSAP)",
+  "version": "7.0.0",
+  "description": "Engine 1 v7.0 faceless HTML-to-MP4 compositor & forced-alignment dependencies (HyperFrames + GSAP + MMS Forced Align)",
   "engines": {
     "node": ">=22.19.0"
   },
   "dependencies": {
     "gsap": "3.15.1",
-    "hyperframes": "0.10.68"
+    "hyperframes": "0.10.68",
+    "mms-forced-align": "0.2.1"
   }
 }
