@@ -648,7 +648,7 @@ def _build_zoomed_quote_card_html(cap_meta: dict[str, Any], scene: dict[str, Any
     niche_key = str(scene.get("niche") or "").strip().lower()
     hl_cls = (
         "zq-hl zq-hl-blue" if niche_key == "automation_edge"
-        else ("zq-hl zq-hl-crimson" if niche_key == "hidden_library" else "zq-hl zq-hl-yellow")
+        else "zq-hl zq-hl-yellow"
     )
     quote_html = quote_html.replace('class="zq-hl"', f'class="{hl_cls}"')
     html_out = (
@@ -834,12 +834,12 @@ def build_dynamic_cover_html(
 ) -> tuple[str, dict[str, Any]]:
     """Build one of 6 rotating dynamic HTML/SVG cover templates for both 9:16 (1080x1920) & 16:9 (1920x1080)."""
     explicit_kind = str(draft.get("content_kind") or "").strip().lower()
-    eff_book = (explicit_kind == "book_chapter") if is_book is None else bool(is_book)
-    niche_id = str(draft.get("niche") or ("hidden_library" if eff_book else ("capital_code" if int(draft.get("pillar_id") or 1) == 2 else "automation_edge"))).strip().lower()
-    if niche_id not in ("automation_edge", "capital_code", "hidden_library"):
-        niche_id = "hidden_library" if eff_book else "automation_edge"
+    eff_book = False
+    niche_id = str(draft.get("niche") or ("capital_code" if int(draft.get("pillar_id") or 1) == 2 else "automation_edge")).strip().lower()
+    if niche_id not in ("automation_edge", "capital_code"):
+        niche_id = "automation_edge"
     pal = _load_niche_palette(niche_id)
-    theme = resolve_theme(pal["theme"], pillar_id=(3 if niche_id == "hidden_library" else (2 if niche_id == "capital_code" else 1)))
+    theme = resolve_theme(pal["theme"], pillar_id=(2 if niche_id == "capital_code" else 1))
 
     spec = draft.get("cover_spec") if isinstance(draft.get("cover_spec"), dict) else {}
     cover_cfg = draft.get("cover_config") if isinstance(draft.get("cover_config"), dict) else {}
@@ -1981,13 +1981,12 @@ def prepare_scene_composition_dir(
     niche_labels = {
         "automation_edge": "SYS // CASE FILE",
         "capital_code": "DOSSIER // FOLLOW THE CAPITAL",
-        "hidden_library": "ARCHIVE // CHAPTER & LAW",
     }
     pillar_tags = {1: "SYS // CASE FILE", 2: "DOSSIER // FOLLOW THE CAPITAL", 3: "ARCHIVE // CHAPTER & LAW"}
     scene_niche = str(scene.get("niche") or "").strip().lower()
     chrome_style = str(theme.get("chrome_style") or (
         "terminal_cyan" if scene_niche == "automation_edge"
-        else ("archival_noir" if scene_niche == "hidden_library" else "dossier_gold")
+        else "dossier_gold"
     ))
     card_radius = str(theme.get("border_radius") or ("6px" if chrome_style == "terminal_cyan" else "10px"))
     fmt_archetype = str(scene.get("format_archetype") or "").strip().lower()

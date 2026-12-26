@@ -4,7 +4,7 @@
 Engine 1 v7.0.1 adds:
 - Hybrid 3-pose faceless SVG presence (`hook`, `proof`, `law` beats only; full-screen evidence between).
 - Disjoint per-niche signature cues (`cyan_glitch_reveal` 0.18s, `red_cost_stamp` 0.22s,
-  `folio_open_and_law_seal` 0.35s) strictly capped at <= 2 per video, each preceded by a 300ms dead-air music duck.
+  strictly capped at <= 2 per video, each preceded by a 300ms dead-air music duck.
 - Optional 1-in-4 (25%) `capital_code` brief 1.5s viewer-interruption beat (`VIEWER?` strip + bandpass EQ on same speaker).
 """
 
@@ -41,13 +41,6 @@ SIGNATURE_CUE_SPECS: dict[str, dict[str, Any]] = {
         "css_animation": "ink-stamp-slam 0.22s cubic-bezier(0.2,0.9,0.2,1) 1",
         "accent": "#991B1B",
         "sfx_type": "ink_stamp_thud",
-    },
-    "folio_open_and_law_seal": {
-        "duration_sec": 0.35,
-        "dead_air_duck_ms": 300,
-        "css_animation": "folio-wax-seal 0.35s cubic-bezier(0.22,1,0.36,1) 1",
-        "accent": "#C8A252",
-        "sfx_type": "folio_and_wax_seal",
     },
 }
 
@@ -230,8 +223,10 @@ def build_hyperframes_composition_spec(
     force_viewer_interruption: bool | None = None,
 ) -> dict[str, Any]:
     """Build complete HyperFrames composition spec across all 3 faceless niches (9:16 & 16:9)."""
-    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
-    niche_id = "hidden_library" if is_book else str(draft.get("niche") or "automation_edge").strip().lower()
+    is_book = False
+    niche_id = str(draft.get("niche") or "automation_edge").strip().lower()
+    if niche_id not in ("automation_edge", "capital_code"):
+        niche_id = "automation_edge"
     persona = _load_niche_cfg(niche_id)
     palette = ((persona.get("visual_world") or {}).get("palette") or {
         "bg": "#070B10",
@@ -250,11 +245,7 @@ def build_hyperframes_composition_spec(
     sig_max = min(MAX_SIGNATURE_CUES_PER_VIDEO, int(((persona.get("signature_cue") or {}).get("max_per_video")) or 2))
     cue_indices: set[int] = set()
     if n_scenes >= 1 and sig_max >= 1:
-        if sig_move == "folio_open_and_law_seal":
-            cue_indices.add(1)  # Folio open at 0:00
-            if n_scenes >= 2 and sig_max >= 2:
-                cue_indices.add(n_scenes)  # Brass/wax law seal on final Law
-        else:
+        if True:
             proof_idx = max(2, (n_scenes + 1) // 2) if n_scenes >= 3 else 1
             cue_indices.add(proof_idx)
             if n_scenes >= 4 and sig_max >= 2:
@@ -276,7 +267,7 @@ def build_hyperframes_composition_spec(
 
     ending_cfg = persona.get("ending_protocol")
     ending_mode = (
-        ending_cfg.get("book_chapter" if is_book else "reel")
+        ending_cfg.get("reel")
         if isinstance(ending_cfg, dict)
         else str(ending_cfg or "law_plus_either_or_loop")
     )

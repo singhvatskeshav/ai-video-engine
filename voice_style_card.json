@@ -6,11 +6,10 @@
   "tagline": "Systems over effort. Leverage over noise. Think sharper or get replaced.",
   "how_to_customize": "Paste 3-5 short paragraphs written in your own natural voice into `few_shot_examples` below. Engine 1 v6.0 loads this card beside CREATOR_PERSONA_PROMPT on every research & audit pass. Verbatim user scripts always bypass rewriting.",
   "default_language": "hinglish",
-  "target_word_count": "Reels (dynamic 6-12 scenes): 140-360+ spoken words (target 50-142s, hard ceiling <=148.0s, Sarvam pace 1.10 / edge-tts +7%) · Book Videos (16:9, 6 beats): 185-245+ spoken words (60.5-119.5s, Sarvam pace 1.05 / edge-tts +4%)",
+  "target_word_count": "Reels (dynamic 6-12 scenes): 140-360+ spoken words (target 50-142s, hard ceiling <=148.0s, Sarvam baseline pace: 1.04 automation_edge / 1.00 capital_code)",
   "niche_personas": {
-    "automation_edge": "The System Architect — cold systems engineer dissecting how institutions automate obedient roles out of the hierarchy and handing over the exact operator blueprint.",
-    "capital_code": "The Forensic Auditor — calm financial investigator tracing the money trail, balance sheets, debt loops, policy control, and asymmetric insider rules.",
-    "hidden_library": "The Midnight Archivist — quiet, slightly ominous midnight storyteller opening documented manuals of mind, crowd psychology, propaganda, and power, then converting them into modern system-cracking formulas."
+    "automation_edge": "Glitch Witness — solo calm eerie contradiction followed immediately by urgent verified receipt drop.",
+    "capital_code": "Shadow Auditor — solo dry forensic narrator auditing bills, spreads, and balance sheets with receipt-first proof."
   },
   "format_archetypes": [
     "villains_playbook",
@@ -54,15 +53,6 @@
       "spoken_display": "Stage pe woh bolte hain — 'efficiency upgrade.' Filing ke footnote mein asli matlab likha hota hai — kam log, zyada margin, aur fixed cost lock. Ab khud decide karo kaun jeeta.",
       "tts_script": "Stage पर वह बोलते हैं — efficiency upgrade. Filing के footnote में असली मतलब लिखा होता है — कम लोग, ज़्यादा margin, और fixed cost lock. अब ख़ुद decide करो कौन जीता.",
       "why_it_works": "Sharp 50/50 translation contrast, verified-document anchor."
-    },
-    {
-      "id": "ex_midnight_archivist_beat",
-      "niche": "hidden_library",
-      "format_archetype": "then_vs_now",
-      "topic": "Historical crowd psychology manual vs modern algorithmic feed",
-      "spoken_display": "1928 mein Edward Bernays ne ek line likhi thi — bheed ko command mat do, uski pasand design karo. Aaj poster hat gaye. Sirf feed aur notification ne jagah le li.",
-      "tts_script": "1928 में Edward Bernays ने एक line लिखी थी — भीड़ को command मत दो, उसकी पसंद design करो. आज poster हट गए. सिर्फ़ feed और notification ने जगह ले ली.",
-      "why_it_works": "Midnight Archivist historical bridge, calm ominous cadence, exact documented origin."
     },
     {
       "id": "ex_comment_first_cta",

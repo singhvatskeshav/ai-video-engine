@@ -1,6 +1,6 @@
 // AI Video Intelligence Engine — Engine 1 v7.0 (Enterprise Faceless Free-Tier Architecture)
-// 3 Strictly Isolated Niche Identities loaded from config/niche_personas.json v2 (single source of truth)
-// Schedule: 1 Cloudflare cron trigger `30 3,9,15 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library
+// 2 Strictly Isolated 9:16 Reel Identities loaded from config/niche_personas.json v2 (single source of truth)
+// Schedule: 1 Cloudflare cron trigger `30 3,9 * * *` (UTC) -> 9 AM Automation Edge · 3 PM Capital Code
 
 import NICHE_PERSONAS_CFG from "./config/niche_personas.json";
 
@@ -32,7 +32,6 @@ const FORMAT_ARCHETYPES = ["villains_playbook", "who_paid_for_this", "then_vs_no
 const NICHE_FORMAT_ROTATION = {
   automation_edge: [...(getNichePersona("automation_edge")?.allowed_formats || ["what_they_say_vs_mean", "villains_playbook", "then_vs_now", "who_paid_for_this", "myth_flip"])],
   capital_code: [...(getNichePersona("capital_code")?.allowed_formats || ["who_paid_for_this", "what_they_say_vs_mean", "then_vs_now", "myth_flip", "villains_playbook"])],
-  hidden_library: [...(getNichePersona("hidden_library")?.allowed_formats || ["myth_flip", "then_vs_now", "villains_playbook", "who_paid_for_this", "what_they_say_vs_mean"])],
 };
 
 function selectFormatArchetype(nicheId, history = [], explicit = "") {
@@ -60,7 +59,6 @@ function selectFormatArchetype(nicheId, history = [], explicit = "") {
 const MUSIC_LIBRARY_MAP = {
   automation_edge: { clean: "tech_pulse_clean", urgent: "tech_pulse_clean", investigative: "tech_investigative", reflective: "tech_pulse_clean" },
   capital_code: { investigative: "doc_cello_tension", urgent: "doc_cello_tension", reflective: "boardroom_minimal", clean: "boardroom_minimal" },
-  hidden_library: { reflective: "warm_cinema_ambient", clean: "warm_cinema_ambient", investigative: "philosophical_minimal", urgent: "philosophical_minimal" },
 };
 
 function selectMusicTrack(nicheId, textBlob = "", explicitTrack = "", memory = null) {
@@ -71,7 +69,7 @@ function selectMusicTrack(nicheId, textBlob = "", explicitTrack = "", memory = n
     : Object.values(MUSIC_LIBRARY_MAP[nKey]);
   const allowedSet = new Set(allowed);
   const low = String(textBlob || "").toLowerCase();
-  let mood = (nKey === "hidden_library" || nKey === "capital_code") ? "reflective" : "clean";
+  let mood = nKey === "capital_code" ? "reflective" : "clean";
   if (/(crash|scam|fraud|layoff|crisis|risk|trap|shock|warning|debt|loss|ban|fine|audit|leak|tariff|rbi|sebi|power|machiavelli|kautilya|war)/.test(low)) {
     mood = "investigative";
   } else if (/(breaking|urgent|fast|deadline|replace|today|24h)/.test(low)) {
@@ -100,7 +98,7 @@ function emptyPersonaMemory(nicheId) {
 }
 
 async function loadPersonaMemory(env, nicheId) {
-  const nKey = ["automation_edge", "capital_code", "hidden_library"].includes(nicheId) ? nicheId : "automation_edge";
+  const nKey = ["automation_edge", "capital_code"].includes(nicheId) ? nicheId : "automation_edge";
   if (!env?.VIDEO_DRAFTS) return emptyPersonaMemory(nKey);
   try {
     const raw = await env.VIDEO_DRAFTS.get(`persona_memory:${nKey}`);
@@ -119,7 +117,7 @@ async function loadPersonaMemory(env, nicheId) {
 }
 
 async function appendPersonaMemory(env, nicheId, { format_archetype = "", hook_style = "", music_track = "" } = {}) {
-  const nKey = ["automation_edge", "capital_code", "hidden_library"].includes(nicheId) ? nicheId : "automation_edge";
+  const nKey = ["automation_edge", "capital_code"].includes(nicheId) ? nicheId : "automation_edge";
   const cur = await loadPersonaMemory(env, nKey);
   const next = {
     niche_id: nKey,
@@ -241,57 +239,23 @@ const NICHES = {
     tone_hint: "Shadow Auditor — solo dry forensic narrator auditing bills, spreads, and balance sheets with receipt-first proof.",
     structure_hint: "Beat 1 The Illusion (0-5s) -> Beat 2 Follow The Money & Balance-Sheet Mechanism -> Beat 3 Who Pays & Verified Counter-Reality -> Beat 4 Asymmetric Capital Lever + blunt 1-word debate.",
   },
-  hidden_library: {
-    id: "hidden_library",
-    key: "hidden_library",
-    pillar_id: 3,
-    slot_ist: "9:00 PM IST",
-    utc_hour: 15,
-    name: "THE HIDDEN LIBRARY",
-    short_name: "Niche 3 · Hidden Library",
-    core_question: "How should I think?",
-    content_kind: "book_chapter",
-    format: "landscape_1080p",
-    aspect: "16:9",
-    resolution: "1920x1080",
-    min_duration_sec: 180.0,
-    max_duration_sec: 285.0,
-    target_duration_label: "180-270s (3.0-4.5 min masterclass)",
-    persona_name: getNichePersona("hidden_library")?.persona_name || "Midnight Archivist",
-    header_tag: "ARCHIVE // CHAPTER & LAW",
-    chrome_style: "archival_noir",
-    default_theme: "mindset_agency",
-    default_voice_rate: getNichePersona("hidden_library")?.baseline_voice?.edge_rate || "-4%",
-    default_sarvam_pace: Number(getNichePersona("hidden_library")?.baseline_voice?.pace ?? 0.93),
-    focus: "50-Book Candidate Syllabus, documented manuals of mind, crowd psychology, propaganda, power, strategy & modern system-cracking formulas.",
-    search_seed: "classic psychology propaganda strategy power book thesis primary historical analysis",
-    tone_hint: "Midnight Archivist — solo slow-burn archival storyteller opening dated manuals with one 'tum kya karte?' pause and a sealed law (zero CTAs in 16:9).",
-    structure_hint: "Beat 1 Chapter Title Plate (0-6s) -> Beat 2 Core Problem -> Beat 3 Deep Mechanism & Origin -> Beat 4 Modern System Application -> Beat 5 Chapter Lock-In.",
-  },
 };
-const NICHE_IDS = ["automation_edge", "capital_code", "hidden_library"];
+const NICHE_IDS = ["automation_edge", "capital_code"];
 
 function resolveNicheForUtcHour(utcHour) {
-  if (utcHour === 3) return NICHES.automation_edge;
   if (utcHour === 9) return NICHES.capital_code;
-  if (utcHour === 15) return NICHES.hidden_library;
   return NICHES.automation_edge;
 }
 
-function resolveNicheById(rawNiche, fallbackPillarId = 1, contentKind = "reel") {
+function resolveNicheById(rawNiche, fallbackPillarId = 1) {
   const low = String(rawNiche || "").trim().toLowerCase().replace(/[\s\-]+/g, "_");
   if (low && NICHES[low]) return NICHES[low];
-  if (String(contentKind || "").toLowerCase() === "book_chapter" || low.includes("hidden") || low.includes("library") || low.includes("book")) {
-    return NICHES.hidden_library;
-  }
-  if (low.includes("automation") || low.includes("edge") || Number(fallbackPillarId) === 1) return NICHES.automation_edge;
   if (low.includes("capital") || low.includes("code") || Number(fallbackPillarId) === 2) return NICHES.capital_code;
-  return NICHES.hidden_library;
+  return NICHES.automation_edge;
 }
 
 function resolveNicheFromDraft(draft) {
   if (!draft || typeof draft !== "object") return "automation_edge";
-  if (String(draft.content_kind || "").toLowerCase() === "book_chapter") return "hidden_library";
   const explicit = String(draft.niche || "").trim().toLowerCase();
   if (NICHES[explicit]) return explicit;
   return Number(draft.pillar_id) === 2 ? "capital_code" : "automation_edge";
@@ -339,18 +303,6 @@ const PILLARS = [
     focus: NICHES.capital_code.focus,
     search_seed: NICHES.capital_code.search_seed,
     tone_hint: NICHES.capital_code.tone_hint,
-  },
-  {
-    id: 3,
-    key: "pillar_3",
-    niche: "hidden_library",
-    slot_ist: "9:00 PM IST",
-    utc_hour: 15,
-    name: "THE HIDDEN LIBRARY",
-    short_name: "Niche 3 · Hidden Library",
-    focus: NICHES.hidden_library.focus,
-    search_seed: NICHES.hidden_library.search_seed,
-    tone_hint: NICHES.hidden_library.tone_hint,
   },
 ];
 
@@ -625,7 +577,7 @@ function emptyVisualHistory(nicheId) {
 }
 
 async function loadVisualHistory(env, nicheId) {
-  const nKey = ["automation_edge", "capital_code", "hidden_library"].includes(nicheId) ? nicheId : "automation_edge";
+  const nKey = ["automation_edge", "capital_code"].includes(nicheId) ? nicheId : "automation_edge";
   if (!env?.VIDEO_DRAFTS) return emptyVisualHistory(nKey);
   try {
     const raw = await env.VIDEO_DRAFTS.get(`visual_history:${nKey}`);
@@ -645,7 +597,7 @@ async function loadVisualHistory(env, nicheId) {
 }
 
 async function appendVisualHistory(env, nicheId, { layout_archetype = "", camera_angle = "", focal_motif = "", pexels_ids = [] } = {}) {
-  const nKey = ["automation_edge", "capital_code", "hidden_library"].includes(nicheId) ? nicheId : "automation_edge";
+  const nKey = ["automation_edge", "capital_code"].includes(nicheId) ? nicheId : "automation_edge";
   const cur = await loadVisualHistory(env, nKey);
   const next = {
     niche_id: nKey,
@@ -670,10 +622,8 @@ async function appendVisualHistory(env, nicheId, { layout_archetype = "", camera
 }
 
 function selectDynamicCoverSpec(draft = {}, visualHistory = null) {
-  const isBook = String(draft?.content_kind || "").toLowerCase() === "book_chapter";
-  const nicheId = isBook
-    ? "hidden_library"
-    : resolveNicheById(draft?.niche, draft?.pillar_id || 1, "reel").id;
+  const isBook = false;
+  const nicheId = resolveNicheById(draft?.niche, draft?.pillar_id || 1).id;
   const persona = getNichePersona(nicheId);
   const pal = persona?.visual_world?.palette || { bg: "#070B10", accent: "#38BDF8", accent_secondary: "#00E5FF" };
   const hist = visualHistory && typeof visualHistory === "object" ? visualHistory : emptyVisualHistory(nicheId);
@@ -718,14 +668,6 @@ function selectDynamicCoverSpec(draft = {}, visualHistory = null) {
       "heavy steel vault locking wheel angled inside deep shadow",
       "stacked obsidian ledger blocks balanced on brushed platinum fulcrum",
       "folded sovereign bond certificate under directional warm key light",
-    ],
-    hidden_library: [
-      "candlelit mahogany treaty desk with folded archival newspaper broadsheet",
-      "weighted bronze chess king casting long shadow across parchment manuscript",
-      "wax-sealed antique dossier folder beside tarnished brass compass",
-      "open clothbound vintage ledger with brass bookmark under single warm lamp",
-      "aged glass magnifying lens over carved walnut archive box",
-      "fountain pen nib resting beside dark linen-bound strategy notebook",
     ],
   };
   const mPool = motifPools[nicheId] || motifPools.capital_code;
@@ -788,16 +730,6 @@ const SLOT_DEFS = {
     name: "3 PM (Capital Code)",
     aliases: ["3pm", "3", "15", "slot2", "slot_2", "slot_2_3pm", "capital", "capital_code", "code", "pillar2"],
   },
-  slot_3_9pm: {
-    slot_id: "slot_3_9pm",
-    short: "9pm",
-    time_label: "9:00 PM IST",
-    niche: "hidden_library",
-    pillar_id: 3,
-    utc_hour: 15,
-    name: "9 PM (Hidden Library)",
-    aliases: ["9pm", "21", "slot3", "slot_3", "slot_3_9pm", "library", "hidden_library", "books", "book", "pillar3"],
-  },
 };
 
 function formatIstDateKey(dateObj = new Date()) {
@@ -822,7 +754,6 @@ function resolveSlotDef(rawHint) {
 function slotDefForUtcHour(utcHour) {
   if (utcHour === 3) return SLOT_DEFS.slot_1_9am;
   if (utcHour === 9) return SLOT_DEFS.slot_2_3pm;
-  if (utcHour === 15) return SLOT_DEFS.slot_3_9pm;
   return SLOT_DEFS.slot_1_9am;
 }
 
@@ -868,15 +799,8 @@ async function formatSlotsStatusReply(env, dateIst = formatIstDateKey()) {
     `TODAY'S SLOTS (${dateIst} IST)`,
     ...rows,
     "",
-    "Controls: /run_slot <9am|3pm|9pm> · /cancel_slot <9am|3pm|9pm> · /uncancel_slot <9am|3pm|9pm>",
+    "Controls: /run_slot <9am|3pm> · /cancel_slot <9am|3pm> · /uncancel_slot <9am|3pm>",
   ].join("\n");
-}
-
-// ---------------------------------------------------------------------------
-// v6.0.1 Daily Book Studio Tracking Ledger (`book_daily_log:{YYYY-MM-DD_IST}`)
-// ---------------------------------------------------------------------------
-function bookDailyLogKey(dateIst = formatIstDateKey()) {
-  return `book_daily_log:${dateIst}`;
 }
 
 async function loadBookDailyLog(env, dateIst = formatIstDateKey()) {
@@ -1146,12 +1070,11 @@ export default {
 
     // Health & binding diagnostics (public presence-only, zero secrets exposed)
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      const [queue, cursor, perfLog, rawDraft, syllabus] = await Promise.all([
+      const [queue, cursor, perfLog, rawDraft] = await Promise.all([
         loadLongformQueue(env),
         getPillarCursor(env),
         loadPerfLog(env),
         env.VIDEO_DRAFTS ? env.VIDEO_DRAFTS.get("current_draft") : Promise.resolve(null),
-        loadBookSyllabus(env),
       ]);
       let currentDraftId = null;
       try { currentDraftId = rawDraft ? (JSON.parse(rawDraft)?.news_id || null) : null; } catch { /* ignore */ }
@@ -1170,13 +1093,11 @@ export default {
         four_gate_inspector: true,
         research_providers: ["exa", "jina_reader", "tavily_fallback", "loc_gov", "world_bank"],
         llm_roles: { writer: "gemini", depth_critic: "sambanova_or_gemini", inspector: "groq" },
-        on_demand_niche_commands: ["/automation", "/capital", "/library"],
-        book_commands: ["/library", "/skip_chapter", "/skip_book", "/set_book", "/repeat_chapter", "/books", "/book_log"],
+        on_demand_niche_commands: ["/automation", "/capital"],
         slot_commands: ["/run_slot", "/cancel_slot", "/uncancel_slot", "/slots"],
-        book_cursor_kv_key: "book_studio_cursor",
         visual_history_enabled: true,
         voice_cues: [...VALID_VOICE_CUES],
-        niches: 3,
+        niches: 2,
         niche_registry: NICHE_IDS.map((id) => ({
           id,
           name: NICHES[id].name,
@@ -1190,8 +1111,6 @@ export default {
           core_question: NICHES[id].core_question,
         })),
         themes: Object.keys(VISUAL_THEMES),
-        book_syllabus_count: syllabus.length,
-        book_lifecycle_stages: BOOK_LIFECYCLE_STAGES,
         current_draft_id: currentDraftId,
         perf_log_count: perfLog.length,
         security: {
@@ -1222,11 +1141,10 @@ export default {
           hard_exclusions_count: HARD_EXCLUSIONS.length,
         },
         schedule: {
-          cron_utc: "30 3,9,15 * * *",
+          cron_utc: "30 3,9 * * *",
           slots_ist: [
             "9:00 AM IST -> THE AUTOMATION EDGE (automation_edge · 9:16 · infra_tech)",
             "3:00 PM IST -> THE CAPITAL CODE (capital_code · 9:16 · markets_capital)",
-            "9:00 PM IST -> THE HIDDEN LIBRARY (hidden_library · 16:9 Book Studio · 180-270s masterclass)",
           ],
         },
         longform_clip_queue_count: queue.length,
@@ -1335,7 +1253,7 @@ export default {
         requireBindings(env, ["GEMINI_API_KEY", "TAVILY_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "VIDEO_DRAFTS"]);
         const pillarParam = Number.parseInt(url.searchParams.get("pillar") || "", 10);
         const topic = (url.searchParams.get("topic") || "").trim().slice(0, 300) || null;
-        const pillar = pillarParam >= 1 && pillarParam <= 3
+        const pillar = pillarParam >= 1 && pillarParam <= 2
           ? PILLARS[pillarParam - 1]
           : PILLARS[await getPillarCursor(env)];
         const result = await startResearchJob(env, {
@@ -1546,7 +1464,7 @@ export default {
     return json({ ok: false, error: "Not found" }, 404);
   },
 
-  // Single cron trigger: `30 3,9,15 * * *` (UTC) -> 3 strictly isolated niches (9 AM Automation Edge · 3 PM Capital Code · 9 PM Hidden Library)
+  // Single cron trigger: `30 3,9 * * *` (UTC) -> 2 strictly isolated 9:16 Reel niches (9 AM Automation Edge · 3 PM Capital Code)
   async scheduled(controller, env, ctx) {
     const scheduledDate = new Date(controller.scheduledTime || Date.now());
     const utcHour = scheduledDate.getUTCHours();
@@ -1563,26 +1481,6 @@ export default {
           : (existingLock.fulfilled_by === "early_manual" ? "already fulfilled early today" : "already completed today");
         console.log(JSON.stringify({ event: "cron_slot_skipped", date_ist: dateIst, slot_id: slotDef.slot_id, fulfilled_by: existingLock.fulfilled_by }));
         await sendTelegramText(env, `Skipped ${slotDef.time_label} cron — ${reasonTxt}.`).catch(() => {});
-        return;
-      }
-      if (niche.id === "hidden_library") {
-        // 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio, 180-270s masterclass, cap <=285s)
-        // Part 7 cursor integrity: NEVER advance cursor on dispatch; advance strictly once on confirmed approval!
-        const dispatched = await startNextBookChapterJob(env, origin, {
-          isScheduled: true,
-          triggerSource: "scheduled_9pm",
-        });
-        if (dispatched.ok) {
-          await writeSlotLock(env, slotDef.slot_id, {
-            fulfilled_by: "cron",
-            triggered_at_ist: formatIstTimestamp(scheduledDate),
-            job_id: dispatched.job_id || `${dateIst}_${slotDef.slot_id}`,
-            slot_id: slotDef.slot_id,
-            niche: niche.id,
-          }, dateIst);
-        } else {
-          await sendTelegramText(env, dispatched.message).catch(() => {});
-        }
         return;
       }
       // 9:00 AM IST -> automation_edge | 3:00 PM IST -> capital_code
@@ -1611,942 +1509,6 @@ export default {
   },
 };
 
-const BOOK_DOMAINS = [
-  "Business, entrepreneurship and company building",
-  "Power, strategy, leadership and statecraft",
-  "Wealth, investing and financial intelligence",
-  "Psychology and behavioural science",
-  "Science, technology and artificial intelligence",
-  "Hidden Shelf — uncommon and high-leverage knowledge",
-];
-
-const BOOK_LIFECYCLE_STAGES = [
-  "candidate",
-  "selected",
-  "mapped",
-  "in_progress",
-  "completed",
-  "archived",
-];
-
-const BOOK_DEFAULT_THEME_BY_DOMAIN = {
-  "Business, entrepreneurship and company building": "markets_capital",
-  "Power, strategy, leadership and statecraft": "policy_power",
-  "Wealth, investing and financial intelligence": "markets_capital",
-  "Psychology and behavioural science": "mindset_agency",
-  "Science, technology and artificial intelligence": "infra_tech",
-  "Hidden Shelf — uncommon and high-leverage knowledge": "policy_power",
-};
-
-const DEFAULT_BOOK_SYLLABUS = [
-  {
-    "id": "zero_to_one",
-    "reading_sequence": 1,
-    "title": "Zero to One",
-    "author": "Peter Thiel",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": 14,
-    "chapters": [
-      {
-        "number": 1,
-        "title": "The Challenge of the Future",
-        "key_concepts": []
-      }
-    ],
-    "lifecycle_stage": "selected",
-    "selection_status": "selected"
-  },
-  {
-    "id": "the_outsiders",
-    "reading_sequence": 2,
-    "title": "The Outsiders",
-    "author": "William N. Thorndike",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "business_adventures",
-    "reading_sequence": 3,
-    "title": "Business Adventures",
-    "author": "John Brooks",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "editorial_news",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "shoe_dog",
-    "reading_sequence": 4,
-    "title": "Shoe Dog",
-    "author": "Phil Knight",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "editorial_news",
-    "priority": 2,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_hard_thing_about_hard_things",
-    "reading_sequence": 5,
-    "title": "The Hard Thing About Hard Things",
-    "author": "Ben Horowitz",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "high_output_management",
-    "reading_sequence": 6,
-    "title": "High Output Management",
-    "author": "Andrew Grove",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_innovators_dilemma",
-    "reading_sequence": 7,
-    "title": "The Innovator's Dilemma",
-    "author": "Clayton Christensen",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "editorial_news",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "made_in_america",
-    "reading_sequence": 8,
-    "title": "Made in America",
-    "author": "Sam Walton",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "editorial_news",
-    "priority": 2,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_goal",
-    "reading_sequence": 9,
-    "title": "The Goal",
-    "author": "Eliyahu M. Goldratt",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "markets_capital",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "good_to_great",
-    "reading_sequence": 10,
-    "title": "Good to Great",
-    "author": "Jim Collins",
-    "edition": null,
-    "domain": "Business, entrepreneurship and company building",
-    "default_theme": "editorial_news",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_prince",
-    "reading_sequence": 11,
-    "title": "The Prince",
-    "author": "Niccolò Machiavelli",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_48_laws_of_power",
-    "reading_sequence": 12,
-    "title": "The 48 Laws of Power",
-    "author": "Robert Greene",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_dictators_handbook",
-    "reading_sequence": 13,
-    "title": "The Dictator's Handbook",
-    "author": "Bruce Bueno de Mesquita and Alastair Smith",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_strategy_of_conflict",
-    "reading_sequence": 14,
-    "title": "The Strategy of Conflict",
-    "author": "Thomas Schelling",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "on_war",
-    "reading_sequence": 15,
-    "title": "On War",
-    "author": "Carl von Clausewitz",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_art_of_war",
-    "reading_sequence": 16,
-    "title": "The Art of War",
-    "author": "Sun Tzu",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_lessons_of_history",
-    "reading_sequence": 17,
-    "title": "The Lessons of History",
-    "author": "Will and Ariel Durant",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_power_broker",
-    "reading_sequence": 18,
-    "title": "The Power Broker",
-    "author": "Robert A. Caro",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_33_strategies_of_war",
-    "reading_sequence": 19,
-    "title": "The 33 Strategies of War",
-    "author": "Robert Greene",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_art_of_worldly_wisdom",
-    "reading_sequence": 20,
-    "title": "The Art of Worldly Wisdom",
-    "author": "Baltasar Gracián",
-    "edition": null,
-    "domain": "Power, strategy, leadership and statecraft",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_intelligent_investor",
-    "reading_sequence": 21,
-    "title": "The Intelligent Investor",
-    "author": "Benjamin Graham",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "poor_charlies_almanack",
-    "reading_sequence": 22,
-    "title": "Poor Charlie's Almanack",
-    "author": "Charlie Munger",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_most_important_thing",
-    "reading_sequence": 23,
-    "title": "The Most Important Thing",
-    "author": "Howard Marks",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_essays_of_warren_buffett",
-    "reading_sequence": 24,
-    "title": "The Essays of Warren Buffett",
-    "author": "Warren Buffett / Lawrence Cunningham",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "against_the_gods",
-    "reading_sequence": 25,
-    "title": "Against the Gods",
-    "author": "Peter L. Bernstein",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_psychology_of_money",
-    "reading_sequence": 26,
-    "title": "The Psychology of Money",
-    "author": "Morgan Housel",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 1,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "where_are_the_customers_yachts",
-    "reading_sequence": 27,
-    "title": "Where Are the Customers' Yachts?",
-    "author": "Fred Schwed Jr.",
-    "edition": null,
-    "domain": "Wealth, investing and financial intelligence",
-    "default_theme": "markets_capital",
-    "priority": 2,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "thinking_fast_and_slow",
-    "reading_sequence": 28,
-    "title": "Thinking, Fast and Slow",
-    "author": "Daniel Kahneman",
-    "edition": null,
-    "domain": "Psychology and behavioural science",
-    "default_theme": "mindset_agency",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "influence",
-    "reading_sequence": 29,
-    "title": "Influence",
-    "author": "Robert Cialdini",
-    "edition": null,
-    "domain": "Psychology and behavioural science",
-    "default_theme": "mindset_agency",
-    "priority": 1,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_elephant_in_the_brain",
-    "reading_sequence": 30,
-    "title": "The Elephant in the Brain",
-    "author": "Kevin Simler and Robin Hanson",
-    "edition": null,
-    "domain": "Psychology and behavioural science",
-    "default_theme": "mindset_agency",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "predictably_irrational",
-    "reading_sequence": 31,
-    "title": "Predictably Irrational",
-    "author": "Dan Ariely",
-    "edition": null,
-    "domain": "Psychology and behavioural science",
-    "default_theme": "mindset_agency",
-    "priority": 2,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_true_believer",
-    "reading_sequence": 32,
-    "title": "The True Believer",
-    "author": "Eric Hoffer",
-    "edition": null,
-    "domain": "Psychology and behavioural science",
-    "default_theme": "mindset_agency",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_great_mental_models",
-    "reading_sequence": 33,
-    "title": "The Great Mental Models",
-    "author": "Shane Parrish / Farnam Street",
-    "edition": null,
-    "domain": "Psychology and behavioural science",
-    "default_theme": "mindset_agency",
-    "priority": 1,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "superintelligence",
-    "reading_sequence": 34,
-    "title": "Superintelligence",
-    "author": "Nick Bostrom",
-    "edition": null,
-    "domain": "Science, technology and artificial intelligence",
-    "default_theme": "infra_tech",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_innovators",
-    "reading_sequence": 35,
-    "title": "The Innovators",
-    "author": "Walter Isaacson",
-    "edition": null,
-    "domain": "Science, technology and artificial intelligence",
-    "default_theme": "infra_tech",
-    "priority": 2,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_beginning_of_infinity",
-    "reading_sequence": 36,
-    "title": "The Beginning of Infinity",
-    "author": "David Deutsch",
-    "edition": null,
-    "domain": "Science, technology and artificial intelligence",
-    "default_theme": "infra_tech",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "life_3_0",
-    "reading_sequence": 37,
-    "title": "Life 3.0",
-    "author": "Max Tegmark",
-    "edition": null,
-    "domain": "Science, technology and artificial intelligence",
-    "default_theme": "infra_tech",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_structure_of_scientific_revolutions",
-    "reading_sequence": 38,
-    "title": "The Structure of Scientific Revolutions",
-    "author": "Thomas S. Kuhn",
-    "edition": null,
-    "domain": "Science, technology and artificial intelligence",
-    "default_theme": "infra_tech",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "memos_from_the_chairman",
-    "reading_sequence": 39,
-    "title": "Memos from the Chairman",
-    "author": "Alan C. Greenberg",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_book_of_five_rings",
-    "reading_sequence": 40,
-    "title": "The Book of Five Rings",
-    "author": "Miyamoto Musashi",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "mindset_agency",
-    "priority": 1,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_craft_of_power",
-    "reading_sequence": 41,
-    "title": "The Craft of Power",
-    "author": "R. G. H. Siu",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_logic_of_political_survival",
-    "reading_sequence": 42,
-    "title": "The Logic of Political Survival",
-    "author": "Bruce Bueno de Mesquita et al.",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_federalist_papers",
-    "reading_sequence": 43,
-    "title": "The Federalist Papers",
-    "author": "Alexander Hamilton, James Madison and John Jay",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "essays_montaigne",
-    "reading_sequence": 44,
-    "title": "Essays",
-    "author": "Michel de Montaigne",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "mindset_agency",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_lessons_of_the_masters",
-    "reading_sequence": 45,
-    "title": "The Lessons of the Masters",
-    "author": "George Steiner",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "mindset_agency",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "arthashastra",
-    "reading_sequence": 46,
-    "title": "Arthashastra",
-    "author": "Kautilya",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "beyond_good_and_evil",
-    "reading_sequence": 47,
-    "title": "Beyond Good and Evil",
-    "author": "Friedrich Nietzsche",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "mindset_agency",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_genealogy_of_morals",
-    "reading_sequence": 48,
-    "title": "The Genealogy of Morals",
-    "author": "Friedrich Nietzsche",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "mindset_agency",
-    "priority": 2,
-    "difficulty": "advanced",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_box",
-    "reading_sequence": 49,
-    "title": "The Box",
-    "author": "Marc Levinson",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 2,
-    "difficulty": "intermediate",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  },
-  {
-    "id": "the_thirty_six_stratagems",
-    "reading_sequence": 50,
-    "title": "The Thirty-Six Stratagems",
-    "author": "Traditional Chinese strategic text",
-    "edition": null,
-    "domain": "Hidden Shelf — uncommon and high-leverage knowledge",
-    "default_theme": "policy_power",
-    "priority": 1,
-    "difficulty": "foundational",
-    "prerequisites": [],
-    "learning_objectives": [],
-    "chapter_count": null,
-    "chapters": [],
-    "lifecycle_stage": "candidate",
-    "selection_status": "candidate"
-  }
-];
-
-const BOOK_TIME_RANGES = [
-  "0:00-0:06", "0:06-0:30", "0:30-0:58", "0:58-1:26", "1:26-1:54",
-  "1:54-2:22", "2:22-2:50", "2:50-3:18", "3:18-3:46", "3:46-4:10",
-  "4:10-4:22", "4:22-4:30",
-];
-
-const BOOK_STAGE_TRANSITIONS = {
-  candidate: ["selected", "mapped", "archived"],
-  selected: ["mapped", "in_progress", "archived"],
-  mapped: ["in_progress", "completed", "archived"],
-  in_progress: ["completed", "mapped", "archived"],
-  completed: ["archived", "in_progress"],
-  archived: ["candidate", "selected"],
-};
-
-function transitionBookLifecycle(book, targetStage) {
-  if (!book || typeof book !== "object") return book;
-  const target = String(targetStage || "").toLowerCase();
-  if (!BOOK_LIFECYCLE_STAGES.includes(target)) return book;
-  const current = BOOK_LIFECYCLE_STAGES.includes(String(book.lifecycle_stage || "").toLowerCase())
-    ? String(book.lifecycle_stage).toLowerCase()
-    : "candidate";
-  if (current === target) return book;
-  const allowed = BOOK_STAGE_TRANSITIONS[current] || [];
-  if (!allowed.includes(target)) return book;
-  return {
-    ...book,
-    lifecycle_stage: target,
-    selection_status: target === "candidate" ? "candidate" : (target === "archived" ? "archived" : target),
-  };
-}
-
-function matchDomainLabel(rawDomain) {
-  const low = String(rawDomain || "").trim().toLowerCase();
-  if (!low) return BOOK_DOMAINS[0];
-  const exact = BOOK_DOMAINS.find((d) => d.toLowerCase() === low);
-  if (exact) return exact;
-  if (/(hidden|uncommon|shelf|classic|philosophy|stratagem|arthashastra)/.test(low)) return BOOK_DOMAINS[5];
-  if (/(science|tech|ai|artificial|physics|computing)/.test(low)) return BOOK_DOMAINS[4];
-  if (/(psych|behav|bias|habit|mindset|mental)/.test(low)) return BOOK_DOMAINS[3];
-  if (/(wealth|invest|financ|money|capital|market)/.test(low)) return BOOK_DOMAINS[2];
-  if (/(power|strateg|leader|statecraft|war|politic|polic)/.test(low)) return BOOK_DOMAINS[1];
-  return BOOK_DOMAINS[0];
-}
-
-function getDefaultBookTheme(book) {
-  if (book?.default_theme && VISUAL_THEMES[book.default_theme]) return book.default_theme;
-  return BOOK_DEFAULT_THEME_BY_DOMAIN[book?.domain] || "mindset_agency";
-}
-
 async function getSlotCursor(env) {
   const raw = Number.parseInt((await env.VIDEO_DRAFTS.get("slot_cursor")) || "0", 10);
   return Number.isFinite(raw) && raw >= 0 ? raw % PILLARS.length : 0;
@@ -2561,312 +1523,6 @@ async function advanceSlotCursor(env) {
     env.VIDEO_DRAFTS.put("pillar_cursor", String(next)),
   ]);
   return pillar;
-}
-
-async function loadBookSyllabus(env) {
-  const cloneDefault = () => structuredClone(DEFAULT_BOOK_SYLLABUS);
-  if (!env?.VIDEO_DRAFTS) return cloneDefault();
-  try {
-    const raw = await env.VIDEO_DRAFTS.get("book_syllabus");
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-    const seeded = cloneDefault();
-    if (seeded.length > 0) {
-      await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(seeded));
-    }
-    return seeded;
-  } catch {
-    return cloneDefault();
-  }
-}
-
-async function updateBookInSyllabus(env, bookId, updaterFn) {
-  if (!env?.VIDEO_DRAFTS || !bookId) return null;
-  const books = await loadBookSyllabus(env);
-  const idx = books.findIndex((b) => String(b?.id || "") === String(bookId));
-  if (idx === -1) return null;
-  const updated = updaterFn(books[idx]);
-  if (!updated) return books[idx];
-  books[idx] = updated;
-  await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(books));
-  return updated;
-}
-
-const BOOK_CURSOR_KV_KEY = "book_studio_cursor";
-
-async function loadBookCursor(env) {
-  try {
-    let raw = await env.VIDEO_DRAFTS.get(BOOK_CURSOR_KV_KEY);
-    if (!raw) {
-      // Seamless read fallback from legacy key name
-      raw = await env.VIDEO_DRAFTS.get("book_cursor");
-    }
-    const parsed = raw ? JSON.parse(raw) : {};
-    return {
-      book_index: Math.max(0, Number.parseInt(parsed.book_index ?? 0, 10) || 0),
-      chapter_index: Math.max(1, Number.parseInt(parsed.chapter_index ?? 1, 10) || 1),
-      completed_books: Array.isArray(parsed.completed_books) ? parsed.completed_books : [],
-    };
-  } catch {
-    return { book_index: 0, chapter_index: 1, completed_books: [] };
-  }
-}
-
-async function saveBookCursor(env, cursor) {
-  const safeCursor = {
-    book_index: Math.max(0, Number.parseInt(cursor?.book_index ?? 0, 10) || 0),
-    chapter_index: Math.max(1, Number.parseInt(cursor?.chapter_index ?? 1, 10) || 1),
-    completed_books: Array.isArray(cursor?.completed_books) ? cursor.completed_books : [],
-  };
-  await env.VIDEO_DRAFTS.put(BOOK_CURSOR_KV_KEY, JSON.stringify(safeCursor));
-  return safeCursor;
-}
-
-function getSyllabusBookNumber(book, fallbackIndex = 0) {
-  const seq = Number(book?.reading_sequence);
-  return Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : (fallbackIndex + 1);
-}
-
-function findSyllabusBookByNumber(num, books = []) {
-  const n = Number.parseInt(String(num), 10);
-  if (!Number.isFinite(n) || n < 1 || !Array.isArray(books) || !books.length) return { book: null, index: -1 };
-  const seqIdx = books.findIndex((b) => Number(b?.reading_sequence) === n);
-  if (seqIdx >= 0) return { book: books[seqIdx], index: seqIdx };
-  if (n <= books.length) return { book: books[n - 1], index: n - 1 };
-  return { book: null, index: -1 };
-}
-
-function parseBookCommandTarget(rawText, books = []) {
-  let rem = String(rawText || "").trim();
-  if (!rem) return null;
-  let explicitChapter = null;
-  const chTail = rem.match(/\s+(?:chapter|ch\.?)\s*#?\s*(\d{1,3})\s*$/i);
-  if (chTail) {
-    explicitChapter = Math.max(1, Number.parseInt(chTail[1], 10) || 1);
-    rem = rem.slice(0, chTail.index).trim();
-  } else {
-    const chAny = rem.match(/\b(?:chapter|ch\.?)\s*#?\s*(\d{1,3})\b/i);
-    if (chAny) {
-      explicitChapter = Math.max(1, Number.parseInt(chAny[1], 10) || 1);
-      rem = `${rem.slice(0, chAny.index)} ${rem.slice(chAny.index + chAny[0].length)}`.replace(/\s{2,}/g, " ").trim();
-    }
-  }
-  rem = rem.replace(/^book\s+/i, "").replace(/^[#]+/, "").trim();
-  const numOnly = rem.match(/^(\d{1,4})$/);
-  if (numOnly) {
-    const num = Number.parseInt(numOnly[1], 10);
-    const hit = findSyllabusBookByNumber(num, books);
-    return {
-      is_number: true,
-      book_number: num,
-      book_index: hit.index,
-      matched_syllabus_id: hit.book?.id || null,
-      book_title: hit.book?.title || "",
-      author: hit.book?.author || "",
-      chapter_number: explicitChapter || 1,
-      out_of_range: !hit.book,
-      is_custom: false,
-      raw_query: String(rawText || "").trim(),
-    };
-  }
-  let parsedTitle = rem;
-  let parsedAuthor = "";
-  const byMatch = rem.match(/^(.+?)\s+by\s+(.+)$/i);
-  if (byMatch) {
-    parsedTitle = byMatch[1].trim();
-    parsedAuthor = byMatch[2].trim();
-  } else {
-    const dashMatch = rem.match(/^(.+?)\s+[—–-]\s+(.+)$/);
-    if (dashMatch && dashMatch[2].trim().split(/\s+/).length <= 5) {
-      parsedTitle = dashMatch[1].trim();
-      parsedAuthor = dashMatch[2].trim();
-    }
-  }
-  const matchedBook = matchBookInSyllabus(parsedTitle, books) || matchBookInSyllabus(rem, books);
-  if (matchedBook) {
-    const mIdx = books.findIndex((b) => b?.id === matchedBook.id);
-    return {
-      is_number: false,
-      book_number: getSyllabusBookNumber(matchedBook, mIdx >= 0 ? mIdx : 0),
-      book_index: mIdx,
-      matched_syllabus_id: matchedBook.id,
-      book_title: matchedBook.title,
-      author: matchedBook.author || parsedAuthor || "",
-      chapter_number: explicitChapter || 1,
-      out_of_range: false,
-      is_custom: false,
-      raw_query: String(rawText || "").trim(),
-    };
-  }
-  return {
-    is_number: false,
-    book_number: null,
-    book_index: -1,
-    matched_syllabus_id: null,
-    book_title: parsedTitle.replace(/^["']+|["']+$/g, "").trim().slice(0, 140),
-    author: parsedAuthor.replace(/^["']+|["']+$/g, "").trim().slice(0, 100) || "Unverified Author",
-    chapter_number: explicitChapter || 1,
-    out_of_range: false,
-    is_custom: true,
-    raw_query: String(rawText || "").trim(),
-  };
-}
-
-function formatBooksStatusReply(books = [], cur = { book_index: 0, chapter_index: 1, completed_books: [] }, todayCount = 0) {
-  if (!Array.isArray(books) || !books.length) {
-    return "Book Studio syllabus is empty. Add a book naturally or via:\nAdd book: Title | Author | ChapterCount | Domain";
-  }
-  const idx = Math.max(0, Math.min(cur.book_index || 0, books.length - 1));
-  const active = books[idx];
-  const bookNum = getSyllabusBookNumber(active, idx);
-  const chLabel = active?.chapter_count ? `Ch ${cur.chapter_index}/${active.chapter_count}` : `Ch ${cur.chapter_index}`;
-  const upcoming = books.slice(idx + 1, idx + 4).map((b, off) => {
-    const n = getSyllabusBookNumber(b, idx + 1 + off);
-    return `• #${n} "${b.title}" — ${b.author}`;
-  });
-  return [
-    "THE HIDDEN LIBRARY — BOOK STUDIO (16:9 · 180-270s · 0 Tavily)",
-    `Syllabus: ${books.length} books · Completed: ${(cur.completed_books || []).length}`,
-    `Today's Book Activity: ${todayCount} chapter(s) generated today`,
-    `Active: #${bookNum} "${active.title}" by ${active.author} — ${chLabel} [${active.lifecycle_stage || "selected"}]`,
-    ...(upcoming.length ? ["", "Next 3 upcoming:", ...upcoming] : ["", "End of syllabus reached."]),
-    "",
-    "Controls: /library · /library <book # or name> [ch N] · /skip_chapter · /skip_book · /set_book <book> [ch N] · /books · /book_log",
-  ].join("\n");
-}
-
-async function setBookCursorToTarget(env, rawQuery) {
-  const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
-  if (!books.length) return { ok: false, message: "Book Studio syllabus is empty." };
-  const parsed = parseBookCommandTarget(rawQuery, books);
-  if (!parsed) {
-    return { ok: false, message: "Usage: /set_book <book # or title> [ch <N>]" };
-  }
-  if (parsed.out_of_range) {
-    return { ok: false, message: `Book #${parsed.book_number} is out of range (1-${books.length}). Use /books to check the syllabus.` };
-  }
-  if (parsed.book_index < 0 || !parsed.matched_syllabus_id) {
-    return {
-      ok: false,
-      message: `"${parsed.book_title}" is not in the ${books.length}-book syllabus. Use /library ${parsed.raw_query} to run it on-demand without moving the queue.`,
-    };
-  }
-  const targetBook = books[parsed.book_index];
-  const chCount = Number(targetBook?.chapter_count) > 0 ? Number(targetBook.chapter_count) : null;
-  const requestedCh = Math.max(1, Number.parseInt(String(parsed.chapter_number || 1), 10) || 1);
-  const clampedCh = chCount !== null ? Math.min(requestedCh, chCount) : requestedCh;
-  const nextCur = await saveBookCursor(env, {
-    book_index: parsed.book_index,
-    chapter_index: clampedCh,
-    completed_books: cur.completed_books || [],
-  });
-  return {
-    ok: true,
-    cursor: nextCur,
-    book: targetBook,
-    book_number: getSyllabusBookNumber(targetBook, parsed.book_index),
-    chapter_clamped: chCount !== null && requestedCh > chCount,
-  };
-}
-
-async function advanceBookCursor(env, { skipBook = false } = {}) {
-  const [books, cur] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env)]);
-  if (!books.length) return { cursor: cur, activeBook: null, book_index: 0, book_number: 0, rolled: false, at_end: true };
-  const idx = Math.max(0, Math.min(cur.book_index, books.length - 1));
-  const book = books[idx];
-  const chCount = Number(book?.chapter_count) > 0 ? Number(book.chapter_count) : null;
-  const shouldRoll = skipBook || (chCount !== null && cur.chapter_index >= chCount);
-  if (shouldRoll) {
-    const completed = [...new Set([...(cur.completed_books || []), book?.id].filter(Boolean))];
-    const atEnd = idx + 1 >= books.length;
-    const nextIdx = atEnd ? books.length - 1 : idx + 1;
-    const nextBooks = books.map((b, i) => {
-      if (i === idx) return transitionBookLifecycle(b, "completed");
-      if (!atEnd && i === nextIdx && b?.lifecycle_stage === "candidate") return transitionBookLifecycle(b, "selected");
-      return b;
-    });
-    if (env?.VIDEO_DRAFTS) {
-      await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(nextBooks));
-    }
-    const nextCur = await saveBookCursor(env, { book_index: nextIdx, chapter_index: 1, completed_books: completed });
-    const nextBook = nextBooks[nextIdx] || null;
-    return {
-      cursor: nextCur,
-      activeBook: nextBook,
-      book_index: nextIdx,
-      book_number: nextBook ? getSyllabusBookNumber(nextBook, nextIdx) : 0,
-      rolled: true,
-      at_end: atEnd,
-    };
-  }
-  const nextBooks = books.map((b, i) => (i === idx && ["candidate", "selected", "mapped"].includes(b?.lifecycle_stage)
-    ? transitionBookLifecycle(b, "in_progress")
-    : b));
-  if (env?.VIDEO_DRAFTS) {
-    await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(nextBooks));
-  }
-  const nextCur = await saveBookCursor(env, { ...cur, book_index: idx, chapter_index: cur.chapter_index + 1 });
-  return {
-    cursor: nextCur,
-    activeBook: nextBooks[idx],
-    book_index: idx,
-    book_number: getSyllabusBookNumber(nextBooks[idx], idx),
-    rolled: false,
-    at_end: false,
-  };
-}
-
-function normalizeMatchToken(s) {
-  return String(s || "").toLowerCase().replace(/[^a-z0-9\s]+/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function matchBookInSyllabus(text, books = []) {
-  const normText = normalizeMatchToken(text);
-  if (!normText || !Array.isArray(books) || !books.length) return null;
-  const scored = [];
-  for (const b of books) {
-    const normTitle = normalizeMatchToken(b?.title);
-    if (!normTitle) continue;
-    // Exact full title word-boundary match (skip ultra-generic 1-word titles like "essays" unless author or explicit match)
-    if (normTitle === "essays") {
-      if (normText.includes("montaigne") && normText.includes("essays")) scored.push({ book: b, score: 100 });
-      continue;
-    }
-    if (normTitle === "influence") {
-      if (/\binfluence\b/.test(normText) && /(cialdini|book|chapter|ch\s*\d|summary|psych)/.test(normText)) {
-        scored.push({ book: b, score: 90 });
-      }
-      continue;
-    }
-    if (normTitle === "the box") {
-      if (/\bthe box\b/.test(normText) && /(levinson|container|shipping|book|chapter|ch\s*\d|summary)/.test(normText)) {
-        scored.push({ book: b, score: 92 });
-      }
-      continue;
-    }
-    if (normTitle === "the goal") {
-      if (/\bthe goal\b/.test(normText) && /(goldratt|bottleneck|theory of constraints|book|chapter|ch\s*\d|summary)/.test(normText)) {
-        scored.push({ book: b, score: 92 });
-      }
-      continue;
-    }
-    const reTitle = new RegExp(`(?:^|\\s)${normTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`);
-    if (reTitle.test(normText)) {
-      scored.push({ book: b, score: 50 + normTitle.length });
-      continue;
-    }
-    const normNoThe = normTitle.replace(/^the\s+/, "");
-    if (normNoThe.length >= 7) {
-      const reShort = new RegExp(`(?:^|\\s)${normNoThe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`);
-      if (reShort.test(normText)) {
-        scored.push({ book: b, score: 35 + normNoThe.length });
-      }
-    }
-  }
-  scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.book || null;
 }
 
 function extractVisualLookHint(text) {
@@ -2896,437 +1552,22 @@ function hasExplicitCombineIntent(text) {
   return /\b(combine|merge|connect|link|tie|mix|blend)\s+(?:it\s+|this\s+)?with\s+(?:the\s+|my\s+)?(?:active|current|today'?s|latest|previous)?\s*(?:news|draft|reel|story)\b/i.test(String(text || ""));
 }
 
-function classifyNichePrompt(text, syllabus = []) {
+function classifyNichePrompt(text) {
   const t = String(text || "").trim();
   const low = t.toLowerCase();
-  // 1. Explicit niche declarations win immediately
   if (/\b(?:automation\s+edge|the\s+automation\s+edge|niche\s*1)\b/i.test(t)) {
     return { niche: "automation_edge", explicit: true, reason: "explicit_niche_1" };
   }
   if (/\b(?:capital\s+code|the\s+capital\s+code|niche\s*2)\b/i.test(t)) {
     return { niche: "capital_code", explicit: true, reason: "explicit_niche_2" };
   }
-  if (/\b(?:hidden\s+library|the\s+hidden\s+library|niche\s*3|book\s+studio|book\s+video|book\s+chapter|book\s+summary)\b/i.test(t)) {
-    return { niche: "hidden_library", explicit: true, reason: "explicit_niche_3" };
-  }
-  // 2. Book / chapter / psychology / philosophy syllabus signals -> hidden_library
-  if (matchBookInSyllabus(t, syllabus)) {
-    return { niche: "hidden_library", explicit: false, reason: "syllabus_match" };
-  }
-  if (/\b(?:chapter\s+\d+|ch\.?\s*\d+|from\s+(?:the\s+)?book|raw\s+book\s+notes|book\s+breakdown|machiavelli|sun\s+tzu|kahneman|peter\s+thiel|charlie\s+munger|kautilya|clausewitz|stoicism|philosophy\s+of|mental\s+model|cognitive\s+bias|psychology\s+of|robert\s+greene|morgan\s+housel|benjamin\s+graham|cialdini|nietzsche|montaigne)\b/i.test(low)) {
-    return { niche: "hidden_library", explicit: false, reason: "book_psychology_signal" };
-  }
-  // 3. Economics / policy / AI business model signals -> capital_code (checked BEFORE generic 'ai'!)
   if (/\b(?:makes?\s+money|business\s+model|monetiz|revenue|margin|unit\s+economics|valuation|rbi\b|sebi\b|fed\b|sec\b|m&a\b|merger|acquisition|ipo\b|tariff|inflation|bond|yield|gdp|fiscal|monetary|policy\s+shift|interest\s+rate|capital\s+allocation|earnings|profit|crore|lakh|billion[- ]dollar|stock\s+market|wealth|pricing\s+power|economics|economy|bank\s+rate|rupee|dollar)\b/i.test(low)) {
     return { niche: "capital_code", explicit: false, reason: "capital_economics_signal" };
   }
-  // 4. AI tools / agents / workflows / automation / open-source / robotics -> automation_edge
   if (/\b(?:ai\s+tool|ai\s+agent|agentic|workflow|automate|automation|n8n|zapier|make\.com|open[- ]?source|self[- ]?host|mcp\b|prompt|coding\s+tool|copilot|cursor\b|claude\b|llm\b|api\b|cli\b|python\s+script|no[- ]?code|robotics|robot\b|local\s+model|free\s+tool|zero[- ]?cost|cloud\s+tool|browser\s+agent|voice\s+agent|saas\s+demo|productivity\s+hack)\b/i.test(low)) {
     return { niche: "automation_edge", explicit: false, reason: "automation_tool_signal" };
   }
-  // Default fallback for current-event/general prompt without explicit book cues
   return { niche: "capital_code", explicit: false, reason: "default_analytical" };
-}
-
-function shouldCheckFreeformBookRouter(text, syllabus = []) {
-  const t = String(text || "").trim();
-  if (!t || t.startsWith("/")) return false;
-  const cls = classifyNichePrompt(t, syllabus);
-  if (cls.explicit && cls.niche !== "hidden_library") return false;
-  if (cls.niche === "hidden_library") return true;
-  return false;
-}
-
-async function parseFreeformBookPrompt(env, userText, syllabus = [], currentDraft = null) {
-  const t = String(userText || "").trim();
-  const matchedBook = matchBookInSyllabus(t, syllabus);
-  const chNumMatch = t.match(/\b(?:chapter|ch\.?)\s*#?\s*(\d{1,3})\b/i);
-  const chapterNum = chNumMatch ? Number.parseInt(chNumMatch[1], 10) : null;
-  const lookOverride = extractVisualLookHint(t);
-  const langOverride = /\b(?:in\s+)?english(?:\s+only|\s+language|\s+mode)?\b/i.test(t)
-    ? "english"
-    : (/\b(?:in\s+)?hinglish\b/i.test(t) ? "hinglish" : null);
-  const explicitCombine = hasExplicitCombineIntent(t);
-
-  const isQueueCue = /\b(?:queue|add|save|bookmark)\s+(?:this\s+|the\s+)?book\b|\bto\s+(?:my\s+|the\s+)?(?:reading\s+list|book\s+queue|syllabus)\b/i.test(t)
-    && !/\b(?:draft|make|create|generate|write|summarize|explain|now|today)\b/i.test(t);
-
-  const rawPrompt = `You are the Free-Form Dual-Mode Prompt Router for Engine 1 v5.3.
-Parse the owner's casual Telegram message into STRICT JSON ONLY — no markdown, no pipe syntax required.
-
-Known Syllabus IDs (partial match ok): ${JSON.stringify((syllabus || []).slice(0, 50).map((b) => ({ id: b.id, title: b.title, author: b.author })))}
-Active draft kind (DO NOT inherit unless user explicitly asks to combine!): ${currentDraft?.content_kind || "none"}
-
-Return STRICT JSON with EXACTLY these keys:
-{
-  "intent": "draft_book_now | queue_book | tweak_active | pillar_research",
-  "niche": "hidden_library | capital_code | automation_edge",
-  "book_title": "...",
-  "author": "...",
-  "chapter_number": null,
-  "chapter_title": null,
-  "raw_context": "...",
-  "visual_look_override": "...",
-  "special_instructions": "...",
-  "language_override": null,
-  "matched_syllabus_id": null,
-  "combine_with_active_draft": false
-}
-
-Routing rules:
-- If the user asks for a book or chapter breakdown/summary/video (even right after a news draft!), set intent="draft_book_now" and combine_with_active_draft=false unless they explicitly ask to merge with the active news draft.
-- If the user only wants to add/queue a book to the syllabus without drafting now, set intent="queue_book".
-- If the user wants to tweak the active draft without switching to a new book or new news topic, set intent="tweak_active".
-- If the user asks for a news/current-event/pillar topic (NOT a book), set intent="pillar_research".
-- Preserve any pasted personal notes, excerpts, or summary text verbatim inside raw_context.
-- Extract any custom aesthetic/look/color/theme direction into visual_look_override (e.g. "dark espresso documentary look", "dossier parchment look", "light newspaper look", "slate tech diagram style", "emerald finance look").
-- Extract editorial recommendations, pacing preferences, or custom hook/CTA angles into special_instructions.
-- language_override must be "hinglish", "english", or null.
-- Never invent chapter titles not mentioned or known.
-
-User message:
-"""${t.slice(0, 3200)}"""`;
-
-  let parsed = null;
-  if (env?.GEMINI_API_KEY) {
-    try {
-      parsed = await callGeminiJson(env, rawPrompt, { mode: "fast", maxOutputTokens: 2048 });
-    } catch (err) {
-      logError("parseFreeformBookPrompt gemini fallback", err);
-    }
-  }
-
-  const allowedIntents = new Set(["draft_book_now", "queue_book", "tweak_active", "pillar_research"]);
-  const llmIntent = allowedIntents.has(parsed?.intent) ? parsed.intent : null;
-  const fallbackIntent = matchedBook || chNumMatch
-    ? (isQueueCue ? "queue_book" : "draft_book_now")
-    : "pillar_research";
-  const intent = llmIntent || fallbackIntent;
-
-  // Deterministic syllabus re-match & combine safety lock
-  const bookTitle = String(parsed?.book_title || matchedBook?.title || "").trim().slice(0, 160);
-  const reMatched = (parsed?.matched_syllabus_id
-    ? (syllabus || []).find((b) => b.id === parsed.matched_syllabus_id)
-    : null)
-    || matchedBook
-    || (bookTitle ? matchBookInSyllabus(bookTitle, syllabus) : null);
-
-  const author = String(parsed?.author || reMatched?.author || "").trim().slice(0, 120);
-  const parsedCh = Number.isFinite(Number(parsed?.chapter_number)) && Number(parsed?.chapter_number) > 0
-    ? Number.parseInt(String(parsed.chapter_number), 10)
-    : chapterNum;
-  const parsedChTitle = typeof parsed?.chapter_title === "string" && parsed.chapter_title.trim()
-    ? parsed.chapter_title.trim().slice(0, 160)
-    : null;
-  const resolvedLang = ["hinglish", "english"].includes(String(parsed?.language_override || "").toLowerCase())
-    ? String(parsed.language_override).toLowerCase()
-    : langOverride;
-
-  // Keep pasted context if LLM left it empty and prompt is substantive (>140 chars or multiline)
-  let rawContext = String(parsed?.raw_context || "").trim().slice(0, 3200);
-  if (!rawContext && (t.length > 140 || t.includes("\n"))) {
-    rawContext = t.slice(0, 3200);
-  }
-  const visualLookOverride = String(parsed?.visual_look_override || lookOverride || "").trim().slice(0, 180);
-  const specialInstructions = String(parsed?.special_instructions || "").trim().slice(0, 1200);
-
-  return {
-    intent,
-    book_title: reMatched?.title || bookTitle,
-    author: reMatched?.author || author,
-    chapter_number: parsedCh,
-    chapter_title: parsedChTitle,
-    raw_context: rawContext,
-    visual_look_override: visualLookOverride,
-    special_instructions: specialInstructions,
-    language_override: resolvedLang,
-    matched_syllabus_id: reMatched?.id || null,
-    // HARD ISOLATION GUARD: only true when user text explicitly requested merging with active draft!
-    combine_with_active_draft: Boolean(explicitCombine),
-  };
-}
-
-async function dispatchBookChapterJob(env, origin, {
-  book,
-  chapterNumber = 1,
-  chapterTitle = null,
-  rawContext = "",
-  visualLookOverride = "",
-  specialInstructions = "",
-  languageOverride = null,
-  combineWithActiveDraft = false,
-  activeDraftContext = null,
-  isScheduled = false,
-  advancesCursor = false,
-  cursorAlreadyAdvanced = false,
-  triggerSource = "extra_syllabus_chapter",
-  forceWebLookup = false,
-  tavilyCreditsBudget = 0,
-} = {}) {
-  let masterMap = null;
-  if (!book?.is_custom_book && env?.VIDEO_DRAFTS) {
-    try {
-      const rawMap = await env.VIDEO_DRAFTS.get(`book_master_map:${book.id}`);
-      masterMap = rawMap ? JSON.parse(rawMap) : null;
-    } catch { masterMap = null; }
-  }
-
-  const pat = trimEnv(env.GITHUB_PAT);
-  const owner = encodeURIComponent(trimEnv(env.GITHUB_OWNER));
-  const repo = encodeURIComponent(trimEnv(env.GITHUB_REPO));
-  if (!pat || !owner || !repo) {
-    return { ok: false, message: "Book Studio requires GitHub Actions bindings (GITHUB_PAT/OWNER/REPO)." };
-  }
-
-  const resolvedTheme = visualLookOverride
-    ? resolveVisualTheme(visualLookOverride, 2)
-    : getDefaultBookTheme(book);
-  const resolvedLang = languageOverride === "english" ? "english" : DEFAULT_LANGUAGE;
-  const [personaMem, visualHist] = await Promise.all([
-    loadPersonaMemory(env, "hidden_library"),
-    loadVisualHistory(env, "hidden_library"),
-  ]);
-  const jobId = `bk_${formatIstDateKey()}_${crypto.randomUUID().slice(0, 6)}`;
-
-  const jobObj = {
-    job_id: jobId,
-    mode: "book_chapter",
-    creation_mode: "book_chapter",
-    content_kind: "book_chapter",
-    niche: "hidden_library",
-    aspect: "16:9",
-    resolution: "1920x1080",
-    pillar_id: null,
-    persona_profile: getNichePersona("hidden_library"),
-    persona_memory: personaMem,
-    visual_history: visualHist,
-    format_archetype: selectFormatArchetype("hidden_library", personaMem),
-    book,
-    is_custom_book: Boolean(book?.is_custom_book),
-    advances_cursor: Boolean(advancesCursor),
-    cursor_already_advanced: Boolean(cursorAlreadyAdvanced),
-    trigger_source: String(triggerSource || "extra_syllabus_chapter"),
-    force_web_lookup: Boolean(forceWebLookup),
-    tavily_credits_budget: Math.max(0, Number(tavilyCreditsBudget) || 0),
-    target_duration_sec: { min: 180, max: 270, hard_cap: 285 },
-    target_words: { min: 420, max: 650 },
-    target_scenes: { min: 8, max: 12 },
-    chapter_number: Math.max(1, Number(chapterNumber) || 1),
-    chapter_title: chapterTitle || null,
-    book_master_map: masterMap,
-    raw_context: String(rawContext || "").slice(0, 3200),
-    visual_look_override: String(visualLookOverride || "").slice(0, 180),
-    resolved_theme: resolvedTheme,
-    special_instructions: String(specialInstructions || "").slice(0, 1200),
-    language: resolvedLang,
-    language_override: languageOverride || null,
-    combine_with_active_draft: Boolean(combineWithActiveDraft),
-    // STRICT ISOLATION: never attach daytime news draft unless explicitly requested!
-    active_draft_context: combineWithActiveDraft && activeDraftContext ? activeDraftContext : null,
-    is_scheduled: Boolean(isScheduled),
-    worker_origin: origin || "https://video.peacefulife0.workers.dev",
-  };
-
-  const payload = {
-    event_type: "research_reel",
-    client_payload: { job: jobObj },
-  };
-  const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/dispatches`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${pat}`,
-      accept: "application/vnd.github+json",
-      "content-type": "application/json",
-      "user-agent": "ai-video-engine1-worker",
-      "x-github-api-version": "2022-11-28",
-    },
-    body: JSON.stringify(payload),
-  });
-  if (resp.status !== 204) {
-    return { ok: false, message: `Book Studio dispatch failed (HTTP ${resp.status}).` };
-  }
-  await appendBookDailyLog(env, {
-    book_number: book?.is_custom_book ? null : (book?.reading_sequence || null),
-    book_id: book?.id || "",
-    book_title: book?.title || "Untitled Book",
-    author: book?.author || "Unverified Author",
-    chapter_number: jobObj.chapter_number,
-    trigger_source: jobObj.trigger_source,
-    aspect: "16:9",
-    status: "dispatched",
-    news_id: "",
-  });
-  return {
-    ok: true,
-    job_id: jobId,
-    mode: "book_chapter",
-    aspect: "16:9",
-    tavily_credits_budget: jobObj.tavily_credits_budget,
-    advances_cursor: jobObj.advances_cursor,
-    cursor_already_advanced: jobObj.cursor_already_advanced,
-    trigger_source: jobObj.trigger_source,
-    is_custom_book: jobObj.is_custom_book,
-    book_id: book.id,
-    book_number: book.is_custom_book ? null : (book.reading_sequence || null),
-    title: book.title,
-    author: book.author,
-    domain: book.domain,
-    chapter_number: jobObj.chapter_number,
-    chapter_title: jobObj.chapter_title,
-    resolved_theme: resolvedTheme,
-    language: resolvedLang,
-    target_duration_sec: jobObj.target_duration_sec,
-    status: resp.status,
-  };
-}
-
-async function startNextBookChapterJob(env, origin, {
-  overrideChapter = null,
-  isScheduled = true,
-  triggerSource = null,
-} = {}) {
-  const [books, cur] = await Promise.all([
-    loadBookSyllabus(env),
-    loadBookCursor(env),
-  ]);
-  if (!books.length) {
-    return {
-      ok: false,
-      message:
-        "9:00 PM Book Studio paused: book syllabus has no queued books.\n" +
-        "Send any book prompt naturally or use:\nAdd book: Title | Author | ChapterCount | Domain",
-    };
-  }
-  const safeIdx = Math.max(0, Math.min(cur.book_index, books.length - 1));
-  const book = books[safeIdx];
-  const chapterNumber = overrideChapter || cur.chapter_index || 1;
-  const effTrigger = triggerSource || (isScheduled ? "scheduled_9pm" : "extra_syllabus_chapter");
-  // Part 7: Single-source cursor advancement — NEVER advance on dispatch so failed jobs never skip chapters!
-  return dispatchBookChapterJob(env, origin, {
-    book,
-    chapterNumber,
-    isScheduled,
-    advancesCursor: true,
-    cursorAlreadyAdvanced: false,
-    triggerSource: effTrigger,
-    forceWebLookup: false,
-    tavilyCreditsBudget: 0,
-  });
-}
-
-async function startOnDemandBookChapterJob(env, origin, parsed, currentDraft = null, { mutateSyllabus = false, advancesCursor = false } = {}) {
-  const books = await loadBookSyllabus(env);
-  if (parsed?.out_of_range) {
-    return {
-      ok: false,
-      message: `Book #${parsed.book_number} is out of range (1-${books.length}). Use /books to view the syllabus.`,
-    };
-  }
-  let targetBook = null;
-  if (parsed?.book_number) {
-    const numHit = findSyllabusBookByNumber(parsed.book_number, books);
-    if (!numHit.book) {
-      return {
-        ok: false,
-        message: `Book #${parsed.book_number} is out of range (1-${books.length}). Use /books to view the syllabus.`,
-      };
-    }
-    targetBook = numHit.book;
-  }
-  if (!targetBook && parsed?.matched_syllabus_id) {
-    targetBook = books.find((b) => b.id === parsed.matched_syllabus_id) || null;
-  }
-  if (!targetBook && parsed?.book_title) {
-    targetBook = matchBookInSyllabus(parsed.book_title, books);
-  }
-  if (!targetBook) {
-    const cleanTitle = String(parsed?.book_title || "Untitled Book").trim().slice(0, 140);
-    const cleanAuthor = String(parsed?.author || "Unverified Author").trim().slice(0, 100);
-    const slug = `custom_${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "book"}_${crypto.randomUUID().slice(0, 4)}`;
-    targetBook = {
-      id: slug,
-      reading_sequence: mutateSyllabus ? (books.length + 1) : null,
-      title: cleanTitle,
-      author: cleanAuthor,
-      edition: null,
-      domain: BOOK_DOMAINS[5] || BOOK_DOMAINS[0],
-      default_theme: extractVisualLookHint(parsed?.visual_look_override) || "mindset_agency",
-      priority: 1,
-      difficulty: "intermediate",
-      prerequisites: [],
-      learning_objectives: [],
-      chapter_count: null,
-      chapters: parsed?.chapter_number && parsed?.chapter_title
-        ? [{ number: parsed.chapter_number, title: parsed.chapter_title, key_concepts: [] }]
-        : [],
-      lifecycle_stage: "selected",
-      selection_status: "selected",
-      is_custom_book: !mutateSyllabus,
-    };
-    if (mutateSyllabus) {
-      books.push(targetBook);
-      if (env?.VIDEO_DRAFTS) {
-        await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(books));
-      }
-    }
-  } else if (mutateSyllabus && targetBook.lifecycle_stage === "candidate") {
-    targetBook = await updateBookInSyllabus(env, targetBook.id, (b) => transitionBookLifecycle(b, "selected")) || targetBook;
-  }
-
-  const activeNewsCtx = parsed?.combine_with_active_draft && currentDraft
-    ? {
-      news_id: currentDraft.news_id,
-      headline: currentDraft.editorial?.headline || "",
-      summary: String(currentDraft.editorial?.summary || "").slice(0, 500),
-    }
-    : null;
-
-  return dispatchBookChapterJob(env, origin, {
-    book: targetBook,
-    chapterNumber: Math.max(1, Number(parsed?.chapter_number) || 1),
-    chapterTitle: parsed?.chapter_title || null,
-    rawContext: parsed?.raw_context || "",
-    visualLookOverride: parsed?.visual_look_override || "",
-    specialInstructions: parsed?.special_instructions || "",
-    languageOverride: parsed?.language_override || null,
-    combineWithActiveDraft: Boolean(parsed?.combine_with_active_draft),
-    activeDraftContext: activeNewsCtx,
-    isScheduled: false,
-    advancesCursor: Boolean(advancesCursor),
-    triggerSource: "specific_book_demand",
-    forceWebLookup: false,
-    tavilyCreditsBudget: 0,
-  });
-}
-
-function parseAddBookCommand(text) {
-  const m = String(text || "").trim().match(/^(?:\/add_book|add\s+book)\s*[:\s]+(.+)$/i);
-  if (!m) return null;
-  const parts = m[1].split("|").map((x) => x.trim()).filter(Boolean);
-  if (parts.length < 2) return null;
-  const title = parts[0].slice(0, 140);
-  const author = parts[1].slice(0, 100);
-  const chParsed = parts[2] ? Number.parseInt(parts[2], 10) : NaN;
-  const chapterCount = Number.isFinite(chParsed) && chParsed > 0 ? Math.min(80, chParsed) : null;
-  const domain = matchDomainLabel(parts[3] || "");
-  const slug = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28)}_${crypto.randomUUID().slice(0, 4)}`;
-  return {
-    id: slug,
-    reading_sequence: 1,
-    title,
-    author,
-    edition: null,
-    domain,
-    default_theme: BOOK_DEFAULT_THEME_BY_DOMAIN[domain] || "mindset_agency",
-    priority: 1,
-    difficulty: "intermediate",
-    prerequisites: [],
-    learning_objectives: [],
-    chapter_count: chapterCount,
-    chapters: [],
-    lifecycle_stage: "selected",
-    selection_status: "selected",
-  };
 }
 
 function pillarForUtcHour(utcHour) {
@@ -3555,7 +1796,6 @@ function summarizePerfLog(log) {
   const byNiche = {
     automation_edge: { count: 0, views: 0, saves: 0, shares: 0, score_sum: 0, avg_score: 0 },
     capital_code: { count: 0, views: 0, saves: 0, shares: 0, score_sum: 0, avg_score: 0 },
-    hidden_library: { count: 0, views: 0, saves: 0, shares: 0, score_sum: 0, avg_score: 0 },
   };
   let best = log[0];
   for (const e of log) {
@@ -3564,13 +1804,13 @@ function summarizePerfLog(log) {
       const prev = byTheme.get(e.visual_theme) || { sum: 0, n: 0 };
       byTheme.set(e.visual_theme, { sum: prev.sum + (e.score || 0), n: prev.n + 1 });
     }
-    if ([1, 2, 3].includes(Number(e.pillar_id))) {
+    if ([1, 2].includes(Number(e.pillar_id))) {
       const prev = byPillar.get(e.pillar_id) || { sum: 0, n: 0 };
       byPillar.set(e.pillar_id, { sum: prev.sum + (e.score || 0), n: prev.n + 1 });
     }
     const nk = NICHES[e.niche]
       ? e.niche
-      : (Number(e.pillar_id) === 1 ? "automation_edge" : (Number(e.pillar_id) === 2 ? "capital_code" : (Number(e.pillar_id) === 3 ? "hidden_library" : null)));
+      : (Number(e.pillar_id) === 1 ? "automation_edge" : (Number(e.pillar_id) === 2 ? "capital_code" : null));
     if (nk && byNiche[nk]) {
       byNiche[nk].count += 1;
       byNiche[nk].views += Number(e.views) || 0;
@@ -3644,34 +1884,11 @@ function maybeGithubPatExpiryWarning(nowDate = new Date()) {
 function detectOnDemandNicheCommand(userText) {
   const t = String(userText || "").trim();
   if (!t) return null;
-  // Direct slash commands: /automation <topic>, /capital <topic>, /library [book/ch | reel <topic>]
-  const slash = t.match(/^\/(automation|capital|library)(?:@\w+)?(?:\s+([\s\S]+))?$/i);
+  // Direct slash commands: /automation <topic>, /capital <topic>
+  const slash = t.match(/^\/(automation|capital)(?:@\w+)?(?:\s+([\s\S]+))?$/i);
   if (slash) {
     const key = slash[1].toLowerCase();
     const topic = (slash[2] || "").trim();
-    if (key === "library") {
-      if (/^skip\s+chapter$/i.test(topic)) return { type: "SKIP_CHAPTER" };
-      if (/^skip\s+book$/i.test(topic)) return { type: "SKIP_BOOK" };
-      if (/^(?:status|progress|list)$/i.test(topic)) return { type: "BOOKS_STATUS" };
-      const libSet = topic.match(/^set\s+([\s\S]+)$/i);
-      if (libSet) return { type: "SET_BOOK", query: libSet[1].trim() };
-      // Only route /library to MODE: topic (9:16) when user explicitly includes `reel` or `9:16`
-      const wantReel = /\b(?:9\s*:\s*16|reel)\b/i.test(topic);
-      const cleanTopic = wantReel
-        ? topic.replace(/\b(?:9\s*:\s*16|reel)\b/gi, "").replace(/\s{2,}/g, " ").trim()
-        : topic;
-      return {
-        type: "ON_DEMAND_NICHE",
-        niche: "hidden_library",
-        topic: cleanTopic,
-        force_reel: wantReel,
-        content_kind: wantReel ? "reel" : "book_chapter",
-        mode: wantReel ? "topic" : "book_chapter",
-        aspect: wantReel ? "9:16" : "16:9",
-        tavily_credits_budget: wantReel ? 3 : 0,
-        source: "slash",
-      };
-    }
     const nicheId = key === "automation" ? "automation_edge" : "capital_code";
     return {
       type: "ON_DEMAND_NICHE",
@@ -3685,23 +1902,23 @@ function detectOnDemandNicheCommand(userText) {
     };
   }
   // Natural-language niche routing ("Make a Capital Code reel on...", "Automation Edge video on...", "Hidden Library video on...")
-  const nl = t.match(/\b(?:make|create|draft|research|do|write|build)?\s*(?:a|an|the)?\s*(automation\s*edge|capital\s*code|hidden\s*library)\s*(?:reel|video|short|chapter|episode|deep[\s-]*dive)?\s*(?:on|about|for|covering|explaining|:)?\s*([\s\S]+)?$/i);
+  const nl = t.match(/\b(?:make|create|draft|research|do|write|build)?\s*(?:a|an|the)?\s*(automation\s*edge|capital\s*code)\s*(?:reel|video|short|chapter|episode|deep[\s-]*dive)?\s*(?:on|about|for|covering|explaining|:)?\s*([\s\S]+)?$/i);
   if (nl) {
     const rawNiche = nl[1].toLowerCase().replace(/\s+/g, "_");
     const nicheId = NICHES[rawNiche] ? rawNiche : null;
     if (nicheId) {
       const rawTopic = String(nl[2] || "").trim();
       if (rawTopic.length >= 2) {
-        const wantReel = nicheId === "hidden_library" && /\b(?:9\s*:\s*16|reel)\b/i.test(t);
+        const wantReel = false;
         return {
           type: "ON_DEMAND_NICHE",
           niche: nicheId,
           topic: rawTopic,
           force_reel: wantReel,
           content_kind: wantReel ? "reel" : NICHES[nicheId].content_kind,
-          mode: wantReel ? "topic" : (nicheId === "hidden_library" ? "book_chapter" : "topic"),
+          mode: "topic",
           aspect: wantReel ? "9:16" : NICHES[nicheId].aspect,
-          tavily_credits_budget: nicheId === "hidden_library" && !wantReel ? 0 : 3,
+          tavily_credits_budget: 3,
           source: "natural",
         };
       }
@@ -3720,27 +1937,15 @@ function quickCommandMatch(userText) {
   if (/^\/?undo$/i.test(t)) return { type: "UNDO" };
   if (/^\/?(?:research|research\s+now)$/i.test(t)) return { type: "RESEARCH_NOW" };
   if (/^\/?generate$/i.test(t)) return { type: "APPROVE_VIDEO" };
-  if (/^(?:\/books(?:@\w+)?|\/?book[_\s]+progress|\/?book[_\s]+status|\/?library[_\s]+status|show\s+books|which\s+book(?:\s+is\s+(?:next|active))?|what\s+book\s+am\s+i\s+on)\??$/i.test(t)) return { type: "BOOKS_STATUS" };
-  const bookLogMatch = t.match(/^\/?book[_\s]+log(?:@\w+)?(?:\s+(\d{4}-\d{2}-\d{2}))?$/i);
-  if (bookLogMatch) return { type: "BOOK_LOG", date_ist: bookLogMatch[1] || "" };
   if (/^\/slots(?:@\w+)?$/i.test(t)) return { type: "SLOTS_STATUS" };
   const runSlotSlash = t.match(/^\/run[_\s]+slot(?:@\w+)?\s+([a-z0-9_]+)$/i);
   if (runSlotSlash) return { type: "RUN_SLOT", slot_hint: runSlotSlash[1] };
-  const runSlotNat = t.match(/^run\s+(?:today'?s\s+)?(9\s*am|3\s*pm|9\s*pm|automation(?:\s+edge)?|capital(?:\s+code)?|hidden\s+library|library)\s+slot(?:\s+(?:now|early))?$/i);
+  const runSlotNat = t.match(/^run\s+(?:today'?s\s+)?(9\s*am|3\s*pm|9\s*pm|automation(?:\s+edge)?|capital(?:\s+code)?|capital)\s+slot(?:\s+(?:now|early))?$/i);
   if (runSlotNat) return { type: "RUN_SLOT", slot_hint: runSlotNat[1] };
   const cancelSlotSlash = t.match(/^\/cancel[_\s]+slot(?:@\w+)?\s+([a-z0-9_]+)$/i);
   if (cancelSlotSlash) return { type: "CANCEL_SLOT", slot_hint: cancelSlotSlash[1] };
   const uncancelSlotSlash = t.match(/^\/uncancel[_\s]+slot(?:@\w+)?\s+([a-z0-9_]+)$/i);
   if (uncancelSlotSlash) return { type: "UNCANCEL_SLOT", slot_hint: uncancelSlotSlash[1] };
-  if (/^(?:\/skip_chapter(?:@\w+)?|skip\s+(?:this\s+|current\s+)?chapter)$/i.test(t)) return { type: "SKIP_CHAPTER" };
-  if (/^(?:\/skip_book(?:@\w+)?|skip\s+(?:this\s+|current\s+)?book|move\s+to\s+next\s+book)$/i.test(t)) return { type: "SKIP_BOOK" };
-  const setBookMatch = t.match(/^(?:\/set_book(?:@\w+)?|(?:set|switch|jump|move)\s+book(?:\s+to)?)\s+([\s\S]+)$/i);
-  if (setBookMatch) return { type: "SET_BOOK", query: setBookMatch[1].trim() };
-  if (/^\/?next[_\s]+chapter$/i.test(t)) return { type: "NEXT_CHAPTER" };
-  if (/^\/?repeat[_\s]+chapter$/i.test(t)) return { type: "REPEAT_CHAPTER" };
-  if (/^\/?next[_\s]+book$/i.test(t)) return { type: "NEXT_BOOK" };
-  const addBook = parseAddBookCommand(t);
-  if (addBook) return { type: "ADD_BOOK", book: addBook };
   if (/^\/?theme$/i.test(t)) return { type: "THEME_MENU" };
   if (/^\/?hinglish$/i.test(t)) return { type: "SWITCH_LANG", language: "hinglish" };
   if (/^\/?english$/i.test(t)) return { type: "SWITCH_LANG", language: "english" };
@@ -3754,7 +1959,7 @@ function quickCommandMatch(userText) {
   if (patchCmd) return { type: "PATCH_TWEAK", ...patchCmd };
   if (/^(?:\/skip_pillar|skip|next\s+pillar|next\s+topic|skip\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: 1 };
   if (/^(?:go\s+back|back|previous\s+pillar|prev\s+pillar)$/i.test(t)) return { type: "CURSOR_SHIFT", delta: -1 };
-  const jumpMatch = lower.match(/\b(?:jump|reset|switch|set)\s+(?:queue\s+|cursor\s+)?(?:to\s+)?pillar\s*([1-3])\b/);
+  const jumpMatch = lower.match(/\b(?:jump|reset|switch|set)\s+(?:queue\s+|cursor\s+)?(?:to\s+)?pillar\s*([1-2])\b/);
   if (jumpMatch) return { type: "CURSOR_JUMP", pillar_id: Number.parseInt(jumpMatch[1], 10) };
   if (/^(?:\/reset_queue|reset(?:\s+queue|\s+cursor)?)$/i.test(t)) return { type: "CURSOR_JUMP", pillar_id: 1 };
   if (isExplicitVideoApproval(t) && t.length < 60) return { type: "APPROVE_VIDEO" };
@@ -3786,24 +1991,8 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
       );
       return;
     }
-    // Single idempotent approval-gated cursor progression for active-syllabus Book Studio episodes ONLY.
-    const curRes = await advanceBookCursorOnceForDraft(env, currentDraft);
-    const bookNote = curRes.note ? `\n${curRes.note}` : "";
-    if (currentDraft.content_kind === "book_chapter") {
-      await appendBookDailyLog(env, {
-        book_number: currentDraft.is_custom_book ? null : (currentDraft.reading_sequence || null),
-        book_id: currentDraft.book_id || "",
-        book_title: currentDraft.book_title || "Book",
-        author: currentDraft.book_author || "Author",
-        chapter_number: currentDraft.chapter_number || 1,
-        trigger_source: currentDraft.trigger_source || (currentDraft.advances_cursor ? "scheduled_9pm" : "specific_book_demand"),
-        aspect: "16:9",
-        status: "approved",
-        news_id: currentDraft.news_id || "",
-      });
-    }
     await answer("Approval confirmed.");
-    await sendTelegramText(env, `Marked approved (${currentDraft.news_id} v${curVer}).${bookNote} Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.`);
+    await sendTelegramText(env, `Marked approved (${currentDraft.news_id} v${curVer}). Reply 'Generate video' only if you want a fresh render, or use /stats latest <views> <saves> <shares> after posting.`);
     return;
   }
   if (data.startsWith("tweak:")) {
@@ -3842,16 +2031,6 @@ async function handleCallbackQuery(callbackQuery, env, origin) {
     }
     const nObj = NICHES[nicheId];
     await answer(`Starting ${nObj.name}`);
-    if (nicheId === "hidden_library") {
-      const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
-      await sendTelegramText(
-        env,
-        res.ok
-          ? `Book Studio (16:9 · 180-270s · 0 Tavily): drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number}...`
-          : res.message,
-      );
-      return;
-    }
     const personaMem = await loadPersonaMemory(env, nicheId);
     await startResearchJob(env, {
       creation_mode: nObj.content_kind === "book_chapter" ? "book_chapter" : "pillar",
@@ -3923,10 +2102,8 @@ async function handleTelegramUpdate(update, env, origin) {
         "Schedule:\n" +
         "• 9:00 AM IST -> THE AUTOMATION EDGE (9:16 · infra_tech)\n" +
         "• 3:00 PM IST -> THE CAPITAL CODE (9:16 · markets_capital)\n" +
-        "• 9:00 PM IST -> THE HIDDEN LIBRARY (16:9 Book Studio · 180-270s masterclass)\n\n" +
         `Default language: ${DEFAULT_LANGUAGE} (/hinglish or /english · Chai-Tapri Plain Hinglish)\n` +
-        "On-demand niches: /automation <topic> · /capital <topic> · /library [book # or name] [ch N] · /library reel <topic>\n" +
-        "Book controls: /books · /skip_chapter · /skip_book · /set_book <book> [ch N]\n" +
+        "On-demand niches: /automation <topic> · /capital <topic>\n" +
         "Themes: /theme (editorial_news · infra_tech · markets_capital · policy_power · mindset_agency)\n\n" +
         "Just type any natural prompt — auto-routes to the exact niche with strict isolation!\n" +
         "Controls: /research · /generate · /undo · /stats · /stats latest 1200 45 18 · /status", {
@@ -3934,7 +2111,6 @@ async function handleTelegramUpdate(update, env, origin) {
             inline_keyboard: [[
               { text: "Automation Edge", callback_data: "niche_run:automation_edge" },
               { text: "Capital Code", callback_data: "niche_run:capital_code" },
-              { text: "Hidden Library", callback_data: "niche_run:hidden_library" },
             ]],
           },
         });
@@ -3944,36 +2120,9 @@ async function handleTelegramUpdate(update, env, origin) {
     if (direct?.type === "ON_DEMAND_NICHE") {
       const nObj = NICHES[direct.niche] || NICHES.automation_edge;
       const personaMem = await loadPersonaMemory(env, nObj.id);
-      if (nObj.id === "hidden_library" && !direct.force_reel) {
-        if (!direct.topic) {
-          const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
-          await sendTelegramText(
-            env,
-            res.ok
-              ? `Hidden Library Book Studio (16:9 · 180-270s · 0 Tavily): drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number}...`
-              : res.message,
-          );
-          return;
-        }
-        const syllabusList = await loadBookSyllabus(env);
-        const parsedRef = parseBookCommandTarget(direct.topic, syllabusList);
-        const rawCurDraft = await env.VIDEO_DRAFTS.get("current_draft");
-        const curDraftObj = rawCurDraft ? (() => { try { return JSON.parse(rawCurDraft); } catch { return null; } })() : null;
-        const res = await startOnDemandBookChapterJob(env, origin, parsedRef, curDraftObj, {
-          mutateSyllabus: false,
-          advancesCursor: false,
-        });
-        await sendTelegramText(
-          env,
-          res.ok
-            ? `Book Studio on-demand (16:9 · 180-270s · 0 Tavily · cursor untouched):\n"${res.title}" by ${res.author} — Ch ${res.chapter_number}${res.is_custom_book ? " (custom book outside syllabus)" : ""}`
-            : res.message,
-        );
-        return;
-      }
       await sendTelegramText(
         env,
-        `On-demand ${nObj.name} started (${nObj.persona_name} · ${direct.force_reel ? "9:16 Reel" : nObj.aspect} · isolated persona memory)...`,
+        `On-demand ${nObj.name} started (${nObj.persona_name} · ${nObj.aspect} · isolated persona memory)...`,
       );
       await startResearchJob(env, {
         creation_mode: direct.topic ? "topic" : "pillar",
@@ -4018,28 +2167,6 @@ async function handleTelegramUpdate(update, env, origin) {
       return;
     }
 
-    if (direct?.type === "ADD_BOOK") {
-      const books = await loadBookSyllabus(env);
-      const nextBook = { ...direct.book, reading_sequence: books.length + 1 };
-      books.push(nextBook);
-      await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(books));
-      const chTxt = nextBook.chapter_count ? `${nextBook.chapter_count} chapters` : "TOC unverified";
-      await sendTelegramText(env, `Book queued (#${books.length}): "${nextBook.title}" by ${nextBook.author} (${chTxt} · ${nextBook.domain}). Use /next_chapter or wait for 9 PM IST.`);
-      return;
-    }
-
-    if (direct?.type === "BOOKS_STATUS" || direct?.type === "BOOK_PROGRESS") {
-      const [books, cur, todayLog] = await Promise.all([loadBookSyllabus(env), loadBookCursor(env), loadBookDailyLog(env)]);
-      await sendTelegramText(env, formatBooksStatusReply(books, cur, todayLog.chapters_today_count));
-      return;
-    }
-
-    if (direct?.type === "BOOK_LOG") {
-      const dateIst = direct.date_ist || formatIstDateKey();
-      await sendTelegramText(env, await formatBookLogReply(env, dateIst));
-      return;
-    }
-
     if (direct?.type === "SLOTS_STATUS") {
       await sendTelegramText(env, await formatSlotsStatusReply(env));
       return;
@@ -4048,7 +2175,7 @@ async function handleTelegramUpdate(update, env, origin) {
     if (direct?.type === "CANCEL_SLOT") {
       const def = resolveSlotDef(direct.slot_hint);
       if (!def) {
-        await sendTelegramText(env, "Usage: /cancel_slot <9am|3pm|9pm>");
+        await sendTelegramText(env, "Usage: /cancel_slot <9am|3pm>");
         return;
       }
       const dateIst = formatIstDateKey();
@@ -4065,7 +2192,7 @@ async function handleTelegramUpdate(update, env, origin) {
     if (direct?.type === "UNCANCEL_SLOT") {
       const def = resolveSlotDef(direct.slot_hint);
       if (!def) {
-        await sendTelegramText(env, "Usage: /uncancel_slot <9am|3pm|9pm>");
+        await sendTelegramText(env, "Usage: /uncancel_slot <9am|3pm>");
         return;
       }
       const dateIst = formatIstDateKey();
@@ -4077,23 +2204,12 @@ async function handleTelegramUpdate(update, env, origin) {
     if (direct?.type === "RUN_SLOT") {
       const def = resolveSlotDef(direct.slot_hint);
       if (!def) {
-        await sendTelegramText(env, "Usage: /run_slot <9am|3pm|9pm|automation|capital|library>");
+        await sendTelegramText(env, "Usage: /run_slot <9am|3pm|automation|capital>");
         return;
       }
       const dateIst = formatIstDateKey();
       let jobId = `${dateIst}_${def.slot_id}_early`;
-      if (def.niche === "hidden_library") {
-        // Part 7: cursor advances strictly once on confirmed approval, never on dispatch!
-        const res = await startNextBookChapterJob(env, origin, {
-          isScheduled: false,
-          triggerSource: "early_slot_9pm",
-        });
-        if (!res.ok) {
-          await sendTelegramText(env, res.message);
-          return;
-        }
-        jobId = res.job_id || jobId;
-      } else {
+      {
         const jobRes = await startResearchJob(env, {
           creation_mode: "niche",
           niche: def.niche,
@@ -4124,118 +2240,6 @@ async function handleTelegramUpdate(update, env, origin) {
       return;
     }
 
-    if (direct?.type === "SKIP_CHAPTER") {
-      const adv = await advanceBookCursor(env, { skipBook: false });
-      if (!adv.activeBook) {
-        await sendTelegramText(env, "Book Studio syllabus is empty.");
-        return;
-      }
-      const chLbl = adv.activeBook.chapter_count ? `Ch ${adv.cursor.chapter_index}/${adv.activeBook.chapter_count}` : `Ch ${adv.cursor.chapter_index}`;
-      const prefix = adv.at_end
-        ? "Already at end of syllabus — active:"
-        : (adv.rolled ? "Chapter complete — rolled to next book:" : "Skipped chapter — now active:");
-      await sendTelegramText(env, `${prefix}\n#${adv.book_number} "${adv.activeBook.title}" by ${adv.activeBook.author} — ${chLbl}. Send /library to draft.`);
-      return;
-    }
-
-    if (direct?.type === "SET_BOOK") {
-      const setRes = await setBookCursorToTarget(env, direct.query || "");
-      if (!setRes.ok) {
-        await sendTelegramText(env, setRes.message);
-        return;
-      }
-      const chLbl = setRes.book.chapter_count ? `Ch ${setRes.cursor.chapter_index}/${setRes.book.chapter_count}` : `Ch ${setRes.cursor.chapter_index}`;
-      const clampNote = setRes.chapter_clamped ? " (clamped to book chapter count)" : "";
-      await sendTelegramText(
-        env,
-        `Syllabus cursor updated:\n#${setRes.book_number} "${setRes.book.title}" by ${setRes.book.author} — ${chLbl}${clampNote}.\nSend /library to draft now.`,
-      );
-      return;
-    }
-
-    if (direct?.type === "NEXT_CHAPTER") {
-      const res = await startNextBookChapterJob(env, origin, { isScheduled: false });
-      await sendTelegramText(env, res.ok ? `Drafting "${res.title}" by ${res.author} — Ch ${res.chapter_number} (16:9 · 180-270s masterclass · 0 Tavily)...` : res.message);
-      return;
-    }
-
-    if (direct?.type === "REPEAT_CHAPTER") {
-      // Part 7: Re-draft the most recently drafted/current book chapter with advances_cursor: false!
-      const [rawCurDraft, rawLastBook] = env.VIDEO_DRAFTS
-        ? await Promise.all([env.VIDEO_DRAFTS.get("current_draft"), env.VIDEO_DRAFTS.get("last_book_draft")])
-        : [null, null];
-      const curDraftObj = rawCurDraft ? (() => { try { return JSON.parse(rawCurDraft); } catch { return null; } })() : null;
-      const lastBook = (rawLastBook ? (() => { try { return JSON.parse(rawLastBook); } catch { return null; } })() : null)
-        || (curDraftObj?.content_kind === "book_chapter" ? curDraftObj : null);
-      if (lastBook && (lastBook.book_title || lastBook.book_id)) {
-        const books = await loadBookSyllabus(env);
-        const targetBook = books.find((b) => b.id === lastBook.book_id) || {
-          id: lastBook.book_id || "repeat_book",
-          reading_sequence: lastBook.reading_sequence || null,
-          title: lastBook.book_title || "Untitled Book",
-          author: lastBook.book_author || "Unverified Author",
-          domain: lastBook.domain || BOOK_DOMAINS[0],
-          default_theme: lastBook.visual_theme || "mindset_agency",
-          is_custom_book: Boolean(lastBook.is_custom_book),
-          chapters: [],
-        };
-        const repRes = await dispatchBookChapterJob(env, origin, {
-          book: targetBook,
-          chapterNumber: Math.max(1, Number(lastBook.chapter_number) || 1),
-          chapterTitle: lastBook.chapter_title || "",
-          isScheduled: false,
-          advancesCursor: false,
-          cursorAlreadyAdvanced: false,
-          triggerSource: "repeat_chapter",
-          forceWebLookup: false,
-          tavilyCreditsBudget: 0,
-        });
-        await sendTelegramText(
-          env,
-          repRes.ok
-            ? `Re-drafting "${repRes.title}" by ${repRes.author} — Ch ${repRes.chapter_number} (16:9 · 180-270s · 0 Tavily · cursor unchanged)...`
-            : repRes.message,
-        );
-        return;
-      }
-      const books = await loadBookSyllabus(env);
-      const cur = await loadBookCursor(env);
-      if (!books.length) {
-        await sendTelegramText(env, "Book Studio syllabus is empty — nothing to repeat.");
-        return;
-      }
-      const safeIdx = Math.max(0, Math.min(cur.book_index, books.length - 1));
-      const repRes = await dispatchBookChapterJob(env, origin, {
-        book: books[safeIdx],
-        chapterNumber: Math.max(1, Number(cur.chapter_index) || 1),
-        isScheduled: false,
-        advancesCursor: false,
-        cursorAlreadyAdvanced: false,
-        triggerSource: "repeat_chapter",
-        forceWebLookup: false,
-        tavilyCreditsBudget: 0,
-      });
-      await sendTelegramText(
-        env,
-        repRes.ok
-          ? `Re-drafting "${repRes.title}" by ${repRes.author} — Ch ${repRes.chapter_number} (16:9 · 180-270s · 0 Tavily · cursor unchanged)...`
-          : repRes.message,
-      );
-      return;
-    }
-
-    if (direct?.type === "SKIP_BOOK" || direct?.type === "NEXT_BOOK") {
-      const adv = await advanceBookCursor(env, { skipBook: true });
-      if (!adv.activeBook) {
-        await sendTelegramText(env, "No books in syllabus queue.");
-        return;
-      }
-      const chLbl = adv.activeBook.chapter_count ? `Ch 1/${adv.activeBook.chapter_count}` : "Ch 1";
-      const prefix = adv.at_end ? "Already at final syllabus book:" : "Moved to next book:";
-      await sendTelegramText(env, `${prefix}\n#${adv.book_number} "${adv.activeBook.title}" by ${adv.activeBook.author} — ${chLbl}. Send /library to draft now.`);
-      return;
-    }
-
     if (direct?.type === "STATS") {
       if (direct.summary_only) {
         const perf = summarizePerfLog(await loadPerfLog(env));
@@ -4256,37 +2260,31 @@ async function handleTelegramUpdate(update, env, origin) {
       await sendTelegramText(env,
         `Stats logged for ${saved.news_id} [${saved.niche}]: ${saved.views} views · ${saved.saves} saves · ${saved.shares} shares (theme=${saved.visual_theme}).\n` +
         (nb ? `${saved.niche} totals: ${nb.count} items · ${nb.views} views · avg score ${nb.avg_score}.\n` : "") +
-        "Use /stats for full 3-niche breakdown or /status anytime.");
+        "Use /stats for full 2-niche breakdown or /status anytime.");
       return;
     }
 
     if (direct?.type === "STATUS") {
-      const [slotCur, rawDraft, queue, perfLog, books, bookCur] = await Promise.all([
+      const [slotCur, rawDraft, queue, perfLog] = await Promise.all([
         getSlotCursor(env),
         env.VIDEO_DRAFTS.get("current_draft"),
         loadLongformQueue(env),
         loadPerfLog(env),
-        loadBookSyllabus(env),
-        loadBookCursor(env),
       ]);
       const draft = rawDraft ? JSON.parse(rawDraft) : null;
       const nextP = PILLARS[slotCur];
       const perf = summarizePerfLog(perfLog);
-      const activeBook = books[bookCur.book_index];
-      const bookChLbl = activeBook?.chapter_count ? `Ch ${bookCur.chapter_index}/${activeBook.chapter_count}` : `Ch ${bookCur.chapter_index}`;
       const lines = [
         "ENGINE 1 v6.0 STATUS",
-        "Schedule: 9 AM Automation Edge (9:16) · 3 PM Capital Code (9:16) · 9 PM Hidden Library (16:9)",
-        `Book Studio: ${books.length} in syllabus · ${bookCur.completed_books.length} done` +
+        "Schedule: 9 AM Automation Edge (9:16) · 3 PM Capital Code (9:16)",
           (activeBook ? ` · "${activeBook.title}" ${bookChLbl}` : " · empty"),
         `Longform bridge queue: ${queue.length} pending`,
       ];
       if (perf) {
         const ae = perf.by_niche.automation_edge;
         const cc = perf.by_niche.capital_code;
-        const hl = perf.by_niche.hidden_library;
-        lines.push(
-          `Stats (${perf.count}): AE=${ae.count} (avg ${ae.avg_score}) · CC=${cc.count} (avg ${cc.avg_score}) · HL=${hl.count} (avg ${hl.avg_score})`,
+                lines.push(
+          `Stats (${perf.count}): AE=${ae.count} (avg ${ae.avg_score}) · CC=${cc.count} (avg ${cc.avg_score})`,
           `Top theme=${perf.top_theme || "n/a"}` + (perf.top_hook ? ` · best hook="${perf.top_hook}"` : ""),
         );
       }
@@ -4428,75 +2426,6 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       return;
     }
 
-    // Free-form Dual-Mode Book Router (10s timeout guard so replies never stall/drop silently!)
-    const syllabus = await loadBookSyllabus(env);
-    if (shouldCheckFreeformBookRouter(userText, syllabus)) {
-      let parsedBook = null;
-      try {
-        parsedBook = await withTimeout(parseFreeformBookPrompt(env, userText, syllabus, currentDraft), 10000, "book_router_timeout");
-      } catch (err) {
-        logError("book router timed out or failed", err);
-        await sendTelegramText(env, "Book routing took too long just now — your active draft is safe. Try again in a moment (or use /next_chapter).");
-        return;
-      }
-      if (parsedBook.intent === "draft_book_now" && parsedBook.book_title) {
-        const res = await startOnDemandBookChapterJob(env, origin, parsedBook, currentDraft, { mutateSyllabus: false, advancesCursor: false });
-        if (res.ok) {
-          const overrideBits = [
-            parsedBook.visual_look_override ? `Look: ${res.resolved_theme}` : "",
-            parsedBook.language_override ? `Lang: ${res.language}` : "",
-            parsedBook.raw_context ? "Custom context attached" : "",
-            parsedBook.special_instructions ? "Custom instructions attached" : "",
-          ].filter(Boolean).join(" · ");
-          await sendTelegramText(
-            env,
-            `Hidden Library Book Studio started (isolated 16:9 · 180-270s · 0 Tavily):\n` +
-            `"${res.title}" — ${res.author} · Chapter ${res.chapter_number}${res.chapter_title ? ` (${res.chapter_title})` : ""}\n` +
-            `Domain: ${res.domain}` +
-            (overrideBits ? `\n${overrideBits}` : "") +
-            `\nActive news draft untouched (${parsedBook.combine_with_active_draft ? "merged per request" : "strictly isolated"}). ` +
-            "You'll get the script preview + clean A4 Book Dossier PDF first — video renders only after you approve.",
-          );
-        } else {
-          await sendTelegramText(env, res.message);
-        }
-        return;
-      }
-      if (parsedBook.intent === "queue_book" && parsedBook.book_title) {
-        const existing = parsedBook.matched_syllabus_id
-          ? syllabus.find((b) => b.id === parsedBook.matched_syllabus_id)
-          : matchBookInSyllabus(parsedBook.book_title, syllabus);
-        if (existing) {
-          await updateBookInSyllabus(env, existing.id, (b) => transitionBookLifecycle(b, "selected"));
-          await sendTelegramText(env, `"${existing.title}" by ${existing.author} is marked selected in the ${syllabus.length}-book syllabus (#${existing.reading_sequence} · ${existing.domain}). Send a chapter prompt anytime to draft it.`);
-        } else {
-          const slug = `${parsedBook.book_title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "book"}_${crypto.randomUUID().slice(0, 4)}`;
-          const newBook = {
-            id: slug,
-            reading_sequence: syllabus.length + 1,
-            title: parsedBook.book_title,
-            author: parsedBook.author || "Unverified Author",
-            edition: null,
-            domain: BOOK_DOMAINS[0],
-            default_theme: extractVisualLookHint(parsedBook.visual_look_override) || "mindset_agency",
-            priority: 1,
-            difficulty: "intermediate",
-            prerequisites: [],
-            learning_objectives: [],
-            chapter_count: null,
-            chapters: [],
-            lifecycle_stage: "selected",
-            selection_status: "selected",
-          };
-          syllabus.push(newBook);
-          await env.VIDEO_DRAFTS.put("book_syllabus", JSON.stringify(syllabus));
-          await sendTelegramText(env, `Book added & selected (#${syllabus.length}): "${newBook.title}" by ${newBook.author}.`);
-        }
-        return;
-      }
-      // If parsedBook.intent is tweak_active or pillar_research, fall through seamlessly!
-    }
-
     // Conversational/command router with strict 10s guard (NEVER drops silently on slow Gemini!)
     let intent = null;
     try {
@@ -4505,7 +2434,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       logError("interpretUserPrompt timed out or failed", err);
       const hint = currentDraft
         ? `Quick reply timed out (Gemini slow). Your draft "${currentDraft.editorial?.headline || "active"}" is safe! You can say "Tweak scene 1: ...", "Switch theme to ...", "Status", or "Generate video".`
-        : "Quick reply timed out (Gemini slow). Try sending your topic again, or use /research, /next_chapter, or /status.";
+        : "Quick reply timed out (Gemini slow). Try sending your topic again, or use /research, /run_slot 9am, or /status.";
       await sendTelegramText(env, hint);
       return;
     }
@@ -4523,7 +2452,7 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
       return;
     }
 
-    if (intent.action === "CURSOR_UPDATE" && [1, 2, 3].includes(intent.pillar_id)) {
+    if (intent.action === "CURSOR_UPDATE" && [1, 2].includes(intent.pillar_id)) {
       const next = await setPillarCursor(env, intent.pillar_id - 1);
       await sendTelegramText(env, `Queue cursor moved to ${PILLARS[next].short_name}.`);
       return;
@@ -4531,8 +2460,8 @@ Current draft: ${JSON.stringify(compactDraftForRouter(currentDraft))}`;
 
     // Handle all 3 On-Demand creation modes with strict One-Topic-One-Niche locking!
     if (["NEW_TOPIC", "GUIDED_TOPIC", "SCRIPT_VERBATIM", "SCRIPT_POLISH"].includes(intent.action)) {
-      const nicheCls = classifyNichePrompt(userText, syllabus);
-      const lockedNicheId = nicheCls.niche === "hidden_library" ? "capital_code" : nicheCls.niche;
+      const nicheCls = classifyNichePrompt(userText);
+      const lockedNicheId = nicheCls.niche;
       const lockedNiche = NICHES[lockedNicheId] || NICHES.capital_code;
       const selectedPillar = PILLARS[lockedNiche.pillar_id - 1];
       const lookOverride = extractVisualLookHint(userText);
@@ -4637,29 +2566,6 @@ function stripScriptPrefix(text) {
     .trim();
 }
 
-async function advanceBookCursorOnceForDraft(env, draft) {
-  if (!draft || draft.content_kind !== "book_chapter") {
-    return { advanced: false, note: "" };
-  }
-  if (draft.cursor_advanced === true) {
-    return { advanced: false, note: "(Cursor already advanced for this chapter.)" };
-  }
-  if (draft.advances_cursor === false || draft.is_custom_book) {
-    return { advanced: false, note: "(On-demand / repeat chapter — daily syllabus cursor unchanged.)" };
-  }
-  const adv = await advanceBookCursor(env, { skipBook: false });
-  draft.cursor_advanced = true;
-  if (env.VIDEO_DRAFTS) {
-    await env.VIDEO_DRAFTS.put("current_draft", JSON.stringify(draft));
-  }
-  const note = adv.rolled
-    ? (adv.at_end
-      ? `Reached end of syllabus (stays at #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1).`
-      : `Book complete! Next queued: #${adv.book_number} "${adv.activeBook?.title || ""}" Ch 1.`)
-    : `Book Studio advanced to #${adv.book_number} "${adv.activeBook?.title || ""}" Chapter ${adv.cursor.chapter_index}.`;
-  return { advanced: true, adv, note };
-}
-
 async function handleApproveVideo(env, currentDraft, origin) {
   if (!currentDraft) {
     await sendTelegramText(env, "There is no draft ready yet. Send a topic or your own script first.");
@@ -4682,23 +2588,8 @@ async function handleApproveVideo(env, currentDraft, origin) {
     }
 
     const dispatch = await triggerGithubRender(env, currentDraft);
-    const isBook = currentDraft.content_kind === "book_chapter";
+    const isBook = false;
     let bookCursorNote = "";
-    if (isBook) {
-      const curRes = await advanceBookCursorOnceForDraft(env, currentDraft);
-      if (curRes.note) bookCursorNote = `\n${curRes.note}`;
-      await appendBookDailyLog(env, {
-        book_number: currentDraft.is_custom_book ? null : (currentDraft.reading_sequence || null),
-        book_id: currentDraft.book_id || "",
-        book_title: currentDraft.book_title || "Book",
-        author: currentDraft.book_author || "Author",
-        chapter_number: currentDraft.chapter_number || 1,
-        trigger_source: currentDraft.trigger_source || (currentDraft.advances_cursor ? "scheduled_9pm" : "specific_book_demand"),
-        aspect: "16:9",
-        status: "approved_render",
-        news_id: currentDraft.news_id || "",
-      });
-    }
     const fmtLabel = isBook ? "16:9 Book Video (1920x1080)" : "9:16 Reel (1080x1920)";
     const deliverDesc = isBook
       ? "Minimal Slot-3 delivery when finished: (1) Title, (2) 16:9 Cover JPG, (3) 16:9 Masterclass MP4 (180-270s)."
@@ -4721,14 +2612,13 @@ async function handleApproveVideo(env, currentDraft, origin) {
 async function interpretUserPrompt(env, userText, currentDraft) {
   const prompt = `${CREATOR_PERSONA_PROMPT}
 
-You are the fast natural-language command router for Engine 1 v5.3 (3-Niche Media Ecosystem).
+You are the fast natural-language command router for Engine 1 v5.3 (2-Niche 9:16 Reels Engine).
 Return STRICT JSON only with keys:
 action, niche, pillar_id, topic_query, instructions, custom_script, reply_summary, updated_draft.
 
 Niches (strict One-Topic-One-Niche isolation):
 - automation_edge (pillar_id: 1): AI tools, agents, autonomous workflows, automation, open-source/zero-cost tools, robotics.
 - capital_code (pillar_id: 2): Indian/global economics, how an AI company makes money, RBI/SEBI/policy, unit economics, M&A, wealth.
-- hidden_library (pillar_id: 3): Books, chapters, psychology, power, philosophy, mental models (handled by Book Studio).
 
 Actions:
 - NEW_TOPIC: User wants deep research on a fresh topic (e.g. "Automation Edge reel on n8n agents" or "Capital Code reel on how OpenAI makes money").
@@ -4741,7 +2631,7 @@ Actions:
   * en-IN-PrabhatNeural (Indian crisp)
   * en-US-AndrewMultilingualNeural (Indian-US crisp)
   * en-US-ChristopherNeural (deep US strategist)
-- CURSOR_UPDATE: User wants to change the pillar queue cursor (pillar_id: 1, 2, or 3).
+- CURSOR_UPDATE: User wants to change the pillar queue cursor (pillar_id: 1 or 2).
 - APPROVE_VIDEO: ONLY when user explicitly commands video rendering right now.
 - CHAT_OR_EXPLAIN: Questions, discussion, or unclear requests.
 
@@ -4749,8 +2639,8 @@ Rules:
 - Avoid robotic AI clichés: ${BANNED_CLICHES.join(", ")}.
 - CRITICAL: NEVER say "Triggering video render", "Rendering started", or claim a video was dispatched/rendered in reply_summary — the Worker sends its own verified status only after GitHub returns HTTP 204.
 - Set updated_draft to null unless action is EDIT_DRAFT.
-- niche: automation_edge | capital_code | hidden_library | null.
-- pillar_id: 1 (Automation Edge), 2 (Capital Code), 3 (Hidden Library), or null.
+- niche: automation_edge | capital_code | null.
+- pillar_id: 1 (Automation Edge), 2 (Capital Code), or null.
 
 User message: ${userText}
 Current draft: ${JSON.stringify(currentDraft ? compactDraftForRouter(currentDraft) : null)}
@@ -5212,7 +3102,7 @@ Return STRICT JSON:
     "title": "2-4 WORD BOLD TITLE",
     "accent_word": "1 word from title for niche-colored highlight",
     "tone_badge": "ice_blue|gold|antique_gold",
-    "flux_prompt": "Macro editorial studio photograph (85mm lens, f/2.0 shallow depth of field), ONE bespoke tactile real-world physical object derived directly from THIS video's exact title and tension (never wheat, coins, or generic templates), dramatic directional rim light matching active niche palette (automation_edge: matte graphite/midnight-slate with cool cobalt rim light; capital_code: matte deep emerald/obsidian with warm platinum/gold rim light; hidden_library: matte obsidian/walnut with antique candlelight/bronze rim light), hero object edge-framed in lower-left, lower-right, or side third with clean matte dark negative space in center for typography, NO empty striped walls, NO flat grids, NO 90% pitch-black void, NO neon cyberpunk clutter, NO faces, NO text, NO letters, NO numbers, NO watermarks, vertical 9:16 composition"
+    "flux_prompt": "Macro editorial studio photograph (85mm lens, f/2.0 shallow depth of field), ONE bespoke tactile real-world physical object derived directly from THIS video's exact title and tension (never wheat, coins, or generic templates), dramatic directional rim light matching active niche palette (automation_edge: matte graphite/midnight-slate with cool cobalt rim light; capital_code: matte deep emerald/obsidian with warm platinum/gold rim light), hero object edge-framed in lower-left, lower-right, or side third with clean matte dark negative space in center for typography, NO empty striped walls, NO flat grids, NO 90% pitch-black void, NO neon cyberpunk clutter, NO faces, NO text, NO letters, NO numbers, NO watermarks, vertical 9:16 composition"
   },
   "video_config": {
     "format": "reel_1080p",
@@ -5255,11 +3145,6 @@ const COVER_STUDIO_PALETTES = {
     surface: "matte deep emerald and dark obsidian stone surface",
     rim: "restrained warm platinum and brushed-gold directional studio rim light",
     accent_hex: "#D4AF37",
-  },
-  hidden_library: {
-    surface: "matte obsidian and dark walnut wood surface",
-    rim: "warm antique candlelight and aged bronze directional studio rim light",
-    accent_hex: "#C9A45C",
   },
 };
 
@@ -5340,21 +3225,14 @@ function deriveCoverHeroObject(title, contextText = "", nicheId = "automation_ed
       "architectural fluted obsidian column fragment lit along its carved ridges",
       "machined solid-brass drafting compass angled over dark emerald matte slate",
     ],
-    hidden_library: [
-      "vintage brass magnifying glass rim resting over textured linen-bound book edge",
-      "weathered bronze astrolabe ring angled on dark walnut wood grain",
-      "carved smoked-walnut chess knight positioned against textured parchment folds",
-    ],
   };
   const pool = poolByNiche[nicheId] || poolByNiche.capital_code;
   return { hero_object: pool[h % pool.length], placement };
 }
 
 function buildDefaultFluxPrompt(draft) {
-  const isBook = draft?.content_kind === "book_chapter";
-  const nicheId = isBook
-    ? "hidden_library"
-    : resolveNicheById(draft?.niche, draft?.pillar_id || 1, "reel").id;
+  const isBook = false;
+  const nicheId = resolveNicheById(draft?.niche, draft?.pillar_id || 1).id;
   const pal = COVER_STUDIO_PALETTES[nicheId] || COVER_STUDIO_PALETTES.capital_code;
   const titleSeed = isBook
     ? `${draft?.book_title || draft?.book_master_map?.title || ""} ${draft?.chapter_title || ""} ${draft?.cover_config?.title || ""}`
@@ -5411,19 +3289,19 @@ async function generateFluxCoverAsset(env, newsId, fluxPrompt, origin, nicheId =
 }
 
 async function finalizeAndDeliverDraft(env, payload, origin) {
-  const isBookPayload = String(payload.content_kind || payload.creation_mode || payload.draft?.content_kind || "").toLowerCase() === "book_chapter";
+  const isBookPayload = false;
   const pillarId = isBookPayload ? null : ([1, 2, 3].includes(Number(payload.pillar_id)) ? Number(payload.pillar_id) : 1);
   const sources = Array.isArray(payload.sources) ? payload.sources : [];
   const newsId = `${new Date().toISOString().slice(0, 10)}_${crypto.randomUUID().slice(0, 8)}`;
 
   const draft = normalizeDraft(payload.draft || {}, sources, {
     pillarId,
-    niche: payload.niche || payload.draft?.niche || (isBookPayload ? "hidden_library" : null),
+    niche: payload.niche || payload.draft?.niche || null,
     newsId,
-    creationMode: isBookPayload ? "book_chapter" : (payload.creation_mode || "topic"),
+    creationMode: payload.creation_mode || "topic",
     recencyMode: payload.recency_mode || payload.draft?.recency_mode || "deep_research",
     recencyLabel: payload.recency_label || payload.draft?.recency_label || "",
-    runner: payload.runner || (isBookPayload ? "github_book_studio_v6.0" : "github_deep_research_v6.0"),
+    runner: payload.runner || "github_deep_research_v7.0",
     brandHandle: normalizeBrandHandle(trimEnv(env.BRAND_HANDLE)),
   });
   draft.research_sources = sources;
@@ -5453,19 +3331,6 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     focal_motif: dynCoverSpec.focal_subject,
     pexels_ids: Array.isArray(payload.pexels_ids_used) ? payload.pexels_ids_used : [],
   });
-  if (isBookPayload) {
-    await appendBookDailyLog(env, {
-      book_number: draft.is_custom_book ? null : (draft.reading_sequence || null),
-      book_id: draft.book_id || "",
-      book_title: draft.book_title || "Book",
-      author: draft.book_author || "Author",
-      chapter_number: draft.chapter_number || 1,
-      trigger_source: payload.trigger_source || draft.trigger_source || (draft.advances_cursor ? "scheduled_9pm" : "specific_book_demand"),
-      aspect: "16:9",
-      status: "generated",
-      news_id: draft.news_id,
-    });
-  }
 
   // P1-13: Deterministic duplicate warning against recent story history (only for non-book Reels!)
   if (!isBookPayload) {
@@ -5484,30 +3349,6 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
     }
   }
 
-  if (payload.book_master_map && payload.book_id && env.VIDEO_DRAFTS) {
-    await env.VIDEO_DRAFTS.put(`book_master_map:${payload.book_id}`, JSON.stringify(payload.book_master_map));
-    draft.book_master_map = payload.book_master_map;
-  }
-  if (isBookPayload && !draft.is_custom_book && (payload.book_id || draft.book_id) && env.VIDEO_DRAFTS) {
-    const targetBookId = payload.book_id || draft.book_id;
-    const updatedBook = await updateBookInSyllabus(env, targetBookId, (b) => {
-      const mapped = b.lifecycle_stage === "candidate"
-        ? transitionBookLifecycle(transitionBookLifecycle(b, "selected"), "mapped")
-        : transitionBookLifecycle(b, "mapped");
-      const inProg = transitionBookLifecycle(mapped, "in_progress");
-      const nextChapters = Array.isArray(inProg.chapters) ? [...inProg.chapters] : [];
-      const chMap = Array.isArray(payload.book_master_map?.chapter_map) ? payload.book_master_map.chapter_map : [];
-      if (!nextChapters.length && chMap.length) {
-        return {
-          ...inProg,
-          chapter_count: inProg.chapter_count || chMap.length,
-          chapters: chMap.map((c) => ({ number: Number(c.number) || 1, title: String(c.title || ""), key_concepts: [] })),
-        };
-      }
-      return inProg;
-    });
-    if (updatedBook) draft.lifecycle_stage = updatedBook.lifecycle_stage;
-  }
 
   const prevRaw = await env.VIDEO_DRAFTS.get("current_draft");
   const prevObj = prevRaw ? (() => { try { return JSON.parse(prevRaw); } catch { return null; } })() : null;
@@ -5519,9 +3360,7 @@ async function finalizeAndDeliverDraft(env, payload, origin) {
       music_track: draft.video_config?.music_track || "",
     });
   }
-  if (isBookPayload && env.VIDEO_DRAFTS) {
-    await env.VIDEO_DRAFTS.put("last_book_draft", JSON.stringify(draft));
-  } else if (env.VIDEO_DRAFTS) {
+  if (env.VIDEO_DRAFTS) {
     await env.VIDEO_DRAFTS.put("last_pillar_draft", JSON.stringify(draft));
     await appendStoryHistory(env, draft);
   }
@@ -5906,7 +3745,6 @@ function normalizeDraft(input, sources, options = {}) {
     cursor_advanced: isBook ? Boolean(input.cursor_advanced ?? previousDraft?.cursor_advanced ?? false) : false,
     trigger_source: isBook ? String(input.trigger_source || previousDraft?.trigger_source || "") : "",
     is_custom_book: isBook ? Boolean(input.is_custom_book ?? previousDraft?.is_custom_book ?? false) : false,
-    book_studio_validation: isBook ? (input.book_studio_validation || previousDraft?.book_studio_validation || null) : undefined,
     book_id: String(input.book_id || previousDraft?.book_id || "").slice(0, 80),
     book_title: resolvedBookTitle,
     book_author: resolvedBookAuthor,
@@ -6035,7 +3873,7 @@ function normalizeDraft(input, sources, options = {}) {
     cover_config: {
       title: String(rawCover.title || prevCover.title || "WATCH CLOSER").toUpperCase().slice(0, 42),
       accent_word: String(rawCover.accent_word || prevCover.accent_word || "").toUpperCase().slice(0, 24),
-      tone_badge: rawCover.tone_badge === "crimson" ? "crimson" : (resolvedNicheObj.id === "automation_edge" ? "ice_blue" : (resolvedNicheObj.id === "hidden_library" ? "antique_gold" : "gold")),
+      tone_badge: rawCover.tone_badge === "crimson" ? "crimson" : (resolvedNicheObj.id === "automation_edge" ? "ice_blue" : "gold"),
       flux_prompt: String(rawCover.flux_prompt || prevCover.flux_prompt || buildDefaultFluxPrompt({ ...input, niche: resolvedNicheObj.id, pillar_id: resolvedPillarId, content_kind: isBook ? "book_chapter" : "reel", book_title: resolvedBookTitle, domain: bookDomain })).slice(0, 950),
       cover_asset_url: rawCover.cover_asset_url || prevCover.cover_asset_url || "",
       cover_exp: rawCover.cover_exp || prevCover.cover_exp || 0,
@@ -6089,7 +3927,7 @@ function normalizeDraft(input, sources, options = {}) {
 }
 
 function buildExecutiveCard(draft, { isUpdate = false, note = "" } = {}) {
-  const isBook = draft?.content_kind === "book_chapter";
+  const isBook = false;
   const version = draft.lifecycle?.version || 1;
   const hook = draft.video_script?.[0]?.spoken_display || draft.video_script?.[0]?.spoken_text || "";
   const pacingLine = draft.metadata?.pacing_note ? `\n${draft.metadata.pacing_note}` : "";
@@ -6709,7 +4547,7 @@ function buildBriefPdf(draft) {
   const MX = 42;
   const CW = PAGE_W - MX * 2;
   const FOOTER_Y = 36;
-  const isBook = draft?.content_kind === "book_chapter";
+  const isBook = false;
   const pages = [];
   let stream = "";
   let annots = [];

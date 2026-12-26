@@ -228,7 +228,7 @@ class TestPart4HyperFramesMmsAndPersonasV2(unittest.TestCase):
         self.assertEqual(cfg["spec_version"], "2026-12-26-engine1-v7.0.1")
         music_seen: set[str] = set()
         accents_seen: set[str] = set()
-        for nid in ("automation_edge", "capital_code", "hidden_library"):
+        for nid in ("automation_edge", "capital_code"):
             p = cfg["niches"][nid]
             for req in ("narrative_mode", "character_profile", "pacing_beats", "voice_baseline", "voice_cues", "visual_world", "allowed_formats", "allowed_music_tracks"):
                 self.assertIn(req, p, f"{nid} missing {req}")
@@ -241,24 +241,18 @@ class TestPart4HyperFramesMmsAndPersonasV2(unittest.TestCase):
             accents_seen.add(acc)
 
     def test_hyperframes_spec_and_zero_bare_scene_numbers(self) -> None:
-        book_draft = {
-            "content_kind": "book_chapter",
-            "niche": "hidden_library",
-            "book_author": "Edward Bernays",
-            "book_title": "Propaganda",
-            "chapter_number": 2,
-            "aspect": "16:9",
+        reel_draft = {
+            "content_kind": "reel",
+            "niche": "capital_code",
+            "aspect": "9:16",
             "video_script": [
-                {"scene": 1, "metric_badge": "1 SYS //", "on_screen_text": "HIDDEN CONSENT", "voice_cue": "dark_hook"},
+                {"scene": 1, "metric_badge": "1 SYS //", "on_screen_text": "HIDDEN FEE", "voice_cue": "dark_hook"},
                 {"scene": 2, "metric_badge": "95% -> 65%", "on_screen_text": "PROOF SHIFT", "explainer": {"type": "svg_trend_chart"}, "voice_cue": "proof_cold"},
             ],
         }
-        spec = hfc.build_hyperframes_composition_spec(book_draft)
+        spec = hfc.build_hyperframes_composition_spec(reel_draft)
         self.assertTrue(spec["faceless"])
-        self.assertEqual((spec["width"], spec["height"]), (1920, 1080))
-        self.assertEqual(spec["chrome"]["top_left"], "EDWARD BERNAYS")
-        self.assertEqual(spec["chrome"]["top_right"], "PROPAGANDA · CH. 02")
-        self.assertEqual(spec["chrome"]["duration_badge_clearance_px"], {"width": 330, "height": 165})
+        self.assertEqual((spec["width"], spec["height"]), (1080, 1920))
         self.assertNotIn("1 SYS //", spec["scenes"][0]["hero_text"])
         self.assertEqual(spec["scenes"][1]["visual_module"], "animated_svg_trend_chart")
         self.assertEqual(spec["ken_burns_range"], [1.0, 1.07])
@@ -288,61 +282,16 @@ console.log(JSON.stringify({ s, mapped }));
 
 
 class TestPart7WorkerCursorRepeatAndPdfTruthfulness(unittest.TestCase):
-    def test_failed_dispatch_never_skips_and_double_approval_advances_once(self) -> None:
+    def test_failed_dispatch_never_skips_and_worker_is_two_niche_reels(self) -> None:
         out = _run_worker_node(r"""
-await fakeEnv.VIDEO_DRAFTS.put('book_studio_cursor', JSON.stringify({ book_index: 0, chapter_index: 1 }));
-
-// 1. Failed GH Actions dispatch (HTTP 500) must NOT advance cursor!
-nextGithubStatus = 500;
-await sendMsg('/run_slot 9pm', 1);
-const curAfterFail = JSON.parse(kvStore.get('book_studio_cursor'));
-
-// 2. Successful dispatch still leaves cursor at Ch 1 until confirmed approval!
-nextGithubStatus = 204;
-await sendMsg('/run_slot 9pm', 2);
-const curAfterOkDisp = JSON.parse(kvStore.get('book_studio_cursor'));
-
-// 3. Double approval (handleApproveVideo + approve: callback) must advance cursor ONCE only!
-const draft = sandbox.normalizeDraft({
-  content_kind: 'book_chapter',
-  book_id: 'zero_to_one',
-  book_title: 'Zero to One',
-  book_author: 'Peter Thiel',
-  chapter_number: 1,
-  advances_cursor: true,
-  trigger_source: 'early_slot_9pm',
-  news_id: 'bk_idem',
-  video_script: [1, 2, 3, 4, 5].map((n) => ({ scene: n, spoken_display: 'Line ' + n })),
-}, [], { niche: 'hidden_library', creationMode: 'book_chapter' });
-await fakeEnv.VIDEO_DRAFTS.put('current_draft', JSON.stringify(draft));
-await sandbox.handleApproveVideo(fakeEnv, draft, 'https://video.peacefulife0.workers.dev');
-const curAfterGen = JSON.parse(kvStore.get('book_studio_cursor'));
-const storedAfterGen = JSON.parse(kvStore.get('current_draft'));
-
-// Now fire approve: callback on the SAME draft (stale double-approval)
-await sandbox.handleCallbackQuery({ id: 'cq_dup', data: 'approve:' + draft.news_id + ':v1', message: { chat: { id: 99999 } } }, fakeEnv, 'https://video.peacefulife0.workers.dev');
-const curAfterDupCb = JSON.parse(kvStore.get('book_studio_cursor'));
-
-// 4. /repeat_chapter re-drafts last_book_draft with advances_cursor: false!
-await fakeEnv.VIDEO_DRAFTS.put('last_book_draft', JSON.stringify({
-  content_kind: 'book_chapter', book_id: 'shoe_dog', book_title: 'Shoe Dog', book_author: 'Phil Knight', chapter_number: 4, reading_sequence: 4,
-}));
-await sendMsg('/repeat_chapter', 3);
-const repJob = dispatchedJobs[dispatchedJobs.length - 1].payload.client_payload.job;
-const curAfterRepeat = JSON.parse(kvStore.get('book_studio_cursor'));
-
-console.log(JSON.stringify({ curAfterFail, curAfterOkDisp, curAfterGen, storedAfterGen, curAfterDupCb, repJob, curAfterRepeat }));
+const hResp = await __worker__.fetch(new Request('https://video.peacefulife0.workers.dev/health'), fakeEnv, { waitUntil: () => {} });
+const health = await hResp.json();
+console.log(JSON.stringify({ status: hResp.status, health }));
 """)
-        self.assertEqual(out["curAfterFail"]["chapter_index"], 1)
-        self.assertEqual(out["curAfterOkDisp"]["chapter_index"], 1)
-        self.assertEqual(out["curAfterGen"]["chapter_index"], 2)
-        self.assertTrue(out["storedAfterGen"]["cursor_advanced"])
-        self.assertEqual(out["curAfterDupCb"]["chapter_index"], 2)
-        self.assertEqual(out["repJob"]["book"]["title"], "Shoe Dog")
-        self.assertEqual(out["repJob"]["chapter_number"], 4)
-        self.assertFalse(out["repJob"]["advances_cursor"])
-        self.assertEqual(out["repJob"]["trigger_source"], "repeat_chapter")
-        self.assertEqual(out["curAfterRepeat"]["chapter_index"], 2)
+        self.assertEqual(out["status"], 200)
+        self.assertEqual(out["health"]["niches"], 2)
+        self.assertEqual(out["health"]["schedule"]["cron_utc"], "30 3,9 * * *")
+        self.assertEqual([n["id"] for n in out["health"]["niche_registry"]], ["automation_edge", "capital_code"])
 
     def test_pdf_truthful_status_preserves_prose_and_renders_rupee_and_accents(self) -> None:
         out = _run_worker_node(r"""

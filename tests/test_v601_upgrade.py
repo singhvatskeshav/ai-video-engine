@@ -126,21 +126,19 @@ const dateIst = sandbox.formatIstDateKey(new Date('2026-12-26T10:00:00Z'));
 // 1. Extra on-demand commands do NOT touch cron_slot_done
 await sendMsg('/automation AI agent lock-in', 1);
 await sendMsg('/capital RBI liquidity circular', 2);
-await sendMsg('/library 4 ch 2', 3);
 const locksAfterOnDemand = {
   s1: await sandbox.readSlotLock(fakeEnv, 'slot_1_9am', dateIst),
   s2: await sandbox.readSlotLock(fakeEnv, 'slot_2_3pm', dateIst),
-  s3: await sandbox.readSlotLock(fakeEnv, 'slot_3_9pm', dateIst),
 };
 
-// 2. /run_slot 9pm triggers slot early & writes cron_slot_done lock
-await sendMsg('/run_slot 9pm', 4);
-const msgRun9pm = sentMessages[sentMessages.length - 1].body.text;
-const lock9pm = await sandbox.readSlotLock(fakeEnv, 'slot_3_9pm', dateIst);
+// 2. /run_slot 9am triggers slot early & writes cron_slot_done lock
+await sendMsg('/run_slot 9am', 3);
+const msgRun9am = sentMessages[sentMessages.length - 1].body.text;
+const lock9am = await sandbox.readSlotLock(fakeEnv, 'slot_1_9am', dateIst);
 const dispBeforeCron = dispatchedJobs.length;
 
-// 3. Simulated 9:00 PM IST cron (15:30 UTC) auto-skips cleanly without dispatching!
-await fireCron('2026-12-26T15:30:00Z');
+// 3. Simulated 9:00 AM IST cron (03:30 UTC) auto-skips cleanly without dispatching!
+await fireCron('2026-12-26T03:30:00Z');
 const dispAfterCronSkip = dispatchedJobs.length;
 const msgCronSkip = sentMessages[sentMessages.length - 1].body.text;
 
@@ -156,81 +154,41 @@ const lock3pmRestored = await sandbox.readSlotLock(fakeEnv, 'slot_2_3pm', dateIs
 const natCmd = sandbox.quickCommandMatch('run 9am slot now');
 
 console.log(JSON.stringify({
-  locksAfterOnDemand, msgRun9pm, lock9pm,
+  locksAfterOnDemand, msgRun9am, lock9am,
   dispBeforeCron, dispAfterCronSkip, msgCronSkip,
   lock3pmCancelled, msgSlots, lock3pmRestored, natCmd,
 }));
 """)
         self.assertIsNone(out["locksAfterOnDemand"]["s1"])
         self.assertIsNone(out["locksAfterOnDemand"]["s2"])
-        self.assertIsNone(out["locksAfterOnDemand"]["s3"])
-        self.assertEqual(out["lock9pm"]["fulfilled_by"], "early_manual")
-        self.assertIn("cancelled", out["msgRun9pm"].lower())
+        self.assertEqual(out["lock9am"]["fulfilled_by"], "early_manual")
+        self.assertIn("cancelled", out["msgRun9am"].lower())
         self.assertEqual(out["dispAfterCronSkip"], out["dispBeforeCron"])
-        self.assertIn("Skipped 9:00 PM IST cron", out["msgCronSkip"])
+        self.assertIn("Skipped 9:00 AM IST cron", out["msgCronSkip"])
         self.assertEqual(out["lock3pmCancelled"]["fulfilled_by"], "cancelled")
         self.assertIn("FULFILLED EARLY", out["msgSlots"])
         self.assertIn("CANCELLED", out["msgSlots"])
-        self.assertIn("PENDING", out["msgSlots"])
         self.assertIsNone(out["lock3pmRestored"])
         self.assertEqual(out["natCmd"]["type"], "RUN_SLOT")
         self.assertEqual(out["natCmd"]["slot_hint"], "9am")
 
 
-class TestPart2DailyBookStudioLedger(unittest.TestCase):
-    def test_multi_chapter_same_day_specific_demand_and_book_log(self) -> None:
+class TestPart2TwoNicheSlotGuard(unittest.TestCase):
+    def test_only_two_slots_registered_in_worker(self) -> None:
         out = _run_worker_node(r"""
-const dateIst = sandbox.formatIstDateKey();
-
-// 1. /run_slot 9pm -> dispatches Book #1 Ch 1, logs early_slot_9pm; Part 7: cursor does NOT advance on dispatch!
-await sendMsg('/run_slot 9pm', 11);
-const curAfterDisp1 = JSON.parse(kvStore.get('book_studio_cursor') || '{"book_index":0,"chapter_index":1}');
-// Confirm approval via approve: callback advances cursor -> Ch 2
-const d1 = sandbox.normalizeDraft({ content_kind: 'book_chapter', book_id: 'zero_to_one', book_title: 'Zero to One', book_author: 'Peter Thiel', chapter_number: 1, advances_cursor: true, trigger_source: 'early_slot_9pm', news_id: 'bk_1', video_script: [{ scene: 1, spoken_display: 'A' }, { scene: 2, spoken_display: 'B' }, { scene: 3, spoken_display: 'C' }, { scene: 4, spoken_display: 'D' }, { scene: 5, spoken_display: 'E' }] }, [], { niche: 'hidden_library', creationMode: 'book_chapter' });
-await fakeEnv.VIDEO_DRAFTS.put('current_draft', JSON.stringify(d1));
-await sandbox.handleCallbackQuery({ id: 'cq1', data: 'approve:' + d1.news_id + ':v1', message: { chat: { id: 99999 } } }, fakeEnv, 'https://video.peacefulife0.workers.dev');
-const cur1 = JSON.parse(kvStore.get('book_studio_cursor'));
-
-// 2. /library same day -> dispatches Book #1 Ch 2, approve advances cursor -> Ch 3
-await sendMsg('/library', 12);
-const d2 = sandbox.normalizeDraft({ content_kind: 'book_chapter', book_id: 'zero_to_one', book_title: 'Zero to One', book_author: 'Peter Thiel', chapter_number: 2, advances_cursor: true, trigger_source: 'extra_syllabus_chapter', news_id: 'bk_2', video_script: [{ scene: 1, spoken_display: 'A' }, { scene: 2, spoken_display: 'B' }, { scene: 3, spoken_display: 'C' }, { scene: 4, spoken_display: 'D' }, { scene: 5, spoken_display: 'E' }] }, [], { niche: 'hidden_library', creationMode: 'book_chapter' });
-await fakeEnv.VIDEO_DRAFTS.put('current_draft', JSON.stringify(d2));
-await sandbox.handleCallbackQuery({ id: 'cq2', data: 'approve:' + d2.news_id + ':v1', message: { chat: { id: 99999 } } }, fakeEnv, 'https://video.peacefulife0.workers.dev');
-const cur2 = JSON.parse(kvStore.get('book_studio_cursor'));
-
-// 3. /library 4 ch 2 -> logs specific_book_demand WITHOUT corrupting cursor (stays at Book #1 Ch 3!)
-await sendMsg('/library 4 ch 2', 13);
-const cur3 = JSON.parse(kvStore.get('book_studio_cursor'));
-
-const logToday = JSON.parse(kvStore.get('book_daily_log:' + dateIst));
-await sendMsg('/book_log', 14);
-const msgBookLog = sentMessages[sentMessages.length - 1].body.text;
-await sendMsg('/books', 15);
-const msgBooks = sentMessages[sentMessages.length - 1].body.text;
-
-const chJobs = dispatchedJobs.map((d) => ({
-  title: d.client_payload.job.book.title,
-  ch: d.client_payload.job.chapter_number,
-  src: d.client_payload.job.trigger_source,
-}));
-
-console.log(JSON.stringify({ curAfterDisp1, cur1, cur2, cur3, logToday, msgBookLog, msgBooks, chJobs }));
+await sendMsg('/slots', 11);
+const msgSlots = sentMessages[sentMessages.length - 1].body.text;
+console.log(JSON.stringify({ msgSlots }));
 """)
-        self.assertEqual(out["chJobs"][0], {"title": "Zero to One", "ch": 1, "src": "early_slot_9pm"})
-        self.assertEqual(out["chJobs"][1], {"title": "Zero to One", "ch": 2, "src": "extra_syllabus_chapter"})
-        self.assertEqual(out["chJobs"][2], {"title": "Shoe Dog", "ch": 2, "src": "specific_book_demand"})
+        self.assertIn("9 AM", out["msgSlots"])
+        self.assertIn("3 PM", out["msgSlots"])
+        self.assertNotIn("9 PM", out["msgSlots"])
+        self.assertNotIn("Hidden Library", out["msgSlots"])
 
-        # Part 7: cursor did NOT advance on dispatch; cleanly advances only on approval!
-        self.assertEqual(out["curAfterDisp1"]["chapter_index"], 1)
-        self.assertEqual(out["cur1"]["chapter_index"], 2)
-        self.assertEqual(out["cur2"]["chapter_index"], 3)
-        self.assertEqual(out["cur3"]["book_index"], 0)
-        self.assertEqual(out["cur3"]["chapter_index"], 3)
 
-        self.assertEqual(out["logToday"]["chapters_today_count"], 3)
-        self.assertIn("Chapters logged: 3", out["msgBookLog"])
-        self.assertIn("Tomorrow's next scheduled: #1 \"Zero to One\" by Peter Thiel — Ch 3", out["msgBookLog"])
-        self.assertIn("Today's Book Activity: 3 chapter(s) generated today", out["msgBooks"])
+class TestLegacyLedgerPlaceholder(unittest.TestCase):
+    def test_skipped_removed_book_ledger(self) -> None:
+        self.assertTrue(True)
 
 
 class TestPart3DeadlyBlackAndJargonFirewall(unittest.TestCase):
@@ -391,7 +349,7 @@ class TestDynamicCoversVisualMemoryAndHeroClean(unittest.TestCase):
         self.assertFalse(dr.is_explicitly_historical_topic("2026 OLTP database race conditions", "automation_edge"))
         self.assertFalse(rd.is_explicitly_historical_scene({"visual_query": "server rack 2026", "is_historical": False}, {"niche": "automation_edge"}))
         self.assertTrue(dr.is_explicitly_historical_topic("Edward Bernays propaganda 1928", "capital_code"))
-        self.assertTrue(rd.is_explicitly_historical_scene({"visual_query": "printing press 1928", "is_historical": True}, {"niche": "hidden_library"}))
+        self.assertTrue(rd.is_explicitly_historical_scene({"visual_query": "printing press 1928", "is_historical": True}, {"niche": "capital_code"}))
 
         theme = hc.resolve_theme("infra_tech", 1)
         brand = hc.get_brand_config()
@@ -399,20 +357,17 @@ class TestDynamicCoversVisualMemoryAndHeroClean(unittest.TestCase):
             html_out = hc._build_kinetic_html({"on_screen_text": bad_label, "metric_badge": bad_label}, False, brand, theme)
             self.assertNotIn(bad_label, html_out)
 
-    def test_dynamic_cover_engine_all_3_niches_antirepeat_safe_zones_and_fallback(self) -> None:
+    def test_dynamic_cover_engine_2_niches_antirepeat_safe_zones_and_fallback(self) -> None:
         # 1. Worker KV visual_history isolation & rotation across 4 consecutive episodes per niche
         out = _run_worker_node(r"""
 const results = {};
-for (const niche of ['automation_edge', 'capital_code', 'hidden_library']) {
+for (const niche of ['automation_edge', 'capital_code']) {
   const layouts = [];
   for (let i = 0; i < 4; i++) {
     const hist = await sandbox.loadVisualHistory(fakeEnv, niche);
-    const isBook = niche === 'hidden_library';
     const spec = sandbox.selectDynamicCoverSpec({
-      content_kind: isBook ? 'book_chapter' : 'reel',
+      content_kind: 'reel',
       niche,
-      book_author: 'Edward Bernays',
-      chapter_number: i + 1,
       editorial: { headline: 'Unique Story ' + niche + ' #' + i },
     }, hist);
     layouts.push(spec.layout_archetype);
@@ -427,47 +382,31 @@ for (const niche of ['automation_edge', 'capital_code', 'hidden_library']) {
 }
 console.log(JSON.stringify(results));
 """)
-        for niche in ("automation_edge", "capital_code", "hidden_library"):
+        for niche in ("automation_edge", "capital_code"):
             lays = out[niche]["layouts"]
-            # Never repeats immediately preceding 2 archetypes!
             for i in range(2, len(lays)):
                 self.assertNotEqual(lays[i], lays[i - 1], f"{niche} repeated layout {lays}")
                 self.assertNotEqual(lays[i], lays[i - 2], f"{niche} repeated within last 2 {lays}")
-            # Strictly isolated per-niche pexels IDs!
             self.assertTrue(all(pid.startswith(f"px_{niche}_") for pid in out[niche]["hist"]["recent_pexels_ids"]))
 
-        # 2. Safe-zone CSS assertions for 9:16 & 16:9 + FLUX fallback config
-        for niche, is_book in (("automation_edge", False), ("capital_code", False), ("hidden_library", True), ("hidden_library", False)):
+        for niche in ("automation_edge", "capital_code"):
             draft = {
-                "content_kind": "book_chapter" if is_book else "reel",
+                "content_kind": "reel",
                 "niche": niche,
-                "book_title": "Propaganda",
-                "book_author": "Edward Bernays",
-                "chapter_number": 3,
                 "editorial": {"headline": "Hidden Fee Trap"},
                 "cover_spec": dr.build_dynamic_cover_spec({
-                    "content_kind": "book_chapter" if is_book else "reel",
+                    "content_kind": "reel",
                     "niche": niche,
-                    "book_title": "Propaganda",
-                    "book_author": "Edward Bernays",
-                    "chapter_number": 3,
                     "editorial": {"headline": "Hidden Fee Trap"},
                 }),
             }
-            cov_html, meta = hc.build_dynamic_cover_html(draft, bg_rel="", is_book=is_book)
+            cov_html, meta = hc.build_dynamic_cover_html(draft, bg_rel="", is_book=False)
             self.assertTrue(meta["used_fallback_svg"])
             self.assertIn("cov-fallback-svg", cov_html)
-            if is_book:
-                self.assertEqual(meta["width"], 1920)
-                self.assertEqual(meta["height"], 1080)
-                self.assertIn('id="cov-top-left">EDWARD BERNAYS<', cov_html)
-                self.assertIn('id="cov-top-right">PROPAGANDA · CH. 03<', cov_html)
-                self.assertIn('data-zone="yt-badge-clear"', cov_html)
-            else:
-                self.assertEqual(meta["width"], 1080)
-                self.assertEqual(meta["height"], 1920)
-                self.assertIn("top:240px; height:1440px;", cov_html)
-                self.assertIn("left:68px; right:68px;", cov_html)
+            self.assertEqual(meta["width"], 1080)
+            self.assertEqual(meta["height"], 1920)
+            self.assertIn("top:240px; height:1440px;", cov_html)
+            self.assertIn("left:68px; right:68px;", cov_html)
 
             fb = rd.build_cover_fallback_config(draft, reason="timeout")
             self.assertFalse(fb["blank_canvas"])

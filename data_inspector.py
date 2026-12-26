@@ -731,7 +731,7 @@ def evaluate_plain_hinglish_readability(draft: dict[str, Any]) -> dict[str, Any]
     scenes = [s for s in (draft.get("video_script") or []) if isinstance(s, dict)]
     script_text = " ".join(str(s.get("spoken_display") or s.get("spoken_text") or "") for s in scenes)
     low_script = script_text.lower()
-    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    is_book = False
     issues: list[str] = []
     score = 9.5
 
@@ -1227,8 +1227,6 @@ def ensure_amplified_dossier_fields(
     flow: dict[str, Any] | None = None,
 ) -> list[str]:
     """Guarantee Reel dossiers NEVER ship empty amplified fields (zero fabricated stats)."""
-    if str(draft.get("content_kind") or "").lower() == "book_chapter":
-        return []
     filled: list[str] = []
     audit = audit if isinstance(audit, dict) else {}
     flow = flow if isinstance(flow, dict) else {}
@@ -1394,7 +1392,7 @@ def ensure_cta_and_pinned_comment(draft: dict[str, Any]) -> list[str]:
     """Deterministic v5.4 check: final spoken line says comment 1 word; PINNED COMMENT is a full 1-sentence question."""
     patches: list[str] = []
     scenes = draft.get("video_script") or []
-    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    is_book = False
     if not scenes:
         return patches
 

@@ -106,12 +106,6 @@ MUSIC_LIBRARY: dict[str, dict[str, list[str]]] = {
         "reflective": ["boardroom_minimal"],
         "clean": ["boardroom_minimal"],
     },
-    "hidden_library": {
-        "reflective": ["warm_cinema_ambient"],
-        "clean": ["warm_cinema_ambient"],
-        "investigative": ["philosophical_minimal"],
-        "urgent": ["philosophical_minimal"],
-    },
 }
 
 
@@ -120,11 +114,10 @@ def select_music_track(niche: str, text_blob: str = "", explicit_track: str = ""
     valid_tracks = {
         "tech_pulse_clean", "tech_investigative",
         "doc_cello_tension", "boardroom_minimal",
-        "warm_cinema_ambient", "philosophical_minimal",
     }
     n_key = str(niche or "automation_edge").strip().lower()
     if n_key not in MUSIC_LIBRARY:
-        n_key = "hidden_library" if "book" in n_key or "library" in n_key else ("capital_code" if "capital" in n_key or "market" in n_key else "automation_edge")
+        n_key = "capital_code" if "capital" in n_key or "market" in n_key else "automation_edge"
 
     low = str(text_blob or "").lower()
     if any(k in low for k in ("crash", "scam", "fraud", "layoff", "crisis", "risk", "trap", "shock", "warning", "debt", "loss", "ban", "fine", "investigation", "audit", "leak", "tariff", "rbi", "sebi", "power", "machiavelli", "kautilya", "war")):
@@ -132,7 +125,7 @@ def select_music_track(niche: str, text_blob: str = "", explicit_track: str = ""
     elif any(k in low for k in ("breaking", "urgent", "now", "fast", "deadline", "replace", "today", "24h", "drop")):
         mood = "urgent"
     else:
-        mood = "reflective" if n_key in ("hidden_library", "capital_code") else "clean"
+        mood = "reflective" if n_key == "capital_code" else "clean"
 
     exp = str(explicit_track or "").strip().lower().replace(".mp3", "")
     track_id = exp if exp in valid_tracks else MUSIC_LIBRARY[n_key][mood][0]
@@ -224,7 +217,7 @@ def resolve_scene_sarvam_prosody(
 ) -> dict[str, Any]:
     """Compute scene-level Sarvam bulbul:v4-flash prosody from niche baseline + voice_cue delta, strictly clamped."""
     cfg = load_niche_personas_config()
-    eff_niche = "hidden_library" if is_book else (niche_id or "automation_edge")
+    eff_niche = niche_id or "automation_edge"
     persona = get_niche_persona(eff_niche)
     base = persona.get("baseline_voice") or {}
     clamp_cfg = cfg.get("voice_clamp") or {}
@@ -269,7 +262,7 @@ DESKTOP_UA = (
 
 def get_niche_baseline_pace(niche_id: str = "automation_edge", *, is_book: bool = False) -> float:
     """Single-source-of-truth Sarvam baseline pace loaded strictly from config/niche_personas.json."""
-    eff = "hidden_library" if is_book else (niche_id or "automation_edge")
+    eff = niche_id or "automation_edge"
     persona = get_niche_persona(eff)
     base = persona.get("baseline_voice") or persona.get("voice_baseline") or {}
     return round(max(0.85, min(1.15, float(base.get("pace", 1.00)))), 2)
@@ -282,8 +275,6 @@ def build_signature_sfx_filter(cue_id: str, *, dead_air_duck_ms: int = 300) -> d
         return {"cue_id": cid, "duration_sec": 0.18, "dead_air_duck_ms": int(dead_air_duck_ms), "ffmpeg_af": "anoisesrc=d=0.18:c=pink:a=0.09,highpass=f=1800,lowpass=f=5600,afade=t=out:st=0.05:d=0.13"}
     if cid == "red_cost_stamp":
         return {"cue_id": cid, "duration_sec": 0.22, "dead_air_duck_ms": int(dead_air_duck_ms), "ffmpeg_af": "sine=f=88:d=0.22,volume=0.22,lowpass=f=320,afade=t=out:st=0.04:d=0.18"}
-    if cid == "folio_open_and_law_seal":
-        return {"cue_id": cid, "duration_sec": 0.35, "dead_air_duck_ms": int(dead_air_duck_ms), "ffmpeg_af": "anoisesrc=d=0.35:c=brown:a=0.07,bandpass=f=900:w=500,afade=t=in:d=0.08,afade=t=out:st=0.18:d=0.17"}
     return {"cue_id": "", "duration_sec": 0.0, "dead_air_duck_ms": 0, "ffmpeg_af": ""}
 
 
@@ -546,22 +537,10 @@ COVER_NICHE_STYLES: dict[str, dict[str, Any]] = {
         "accent_hex": "#D4AF37",
         "scrim_rgb": (8, 18, 15),
     },
-    "hidden_library": {
-        "eyebrow": "HIDDEN LIBRARY",
-        "base_rgb": (21, 16, 12),        # matte obsidian / dark walnut
-        "spot_rgb": (48, 34, 24),        # warm walnut directional spotlight
-        "rim_rgb": (201, 164, 92),       # #C9A45C antique gold / bronze
-        "secondary_rgb": (235, 222, 198), # warm parchment cream
-        "accent_rgba": (201, 164, 92, 255),
-        "accent_hex": "#C9A45C",
-        "scrim_rgb": (16, 12, 9),
-    },
 }
 
 
 def resolve_cover_niche(draft: dict[str, Any]) -> str:
-    if str(draft.get("content_kind") or "").strip().lower() == "book_chapter":
-        return "hidden_library"
     raw = str(draft.get("niche") or "").strip().lower().replace("-", "_").replace(" ", "_")
     if raw in COVER_NICHE_STYLES:
         return raw
@@ -569,13 +548,9 @@ def resolve_cover_niche(draft: dict[str, Any]) -> str:
         return "automation_edge"
     if "capital" in raw or "code" in raw:
         return "capital_code"
-    if "hidden" in raw or "library" in raw or "book" in raw:
-        return "hidden_library"
     pid = int(draft.get("pillar_id") or 1)
     if pid == 2:
         return "capital_code"
-    if pid == 3:
-        return "hidden_library"
     return "automation_edge"
 
 
@@ -661,7 +636,7 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
         return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
 
     is_light = bool(theme.get("is_light"))
-    hl_style = COVER_NICHE_STYLES["hidden_library"]
+    hl_style = COVER_NICHE_STYLES["capital_code"]
     has_override_theme = bool(str(draft.get("visual_look_override") or "").strip())
     accent_rgb = _hex_rgb(theme.get("accent", "#C9A45C")) if has_override_theme else hl_style["rim_rgb"]
     accent2_rgb = _hex_rgb(theme.get("accent_secondary", "#5EA884")) if has_override_theme else hl_style["secondary_rgb"]
@@ -688,7 +663,7 @@ def render_book_landscape_cover(draft: dict[str, Any], cover_bg_path: Path | Non
         fb_cfg = build_cover_fallback_config(draft, reason="flux_missing_or_timeout")
         print(f"Cover fallback [16:9]: {fb_cfg['mode']} layout={fb_cfg['layout_archetype']} niche={fb_cfg['niche']}")
         fallback = output_png.with_name("book-cover-fallback-bg.png")
-        make_procedural_canvas((w, h), fallback, seed_offset=int(draft.get("chapter_number") or 1) + 77, niche="hidden_library")
+        make_procedural_canvas((w, h), fallback, seed_offset=int(draft.get("chapter_number") or 1) + 77, niche="capital_code")
         canvas = Image.open(fallback).convert("RGBA")
         fallback.unlink(missing_ok=True)
 
@@ -873,13 +848,6 @@ NICHE_BROLL_DEFAULTS: dict[str, list[str]] = {
         "city architecture",
         "corporate boardroom",
     ],
-    "hidden_library": [
-        "candlelit library",
-        "antique books",
-        "chess pieces",
-        "architectural shadows",
-        "parchment",
-    ],
 }
 
 BROLL_NEGATIVE_KEYWORDS: set[str] = {
@@ -1026,9 +994,6 @@ def coverr_background(
 
 def is_explicitly_historical_scene(scene: dict[str, Any], draft: dict[str, Any]) -> bool:
     """Strictly restrict Wikimedia/LOC archival photos to explicitly historical beats (year <= 1995 or historical book)."""
-    niche_id = str(draft.get("niche") or ("hidden_library" if str(draft.get("content_kind") or "").lower() == "book_chapter" else "")).strip().lower()
-    if niche_id == "hidden_library" and scene.get("is_historical", True):
-        return True
     blob = " ".join([
         str(scene.get("visual_query") or ""),
         str(scene.get("spoken_display") or scene.get("spoken_text") or ""),
@@ -1044,8 +1009,8 @@ def is_explicitly_historical_scene(scene: dict[str, Any], draft: dict[str, Any])
 
 def build_cover_fallback_config(draft: dict[str, Any], *, reason: str = "flux_unavailable") -> dict[str, Any]:
     """Return a clean, non-blank topic-matched editorial cover config when FLUX fails or times out."""
-    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
-    niche_id = "hidden_library" if is_book else resolve_cover_niche(draft)
+    is_book = False
+    niche_id = resolve_cover_niche(draft)
     cfg_path = Path(__file__).resolve().parent / "config" / "niche_personas.json"
     pal = {"bg": "#070B10", "accent": "#38BDF8", "accent_secondary": "#00E5FF", "risk": "#EF4444"}
     try:
@@ -2460,7 +2425,7 @@ def build_sarvam_payload(
     # Reject legacy v3 short speaker names that trigger HTTP 400 on bulbul:v4-flash
     if "_enhi_" not in speaker and "_hi_" not in speaker and "_en_" not in speaker and speaker.count("_") < 2:
         speaker = SARVAM_DEFAULT_SPEAKER
-    prosody = resolve_scene_sarvam_prosody(niche_id or ("hidden_library" if is_book else "automation_edge"), "" if use_baseline_only else voice_cue, is_book=is_book)
+    prosody = resolve_scene_sarvam_prosody(niche_id or "automation_edge", "" if use_baseline_only else voice_cue, is_book=is_book)
     if use_baseline_only:
         pace = prosody["baseline_pace"]
         pitch = prosody["baseline_pitch"]
@@ -2516,7 +2481,7 @@ def synthesize_sarvam_tts(
     if not chunks:
         return False, "empty"
 
-    prosody = resolve_scene_sarvam_prosody(niche_id or ("hidden_library" if is_book else "automation_edge"), voice_cue, is_book=is_book)
+    prosody = resolve_scene_sarvam_prosody(niche_id or "automation_edge", voice_cue, is_book=is_book)
     if prosody_out is not None:
         prosody_out.update({
             "voice_cue": prosody["voice_cue"],
@@ -2925,7 +2890,7 @@ def upload_three_part_telegram_pack(
         print("Telegram delivery skipped: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not configured.")
         return False
 
-    is_book = str(draft.get("content_kind") or "").lower() == "book_chapter"
+    is_book = False
     if is_book:
         # Minimal Slot-3 delivery: ONLY Title, 16:9 Cover Image, 16:9 Landscape Video (NO captions/hashtags/CTAs/pinned comments!).
         bp = _build_minimal_book_telegram_payload(draft, duration)
@@ -3052,8 +3017,8 @@ def render(
     draft = json.loads(draft_path.read_text(encoding="utf-8"))
     script = draft.get("video_script") or []
     explicit_kind = str(draft.get("content_kind") or "").strip().lower()
-    is_book = explicit_kind == "book_chapter" or bool(draft.get("book_id") or draft.get("book_title"))
-    content_kind = "book_chapter" if is_book else "reel"
+    is_book = False
+    content_kind = "reel"
     n_scenes = len(script)
     if is_book and not (5 <= n_scenes <= 12):
         raise ValueError(f"Engine 1 v6.0 Book Chapter drafts must contain 8-12 scenes (or 5-6 legacy), got {n_scenes}.")
@@ -3089,7 +3054,7 @@ def render(
     voice_id = str(video_cfg.get("voice_id") or default_voice).strip()
     if language == "hinglish" and voice_id == "en-US-AndrewMultilingualNeural":
         voice_id = "hi-IN-MadhurNeural"
-    niche_id = str(draft.get("niche") or ("hidden_library" if is_book else ("capital_code" if pillar_id == 2 else "automation_edge"))).strip().lower()
+    niche_id = str(draft.get("niche") or ("capital_code" if pillar_id == 2 else "automation_edge")).strip().lower()
     raw_rate = str(video_cfg.get("voice_rate") or "").strip()
     if not raw_rate or (is_book and raw_rate == "+10%") or (not is_book and raw_rate == "+2%"):
         rate = DEFAULT_EDGE_TTS_RATE_BOOK if is_book else DEFAULT_EDGE_TTS_RATE_REEL
@@ -3329,38 +3294,24 @@ def render(
             bg_path: Path | None = None
             is_video_bg = False
 
-            # v6.0.1: Strictly restrict Wikimedia/LOC archival photos to explicitly historical beats (year <= 1995 or hidden_library historical)!
+            # v6.0.1: Strictly restrict Wikimedia/LOC archival photos to explicitly historical beats (year <= 1995 )!
             used_pexels_ids = {str(x) for x in ((draft.get("visual_history") or {}).get("recent_pexels_ids") or [])}
             hist_ok = is_explicitly_historical_scene(scene, draft)
             if not offline_mode:
                 cand_mp4 = work / f"bg-{idx}.mp4"
-                if niche_id == "hidden_library":
-                    cand_img = work / f"archival-{idx}.jpg"
-                    archival_url = str(scene.get("archival_image_url") or (scene.get("article_cutout") or {}).get("image_url") or "").strip()
-                    if hist_ok and archival_url.startswith("http"):
-                        try:
-                            ar_resp = requests.get(archival_url, headers={"User-Agent": DESKTOP_UA}, timeout=12)
-                            if ar_resp.ok and len(ar_resp.content) > 25_000:
-                                cand_img.write_bytes(ar_resp.content)
-                                bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
-                        except Exception:
-                            pass
-                    if bg_path is None and hist_ok and wikimedia_archival_image(f"{raw_query} engraving archival vintage noir", cand_img, niche=niche_id):
-                        bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
+                if coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids, niche=niche_id, is_landscape=is_book):
+                    bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
+                    any_coverr_used = True
+                elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book, used_ids=used_pexels_ids):
+                    bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
                 else:
-                    if coverr_background(raw_query, cand_mp4, clip_offset=idx - 1, used_ids=used_coverr_ids, niche=niche_id, is_landscape=is_book):
-                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
-                        any_coverr_used = True
-                    elif pexels_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id, is_landscape=is_book, used_ids=used_pexels_ids):
-                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=True), True
-                    else:
-                        ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id)
-                        if ok_pb:
-                            bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=pb_vid), pb_vid
-                        elif hist_ok:
-                            cand_img = work / f"archival-{idx}.jpg"
-                            if wikimedia_archival_image(raw_query, cand_img, niche=niche_id):
-                                bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
+                    ok_pb, pb_vid = pixabay_background(raw_query, cand_mp4, clip_offset=idx - 1, niche=niche_id)
+                    if ok_pb:
+                        bg_path, is_video_bg = enhance_broll_layer(cand_mp4, work / f"bg-enh-{idx}.mp4", is_video=pb_vid), pb_vid
+                    elif hist_ok:
+                        cand_img = work / f"archival-{idx}.jpg"
+                        if wikimedia_archival_image(raw_query, cand_img, niche=niche_id):
+                            bg_path, is_video_bg = enhance_broll_layer(cand_img, work / f"archival-enh-{idx}.jpg", is_video=False), False
             if bg_path is None:
                 bg_path = make_themed_backdrop_plate(theme, work / f"backdrop-{idx}.png", seed_offset=idx, width=canvas_w, height=canvas_h)
                 is_video_bg = False

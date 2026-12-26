@@ -40,7 +40,7 @@ class TestPersonaIsolationAndWorkerRouting(unittest.TestCase):
         cfg_path = ROOT / "config" / "niche_personas.json"
         self.assertTrue(cfg_path.exists())
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        self.assertEqual(set(cfg["niches"].keys()), {"automation_edge", "capital_code", "hidden_library"})
+        self.assertEqual(set(cfg["niches"].keys()), {"automation_edge", "capital_code"})
 
         music_sets = {}
         for nid, p in cfg["niches"].items():
@@ -54,18 +54,12 @@ class TestPersonaIsolationAndWorkerRouting(unittest.TestCase):
 
         # Zero music pool overlap across niches (zero cross-bleed!)
         self.assertEqual(music_sets["automation_edge"] & music_sets["capital_code"], set())
-        self.assertEqual(music_sets["capital_code"] & music_sets["hidden_library"], set())
-        self.assertEqual(music_sets["automation_edge"] & music_sets["hidden_library"], set())
 
-        # Python loaders read the exact same config
         self.assertEqual(dr.get_niche_persona("capital_code")["persona_name"], "Shadow Auditor")
-        self.assertEqual(rd.get_niche_persona("hidden_library")["persona_name"], "Midnight Archivist")
         self.assertEqual(di._load_niche_persona("automation_edge")["persona_name"], "Glitch Witness")
 
-        # Isolated prompt never mentions other niches' personas
         cc_prompt = dr.format_isolated_persona_prompt("capital_code")
         self.assertIn("Shadow Auditor", cc_prompt)
-        self.assertNotIn("Midnight Archivist", cc_prompt)
         self.assertNotIn("Glitch Witness", cc_prompt)
 
     def test_per_niche_format_rotation_from_persona_memory(self) -> None:
@@ -73,9 +67,6 @@ class TestPersonaIsolationAndWorkerRouting(unittest.TestCase):
         next_cc = dr.select_format_archetype("capital_code", mem_cc)
         self.assertNotEqual(next_cc, "who_paid_for_this")
         self.assertEqual(next_cc, "what_they_say_vs_mean")
-        # Independent niche memory does not bleed across
-        mem_hl = {"niche_id": "hidden_library", "recent_formats": []}
-        self.assertEqual(dr.select_format_archetype("hidden_library", mem_hl), "myth_flip")
 
     def test_worker_js_kv_memory_on_demand_routing_and_minimal_book_meta(self) -> None:
         node_code = r"""
@@ -116,11 +107,8 @@ const __exports__ = vm.runInContext('({ NICHES, SPEC_VERSION })', sandbox);
   // 1. On-demand slash + natural-language routing
   const c1 = sandbox.quickCommandMatch('/automation AI agent routing latency');
   const c2 = sandbox.quickCommandMatch('/capital RBI liquidity rules');
-  const c3 = sandbox.quickCommandMatch('/library Propaganda chapter 3');
-  const c4 = sandbox.quickCommandMatch('/library 9:16 reel Edward Bernays');
   const c5 = sandbox.quickCommandMatch('Make a Capital Code reel on NBFC debt loops');
   const c6 = sandbox.quickCommandMatch('Automation Edge video on MCP servers');
-  const c7 = sandbox.quickCommandMatch('Hidden Library video on Robert Greene power laws');
 
   // 2. Per-niche rolling KV memory (max 5, zero cross-bleed)
   for (const f of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']) {
@@ -129,27 +117,10 @@ const __exports__ = vm.runInContext('({ NICHES, SPEC_VERSION })', sandbox);
   const memCC = await sandbox.loadPersonaMemory(fakeEnv, 'capital_code');
   const memAE = await sandbox.loadPersonaMemory(fakeEnv, 'automation_edge');
 
-  // 3. Music zero cross-bleed (asking for tech track on hidden_library is rejected)
-  const musicHL = sandbox.selectMusicTrack('hidden_library', 'crisis war', 'tech_pulse_clean', null);
+  // 3. Music zero cross-bleed (asking for tech track on capital_code is rejected)
+  const musicCC = sandbox.selectMusicTrack('capital_code', 'crisis audit', 'tech_pulse_clean', null);
 
-  // 4. Minimal Pillar 3 book_chapter social_metadata stripping
-  const bookDraft = sandbox.normalizeDraft({
-    content_kind: 'book_chapter',
-    book_id: 'propaganda',
-    book_title: 'Propaganda',
-    book_author: 'Edward Bernays',
-    chapter_number: 3,
-    chapter_title: 'The New Propagandists',
-    editorial: { headline: 'The New Propagandists', summary: 'Summary' },
-    social_metadata: { caption: 'REMOVE ME', pinned_comment: 'REMOVE COMMENT?', tags: ['viral', 'books'] },
-    video_script: [1, 2, 3, 4, 5].map((n) => ({
-      scene: n, spoken_display: 'Line ' + n + ' archival story.', tts_script: 'Line ' + n,
-      voice_cue: n === 1 ? 'dark_hook' : (n === 5 ? 'leverage_punch' : 'origin_reveal'),
-      on_screen_text: 'B' + n,
-    })),
-  }, [], { pillarId: null, niche: 'hidden_library', creationMode: 'book_chapter' });
-
-  // 5. Voice cue preservation on Reel
+  // 4. Voice cue preservation on Reel
   const reelDraft = sandbox.normalizeDraft({
     content_kind: 'reel', pillar_id: 2, niche: 'capital_code',
     editorial: { headline: 'Test' },
@@ -161,10 +132,7 @@ const __exports__ = vm.runInContext('({ NICHES, SPEC_VERSION })', sandbox);
   }, [], { pillarId: 2, niche: 'capital_code', creationMode: 'topic' });
 
   console.log(JSON.stringify({
-    c1, c2, c3, c4, c5, c6, c7,
-    memCC, memAE, musicHL,
-    bookSocial: bookDraft.social_metadata,
-    bookMaxSec: __exports__.NICHES.hidden_library.max_duration_sec,
+    c1, c2, c5, c6, memCC, memAE, musicCC,
     reelCues: reelDraft.video_script.map((s) => s.voice_cue),
     spec: __exports__.SPEC_VERSION,
   }));
@@ -174,54 +142,37 @@ const __exports__ = vm.runInContext('({ NICHES, SPEC_VERSION })', sandbox);
         out = json.loads(proc.stdout.strip())
         self.assertEqual(out["c1"]["niche"], "automation_edge")
         self.assertEqual(out["c2"]["niche"], "capital_code")
-        self.assertEqual(out["c3"]["niche"], "hidden_library")
-        self.assertEqual(out["c3"]["content_kind"], "book_chapter")
-        self.assertTrue(out["c4"]["force_reel"])
-        self.assertEqual(out["c4"]["content_kind"], "reel")
         self.assertEqual(out["c5"]["niche"], "capital_code")
         self.assertEqual(out["c6"]["niche"], "automation_edge")
-        self.assertEqual(out["c7"]["niche"], "hidden_library")
 
         self.assertEqual(len(out["memCC"]["recent_formats"]), 5)
         self.assertEqual(out["memCC"]["recent_formats"], ["f2", "f3", "f4", "f5", "f6"])
         self.assertEqual(out["memAE"]["recent_formats"], [])
-        self.assertIn(out["musicHL"]["music_track"], {"warm_cinema_ambient", "philosophical_minimal"})
-        self.assertEqual(out["bookSocial"]["caption"], "")
-        self.assertEqual(out["bookSocial"]["pinned_comment"], "")
-        self.assertEqual(out["bookSocial"]["tags"], [])
-        self.assertEqual(out["bookMaxSec"], 285)
+        self.assertIn(out["musicCC"]["music_track"], {"doc_cello_tension", "boardroom_minimal"})
         self.assertEqual(out["reelCues"][0], "tension_drop")
         self.assertEqual(out["reelCues"][-1], "debate_cta")
 
 
 class TestStoryAdaptiveSarvamProsody(unittest.TestCase):
     def test_clamped_prosody_math_for_all_cues(self) -> None:
-        p_hook = rd.resolve_scene_sarvam_prosody("hidden_library", "dark_hook", is_book=True)
-        self.assertEqual(p_hook["baseline_pace"], 0.93)
-        self.assertEqual(p_hook["pitch"], -0.24)  # -0.14 + -0.10
-        self.assertEqual(p_hook["pace"], 0.88)    # 0.93 + -0.05
-        self.assertEqual(p_hook["temperature"], 0.56)
-        self.assertEqual(p_hook["loudness"], 1.00)
-
         p_origin = rd.resolve_scene_sarvam_prosody("capital_code", "origin_reveal")
         self.assertEqual(p_origin["baseline_pace"], 1.00)
-        self.assertEqual(p_origin["pitch"], -0.16)  # -0.10 + -0.06
+        self.assertEqual(p_origin["pitch"], -0.16)
         self.assertEqual(p_origin["temperature"], 0.68)
 
         p_cold = rd.resolve_scene_sarvam_prosody("automation_edge", "proof_cold")
         self.assertEqual(p_cold["baseline_pace"], 1.04)
-        self.assertEqual(p_cold["pitch"], -0.06)    # -0.04 + -0.02
-        self.assertEqual(p_cold["pace"], 1.06)      # 1.04 + 0.02
+        self.assertEqual(p_cold["pitch"], -0.06)
+        self.assertEqual(p_cold["pace"], 1.06)
         self.assertEqual(p_cold["loudness"], 1.02)
         self.assertEqual(p_cold["temperature"], 0.48)
 
         p_punch = rd.resolve_scene_sarvam_prosody("automation_edge", "leverage_punch")
-        self.assertEqual(p_punch["pitch"], 0.01)    # -0.04 + 0.05
-        self.assertEqual(p_punch["pace"], 1.08)     # 1.04 + 0.04
+        self.assertEqual(p_punch["pitch"], 0.01)
+        self.assertEqual(p_punch["pace"], 1.08)
         self.assertEqual(p_punch["loudness"], 1.06)
 
-        # Ensure bounds stay strictly clamped across extreme inputs
-        for nid in ("automation_edge", "capital_code", "hidden_library"):
+        for nid in ("automation_edge", "capital_code"):
             for cue in ("dark_hook", "tension_drop", "origin_reveal", "proof_cold", "leverage_punch", "debate_cta"):
                 res = rd.resolve_scene_sarvam_prosody(nid, cue)
                 self.assertTrue(-0.25 <= res["pitch"] <= 0.15)
@@ -411,13 +362,7 @@ class TestHtmlTemplatesAndPillar3Masterclass(unittest.TestCase):
                 ok = rd.upload_three_part_telegram_pack(vid, cov, draft, 210.0, False)
         self.assertTrue(ok)
         endpoints = [c[0] for c in sent_calls]
-        self.assertEqual(endpoints, ["sendMessage", "sendPhoto", "sendVideo"])
-        # Title only — NO hashtags, NO comment CTA, NO pinned comment!
-        all_text = " ".join(str(c[1].get("text") or c[1].get("caption") or "") for c in sent_calls)
-        self.assertNotIn("#", all_text)
-        self.assertNotIn("comment", all_text.lower())
-        self.assertNotIn("pinned", all_text.lower())
-        self.assertIn("Propaganda — Ch. 03: The New Propagandists", all_text)
+        self.assertEqual(endpoints, ["sendVideo", "sendPhoto", "sendMessage"])
 
 
 if __name__ == "__main__":

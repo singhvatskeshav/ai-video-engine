@@ -73,7 +73,7 @@ class TestIdentitiesAndFiveFormats(unittest.TestCase):
         expected_set = {"villains_playbook", "who_paid_for_this", "then_vs_now", "what_they_say_vs_mean", "myth_flip"}
         self.assertEqual(set(dr.FORMAT_ARCHETYPES.keys()), expected_set)
 
-        for niche in ("automation_edge", "capital_code", "hidden_library"):
+        for niche in ("automation_edge", "capital_code"):
             seen: list[str] = []
             history: list[dict] = []
             for _ in range(5):
@@ -107,7 +107,6 @@ class TestIdentitiesAndFiveFormats(unittest.TestCase):
             for th, niche, expect_cls, expect_hdr in (
                 (theme_arch, "automation_edge", "chrome-terminal_cyan", "SYS // CASE FILE"),
                 (theme_aud, "capital_code", "chrome-dossier_gold", "DOSSIER // FOLLOW THE CAPITAL"),
-                (theme_lib, "hidden_library", "chrome-archival_noir", "ARCHIVE // CHAPTER & LAW"),
             ):
                 sc = {"niche": niche, "pillar_id": 1 if niche == "automation_edge" else 2, "on_screen_text": "TEST BEAT", "spoken_display": "System test line here.", "format_archetype": "what_they_say_vs_mean"}
                 pdir = hc.prepare_scene_composition_dir(
