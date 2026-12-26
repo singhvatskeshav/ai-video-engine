@@ -6019,7 +6019,6 @@ function normalizeDraft(input, sources, options = {}) {
       })(),
       pipeline_status: "human_review_required",
     },
-    inspector_audit: input.inspector_audit || previousDraft?.inspector_audit || null,
     inspector: input.inspector || previousDraft?.inspector || null,
     cover_spec: (input.cover_spec && typeof input.cover_spec === "object")
       ? input.cover_spec
